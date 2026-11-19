@@ -19,7 +19,7 @@ user-invocable: false
 
 Out of scope: Pages Router maintenance, generic React state, framework-neutral SEO. The Pages -> App migration is in scope.
 
-The one fork in this skill is observable: `cacheComponents: true` set in `next.config` (Cache Components) or not (the previous caching model). Read it before prescribing any caching or segment-config form. Written against Next.js 16.3; `retry`, `catchError` and `instant` need 16.3+ (16.2 ships them only as `unstable_retry`, `unstable_catchError`, `unstable_instant`).
+The one fork in this skill is observable: `cacheComponents: true` set in `next.config` (Cache Components) or not (the previous caching model). Read it before prescribing any caching or segment-config form. Written against Next.js 16.3; `retry`, `catchError` and `instant` need 16.3+ (16.2 ships them only as `unstable_retry`, `unstable_catchError`, `unstable_instant`; below 16.2 an `error.tsx` recovers with `router.refresh()` then `reset()` inside one `startTransition`).
 
 ## Rules
 
@@ -277,6 +277,8 @@ export async function POST(req: Request) {
 Under Cache Components the static shell is the default rendering: everything outside a `<Suspense>` boundary prerenders, and an uncached or runtime read outside one fails the build as a blocking route; fixes in Next's own order: stream it (`<Suspense>` or `loading.tsx`), cache it (`"use cache"`, uncached data only - not a runtime read), or accept blocking (`export const instant = false`, which does not force the route dynamic; synchronous `new Date()` / `Math.random()` / `crypto.randomUUID()` still fail the prerender - use `connection()` + `<Suspense>`).
 
 ```tsx
+import { Suspense } from "react";
+
 export default function Dashboard() {
   return (
     <>
@@ -294,6 +296,8 @@ export default function Dashboard() {
 ### Metadata API
 
 ```tsx
+import type { Metadata } from "next";
+
 export const metadata: Metadata = { title: "My App", description: "..." };
 
 // Dynamic: share the page's loader - React `cache()` dedupes it within the render, `"use cache"`
@@ -340,7 +344,7 @@ Migration order: shared shell first (`_app` -> root layout, `_document` -> `<htm
 
 ## Output Format
 
-When designing, emit the Route Map, the Mutations list and the File Tree below, then one finding block per risk in the design (Location names the planned file, no line). When auditing, emit the finding blocks alone, ordered by severity, then the `Not assessed:` and `Notes:` lines (a question the request asks that no finding answers is answered in `Notes:`); a consuming workflow owns the envelope and summary. A Location spanning files leads with the one the fix changes and sorts by it. Fix references a Pattern by name, or the governing Rule when no Pattern covers it.
+When designing, emit the Route Map, the Mutations list (the single line `none` when the design has no mutation) and the File Tree below, then one finding block per risk in the design (Location names the planned file, no line). A finding names a mistake the request asks for or implies, or a risk the design leaves open; a choice the design simply makes correctly is not one. With no finding, in either mode, the line `No Next.js findings.` stands where the blocks would. When auditing, emit the finding blocks alone, ordered by severity, then the `Not assessed:` and `Notes:` lines (a question the request asks that no finding answers is answered in `Notes:`); a consuming workflow owns the envelope and summary. A Location spanning files leads with the one the fix changes and sorts by it. Fix references a Pattern by name, or the governing Rule when no Pattern covers it.
 
 Route Map rows: one per page and Route Handler - a Server Action is a Mutations entry, its host page the row; an intercepted URL takes two rows (soft-nav modal, hard-load page); a parallel slot uses `@slot` as Path (`@slot/segment` for its nested segment); Layout is the nearest `layout.tsx` (the root layout when none is nearer; `n/a` for a Route Handler, with Loading and Error); an absent Loading/Error artifact is `None`; a component or layout not in the read set is `(not shown)`. Auth records the check the page, action or data layer enforces (the role when it checks one) - proxy alone is `Public` plus a `RouteGuardGap`; a guard that fails open only on an edge case keeps its value and takes a finding at the severity of what gets through.
 

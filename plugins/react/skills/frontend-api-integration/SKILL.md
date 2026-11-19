@@ -184,7 +184,7 @@ Consuming workflow skills depend on this structure.
 ```
 ## API Integration Assessment
 
-**Stack:** {Framework and Language as a display name (`Next.js 16.3 / TypeScript` for stack-detect's `React (Next.js)`) - the major.minor from the owning app's `package.json` (`^16.3.0` -> 16.3); with no `tsconfig.json`, the extensions of the files in scope decide JS vs TS, overriding stack-detect's Language; in a monorepo, the app owning the reviewed code; `unknown` for a part that is inconclusive}
+**Stack:** {display name, e.g. `Next.js 16.3 / TypeScript` - the `Stack` rule below}
 
 **Data-fetching library:** {what the code uses today - a library name, `Mixed - <libs>` naming every library, or framework-native `Server Components + Server Actions`; prefix `Server Components + ` to a library value when both fetch paths exist; append ` plus raw fetch/axios` to any of these when raw paths exist too (a bare thunk or effect fetch is a raw path, not a library); or `none - raw fetch/axios`. In implement or design mode, where nothing exists yet, name what is prescribed (`Server Components + TanStack Query`)}
 
@@ -200,8 +200,8 @@ Consuming workflow skills depend on this structure.
 
 ### Issues Found {when at least one finding}
 
-- [Severity: High | Medium | Low] {description}
-  - Location: {file}:{line}[, {file}:{line}]
+- [Severity: High | Medium | Low] {description}{ (pre-existing)}
+  - Location: {file}:{line}[, {file}:{line}], or the planned file or component when no line exists yet
   - Problem: {what is wrong}
   - Fix: {concrete correction for the detected stack}
 
@@ -214,11 +214,13 @@ Not assessed: {input the review needed but never saw - a file referenced but not
 Notes: {observations outside this skill's concern, each naming the owning concern; omit when none}
 ```
 
-Order Issues Found by severity, highest first; within a band, file order (the order the input lists the files; ascending line within a file). `Location` lists every `file:line` one root cause spans, comma-separated; the finding sorts by its lead file, the one the fix changes. `Recommendations` carries proactive improvements only; a defect and its fix belong in `Issues Found` and appear in one place, never both.
+`Stack` is the Framework and Language as a display name - `Next.js 16.3 / TypeScript` for stack-detect's `React (Next.js)` - in place of stack-detect's `<Language> / <Framework>` rendering. The version is the major.minor from the owning app's `package.json` (`^16.3.0` -> 16.3; in a monorepo, the app owning the reviewed code). With no `tsconfig.json`, the extensions of the files in scope decide JS vs TS, overriding stack-detect's Language. A qualifier the instruction file adds (`(Pages Router)`) is dropped; a part that is inconclusive is `unknown`.
+
+Order Issues Found by severity, highest first; within a band, file order (the order the input lists the files; ascending line within a file). `Location` lists every `file:line` one root cause spans, comma-separated; the finding sorts by its lead file, the one the fix changes. `Recommendations` carries proactive improvements only; a defect and its fix belong in `Issues Found` and appear in one place, never both. A debugging request (a reported symptom) is a review of the files given: the entry that causes the symptom says so in `Problem`, and a symptom no entry explains goes in `Not assessed:`.
 
 Severity anchor: High = correctness, data integrity, information leak, or a feature unusable for some users (silent failures, stale data after writes including an optimistic write left in place after the server rejects it, races, a raw server error reaching the user, offset pagination on a live list, infinite scroll with no keyboard-reachable alternative); Medium = degraded UX, client performance, or load the backend absorbs (waterfalls, missing empty state, uncapped retries); Low = polish. A defect not named here takes the band whose description fits; when two fit, the higher wins.
 
-The Endpoints table covers the integrations in scope - the change's touched endpoints when reviewing, the feature's endpoints when implementing - never a whole-app inventory; one row per endpoint and method, with every component or fetch path that calls it in `Component(s)`. In implement or design mode (writing new integration, not reviewing), the table documents what was built or planned, and Issues Found carries residual risks knowingly accepted. When the build or design touches existing code, defects already in it are ordinary Issues Found entries marked `(pre-existing)` at their own severity; the residual-risk reading covers only the new work. `stack-detect` has no field for this: read the `Data-fetching library` value from `package.json` dependencies (the owning app's manifest in a monorepo) and the imports in the files in scope.
+The Endpoints table covers the integrations in scope - the change's touched endpoints when reviewing, the feature's endpoints when implementing - never a whole-app inventory; one row per endpoint and method (a Server Action is a row: `Endpoint` its function name, `Method` `action`), with every component or fetch path that calls it in `Component(s)`. In implement or design mode (writing new integration, not reviewing), the table documents what was built or planned, and Issues Found carries residual risks knowingly accepted (each at the band it would take as a defect; a risk the design closes is not an entry). When the build or design touches existing code, defects already in it are ordinary Issues Found entries marked `(pre-existing)` at their own severity; the residual-risk reading covers only the new work. `stack-detect` has no field for this: read the `Data-fetching library` value from `package.json` dependencies (the owning app's manifest in a monorepo) and the imports in the files in scope.
 
 ---
 

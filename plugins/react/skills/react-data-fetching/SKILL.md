@@ -44,12 +44,18 @@ Cache sizing: `staleTime` = how long serving stale data is acceptable (0 only wh
 
 ## Patterns
 
+Names the fences use without an import - `requireUser`, `api`, `toast`, `fetcher`, `updateUser`, every `fetch*` loader, the `Product` and `User` types, the page's child components - are the project's.
+
 ### Server Component + streamed child
 
 With `cacheComponents` set, an uncached read or `await params` (without `generateStaticParams`) outside `<Suspense>` fails the build as a blocking route; fixes in Next's own order: stream it (a sibling `loading.tsx`, or the read moved into a child under `<Suspense>`), cache the uncached read (`"use cache"`; `params` is runtime data, so not that), or accept blocking (`export const instant = false`). The page below takes the first: a sibling `app/products/[id]/loading.tsx` covers its own `params` and product read, and `<Suspense>` streams the reviews.
 
 ```tsx
 // app/products/[id]/page.tsx
+import { Suspense } from "react";
+import { notFound } from "next/navigation";
+import { db } from "@/server/db";
+
 export default async function ProductPage({ params }: PageProps<"/products/[id]">) {
   const { id } = await params;
   const product = await db.product.findUnique({ where: { id } });
@@ -83,6 +89,8 @@ export async function createPost(formData: FormData) {
 
 ```tsx
 "use client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+
 const makeQueryClient = () => new QueryClient({
   defaultOptions: { queries: { staleTime: 60_000, gcTime: 5 * 60_000, retry: 1, refetchOnWindowFocus: false } },
 });
@@ -101,8 +109,10 @@ The shape of TanStack's Advanced SSR guide. `useState(() => new QueryClient())` 
 ### Query with all three states
 
 ```tsx
+import { useQuery } from "@tanstack/react-query";
+
 const { data, isLoading, error } = useQuery({
-  queryKey: ["user", userId],
+  queryKey: ["users", "detail", userId],
   queryFn: () => fetchUser(userId),
 });
 // v5 isLoading is isPending && isFetching - a first load actually in flight.
@@ -130,6 +140,8 @@ const posts = useQuery({
 ### Infinite (cursor) pagination
 
 ```tsx
+import { useInfiniteQuery } from "@tanstack/react-query";
+
 const { data, fetchNextPage, hasNextPage, isFetchingNextPage } = useInfiniteQuery({
   queryKey: ["products", category],
   queryFn: ({ pageParam }) => fetchProducts({ category, cursor: pageParam }),
@@ -144,6 +156,8 @@ Prefer cursor (`nextCursor`) over `offset` for stability under concurrent writes
 ### Mutation + invalidation
 
 ```tsx
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+
 const qc = useQueryClient();
 const m = useMutation({
   mutationFn: api.createPost,              // a client API call returning the created { id, authorId }
@@ -172,7 +186,9 @@ const toggleFavorite = useMutation({
 ### RSC prefetch -> client hydration
 
 ```tsx
-// app/dashboard/page.tsx (Server Component)
+// app/dashboard/page.tsx (Server Component). The prefetch is an uncached read: with cacheComponents a sibling loading.tsx streams it.
+import { dehydrate, HydrationBoundary, QueryClient } from "@tanstack/react-query";
+
 export default async function DashboardPage() {
   const qc = new QueryClient();          // per request, inside the component - never module scope
   await qc.prefetchQuery({ queryKey: ["dashboard-stats"], queryFn: fetchDashboardStats });
@@ -199,6 +215,9 @@ qc.invalidateQueries({ queryKey: userKeys.all });
 ### SWR equivalents
 
 ```tsx
+import useSWR, { useSWRConfig } from "swr";
+import useSWRMutation from "swr/mutation";
+
 const { data, error, isLoading } = useSWR<User>(`/api/users/${id}`, fetcher);
 // Bound to the read key, the mutation revalidates it after trigger (revalidate defaults to true).
 const { trigger, isMutating } = useSWRMutation(`/api/users/${id}`, updateUser); // updateUser(key, { arg })
@@ -212,7 +231,7 @@ async function save(changes: Partial<User>) {
 
 ## Output Format
 
-When reviewing, emit one Finding per issue, ordered by severity; emit a finding even when a broader refactor would subsume it, naming the subsuming change in Fix. When consulting (strategy choice, cache sizing), emit the prescription table first - one row per data type - then Findings for any defective code shown; the concluding Summary block covers reviewed code only (omit it only when no code is shown).
+When reviewing, emit one Finding per issue, ordered by severity; emit a finding even when a broader refactor would subsume it, naming the subsuming change in Fix. When consulting (strategy choice, cache sizing), emit the prescription table first - one row per data type - then Findings for any defective code shown; the concluding block follows only when code was reviewed - with no code shown the table ends the output, any `Not assessed:` and `Notes:` lines after it. A debugging request (a reported symptom) is a review of the files given: the Finding that causes the symptom says so in `Issue`, and a symptom no Finding explains goes in `Not assessed:`.
 
 ```
 | Data type | Strategy | Key | Cache config | Invalidation trigger | On failure |
@@ -250,7 +269,11 @@ Not assessed: <input never shown or unverifiable from it - a parent Server Compo
 Notes: <observations outside this skill's concern, each naming the owning concern; omit when none>
 ```
 
-`Client-Setup`: QueryClient construction or provider defects (an unguarded module-scope client on a server runtime, missing provider). A server cache keyed without an input its function reads is `Query-Key`: `"use cache"` keys arguments and captured closure variables automatically, so the case there is a value read from module scope; without `cacheComponents`, `unstable_cache` key parts omitting the user. A request API (`cookies()` / `headers()`) read inside a shared scope is also `Query-Key`, at High: it throws, so the route fails to render or build (Fix: read it outside and pass it in). A fetch dispatched into a UI store (a Redux thunk in an effect) is `Effect-Fetch`; the store holding server data belongs to state architecture and goes in `Notes:`. A prefetch/client key mismatch is `Hydration`, not `Query-Key`. A poll on a resource with a terminal state that never stops at it is `Stale-Time` (a resource with none, such as live stock, polls by design). `Mixed` Client Library = two libraries, or a library plus raw effect-fetches; two libraries fetching the same read is `Effect-Fetch` on the path the mutations do not invalidate, the Fix naming the other. A mutation counts as covered when it invalidates or sets the affected queries on success or settlement (`onSuccess`, `onSettled`, or after `mutateAsync`); an `onMutate` optimistic write alone does not count; a Server Action counts when it calls `updateTag`, `revalidateTag` or `revalidatePath` for what it wrote (`refresh()` alone does not count), a Route Handler or webhook when it calls `revalidateTag` or `revalidatePath` (`updateTag` and `refresh()` throw outside a Server Action); one-argument `revalidateTag(tag)` counts as covered in both, its deprecated form going to `Notes:` as Next.js patterns' `DeprecatedApi`; one that calls none is an `Invalidation` finding, except that an optimistic mutation's missing invalidation is scored inside its `Optimistic` finding; `revalidateTag(tag, "max")` counts only where stale-while-revalidate is acceptable - an action whose response shows its own write (it redirects to or returns a view of it) needs `updateTag`, otherwise it is an `Invalidation` finding at High (stale data after writes); with no mutation in scope, write `0 / 0`. One Finding per root cause: occurrences with the same Category and the same fix merge into one Finding listing each location, across files too; different Categories never merge. An effect that triggers fetches without calling fetch (an observer calling `setSize`) is `Effect-Fetch` when it leaks or duplicates them; a raw call fetching what a hook in scope already caches is `Effect-Fetch` on the raw path, the Fix naming the hook. A finding spanning several files leads with the file the fix changes and sorts by it. Observations outside this skill's concern (auth and ownership checks, server data held in a store, a blocking-route build failure) and confirmed-fine calls go in the single trailing `Notes:` line, each naming its owner.
+`Client-Setup`: QueryClient construction or provider defects (an unguarded module-scope client on a server runtime, missing provider). A server cache keyed without an input its function reads is `Query-Key`: `"use cache"` keys arguments and captured closure variables automatically, so the case there is a value read from module scope; without `cacheComponents`, `unstable_cache` key parts omitting the user. A request API (`cookies()` / `headers()`) read inside a shared scope is also `Query-Key`, at High: it throws, so the route fails to render or build (Fix: read it outside and pass it in). A fetch dispatched into a UI store (a Redux thunk in an effect) is `Effect-Fetch`; the store holding server data belongs to state architecture and goes in `Notes:`. A prefetch/client key mismatch is `Hydration`, not `Query-Key`. A poll on a resource with a terminal state that never stops at it is `Stale-Time` (a resource with none, such as live stock, polls by design). `Mixed` Client Library = two libraries, or a library plus raw effect-fetches; two libraries fetching the same read is `Effect-Fetch` on the path the mutations do not invalidate, the Fix naming the other.
+
+A client mutation that only calls a Server Action counts once, as the action. A mutation counts as covered when it invalidates or sets the affected queries on success or settlement (`onSuccess`, `onSettled`, or after `mutateAsync`); an `onMutate` optimistic write alone does not count; a Server Action counts when it calls `updateTag`, `revalidateTag` or `revalidatePath` for what it wrote (`refresh()` alone does not count), a Route Handler or webhook when it calls `revalidateTag` or `revalidatePath` (`updateTag` and `refresh()` throw outside a Server Action); one-argument `revalidateTag(tag)` counts as covered in both, its deprecated form going to `Notes:` as Next.js patterns' `DeprecatedApi`; one that calls none is an `Invalidation` finding (a write none of whose in-scope readers is cached is covered, with nothing to call), except that an optimistic mutation's missing invalidation is scored inside its `Optimistic` finding; `revalidateTag(tag, "max")` counts only where stale-while-revalidate is acceptable - an action whose response shows its own write (it redirects to or returns a view of it) needs `updateTag`, otherwise it is an `Invalidation` finding at High (stale data after writes); with no mutation in scope, write `0 / 0`.
+
+One Finding per root cause: occurrences with the same Category and the same fix merge into one Finding listing each location, across files too; different Categories never merge. An effect that triggers fetches without calling fetch (an observer calling `setSize`) is `Effect-Fetch` when it leaks or duplicates them; a raw call fetching what a hook in scope already caches is `Effect-Fetch` on the raw path, the Fix naming the hook. A finding spanning several files leads with the file the fix changes and sorts by it. Observations outside this skill's concern (auth and ownership checks, server data held in a store, a blocking-route build failure) and confirmed-fine calls go in the single trailing `Notes:` line, each naming its owner.
 
 Severity guide:
 - **Critical**: data loss (`Optimistic` with neither rollback nor settle invalidation, so a failed write stays on screen as saved), wrong-user data (a user-keyed read cached without the user: `unstable_cache` key parts, or a module-scope value read inside `"use cache"`), unbounded refetch loops or a poll that never stops at its terminal state; an unguarded module-scope `QueryClient` on a server runtime (cross-request leakage; a `"use client"` module still runs during SSR).
@@ -262,7 +285,6 @@ No Category value is left unscored. Where a value appears in more than one band,
 
 ## Avoid
 
-- Inline `queryFn: () => fetch(...)` closures that capture changing props without the variable in the key.
 - An unguarded module-scope `new QueryClient()` in Next.js (cross-request leakage); use `getQueryClient()` or construct inside `useState` in a Client Component.
 - `staleTime: 0` plus `refetchOnWindowFocus: true` for stable data (refetch storm on tab focus).
 - Optimistic updates without `cancelQueries` + snapshot + `onError` rollback.

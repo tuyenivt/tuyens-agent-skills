@@ -197,12 +197,12 @@ const outOfStock = createMockProduct({ inStock: false })
 
 Consuming workflow skills depend on this structure. Order Issues Found by severity, highest first; within a band, file order (the order the input lists the files; ascending line within a file). `Location` lists every `file:line` one root cause spans, comma-separated, leading with the file the fix changes; the finding sorts by that lead file. When the project defines no coverage norms, default targets to 80% for unit and component, key flows for integration, critical paths for e2e.
 
-When a coverage report shows the baseline below those targets, or no report exists, a global number is a wish, not a plan: write the Unit and Component Coverage Target cells as a ratchet with the baseline in it (`80% on changed files, baseline 12%`), or `80% on changed files, baseline unmeasured` when no coverage report exists - never invent a baseline number. Order `Tests to Write` as an adoption sequence - E2E over the one or two revenue-critical journeys first (largest safety net per test), then component tests at the files that change most often (with no history in the input, the files every route or request passes through), then backfill. The `Adoption step` slot says which step the project is on, rather than listing 400 components: the earliest step not yet done - no E2E over a revenue journey is `E2E safety net`, E2E present but hot files untested is `hot-file component tests`, both done or coverage at target is `backfill`.
+When a coverage report shows the baseline below those targets, or no report exists, a global number is a wish, not a plan: write the Unit and Component Coverage Target cells as a ratchet with the baseline in it (`80% on changed files, baseline 12%`), or `80% on changed files, baseline unmeasured` when no coverage report exists - never invent a baseline number. Order `Tests to Write` as an adoption sequence - E2E over the one or two revenue-critical journeys first (largest safety net per test), then component tests at the files that change most often (with no history in the input, the files every route or request passes through), then backfill. The `Adoption step` slot says which step the project is on, rather than listing 400 components: the earliest step not yet done - no E2E over a revenue journey is `E2E safety net`, E2E present but hot files untested is `hot-file component tests` (an E2E that cannot be trusted - flaky, retried to green, waiting on a sleep - counts as absent, and stabilising it is the first `Tests to Write` item), both done or coverage at target is `backfill`.
 
 ```
 ## Frontend Testing Assessment
 
-**Stack:** {Framework and Language as a display name (`Next.js 16.3 / TypeScript` for stack-detect's `React (Next.js)`) - the major.minor from the owning app's `package.json` (`^16.3.0` -> 16.3); with no `tsconfig.json`, the extensions of the files in scope decide JS vs TS, overriding stack-detect's Language; in a monorepo, the app owning the reviewed code; `unknown` for a part that is inconclusive}
+**Stack:** {display name, e.g. `Next.js 16.3 / TypeScript` - the `Stack` rule below}
 
 **Test framework:** {detected or recommended test framework}
 
@@ -237,6 +237,8 @@ Not assessed: {input the review needed but never saw - a file referenced but not
 Notes: {defects in the code under test rather than the tests, and observations outside this skill's concern, each naming the concern that owns it; omit when none}
 ```
 
+`Stack` is the Framework and Language as a display name - `Next.js 16.3 / TypeScript` for stack-detect's `React (Next.js)` - in place of stack-detect's `<Language> / <Framework>` rendering. The version is the major.minor from the owning app's `package.json` (`^16.3.0` -> 16.3; in a monorepo, the app owning the reviewed code). With no `tsconfig.json`, the extensions of the files in scope decide JS vs TS, overriding stack-detect's Language. A qualifier the instruction file adds (`(Pages Router)`) is dropped; a part that is inconclusive is `unknown`.
+
 `Issues Found` covers the test code in scope, including its harness and config (a missing setup import, an unreset handler, a raised retry count). A defect in the code under test goes in the trailing `Notes:` line naming the owning concern, not in `Issues Found`; the `Not assessed:` and `Notes:` lines follow whichever of the two sections was emitted.
 
 Severity calibration: High = false confidence (implementation-detail assertions, reflexively updated snapshots, own code mocked out at module level, a harness defect that stops tests exercising what they claim - handlers never installed, a missing setup import whose absence no test notices, a raised retry count masking a race); Medium = fragile or incomplete (brittle selectors, a missing loading, empty, or error state test, order dependence, a broken harness that fails loudly (jest-dom matchers in Jest `setupFiles` stop every suite with `expect is not defined`; they belong in `setupFilesAfterEnv`), fixed sleeps (High when the sleep is what makes a racing test pass, Medium when nothing shows it does)); Low = maintainability (inline literals over factories, naming, duplication). A large-tree snapshot rates Medium as fragile; it escalates to High when the history shows reflexive updating (a snapshot regenerated alongside unrelated changes, or a script that passes the overwriting update flag - `-u` / `--updateSnapshot` on Jest, `-u` / `--update` / `--update=all` on Vitest; `--update=new` and `--update=none` overwrite nothing) - rate the evidence, not the trajectory.
@@ -245,6 +247,4 @@ Severity calibration: High = false confidence (implementation-detail assertions,
 
 ## Avoid
 
-- Fixed sleeps or raised retry counts in e2e instead of auto-retrying assertions
 - Testing third-party library behavior instead of your integration with it
-- Reflexive `-u` after a snapshot breaks, without reading the diff

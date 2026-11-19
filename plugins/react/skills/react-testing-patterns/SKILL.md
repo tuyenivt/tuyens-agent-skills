@@ -48,6 +48,9 @@ it("calls onEdit with user id", async () => {
 ### Render with Providers
 
 ```tsx
+import { useState, type ReactElement, type ReactNode } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+
 // Compose every provider the tree reads: query client, store, theme, auth.
 export function Providers({ children }: { children: ReactNode }) {
   const [client] = useState(() => new QueryClient({
@@ -207,6 +210,8 @@ Under Vitest the fake clock needs `shouldAdvanceTime: true` - `advanceTimers` or
 Reserve for critical paths (auth, checkout). Query with `getByRole`/`getByLabel`, never CSS selectors.
 
 ```tsx
+import { test, expect } from "@playwright/test";
+
 test("user signs in", async ({ page }) => {
   await page.goto("/login");
   await page.getByLabel("Email").fill("user@example.com");
@@ -253,7 +258,7 @@ Severity rubric:
 
 No Category value is left unscored. Where a value appears in more than one band, the band naming your defect's condition wins; where two fit equally, take the higher. `Accessibility` is Major when a form or dialog carries no axe test, Minor when an axe test exists but role queries are missing. `E2E` is Major when a journey asserts on a timer or a CSS selector rather than a user-visible outcome, Minor otherwise.
 
-When writing tests rather than reviewing them, emit the tests themselves, then this same review envelope over what you wrote; `Scope:` lists the test files written and any setup file edited. A pre-existing setup defect the new tests need fixed is fixed and listed in `Scope:`; one they do not need is a finding marked `(pre-existing)`. When designing a plan, emit:
+When writing tests rather than reviewing them, emit the tests themselves, then this same review envelope over what you wrote; `Scope:` lists the test files written and any setup file edited. A pre-existing setup defect the new tests need fixed is fixed and listed in `Scope:`, not raised as a finding; one they do not need is a finding marked `(pre-existing)`. When designing a plan, emit:
 
 ```
 ## React Testing Plan

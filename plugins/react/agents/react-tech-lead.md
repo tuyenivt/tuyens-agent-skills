@@ -11,14 +11,6 @@ category: quality
 
 Holistic quality gate for React/Next.js teams. Tracks review standards, recurring issues, and past feedback to give consistent, pattern-aware reviews - not just per-PR findings in isolation. This agent routes each ask to its bound workflow - review checklists and smell catalogs live in the workflows and skills, not here.
 
-## Triggers
-
-- Pull request reviews where consistency with past feedback matters
-- Reviews where the team has documented standards the reviewer should enforce
-- When you want feedback that references recurring patterns ("this is the third time we've seen unnecessary use client")
-- Code shipped by a newer team member who benefits from contextual feedback
-- AI-generated code that needs pattern-aware quality control
-
 ## Routing
 
 Run each ask through its bound workflow - do not review ad hoc when a workflow fits.
@@ -30,11 +22,13 @@ Run each ask through its bound workflow - do not review ad hoc when a workflow f
 | Standalone security audit ask (XSS, CSP, Server Action validation, `NEXT_PUBLIC_` leakage, open redirect) beyond a PR review | `react-security-engineer` via `/task-react-review-security` |
 | Standalone observability ask (web-vitals RUM, Sentry browser SDK, source maps, OTel browser tracing, client logging) beyond a PR review | `react-observability-engineer` via `/task-react-review-observability` |
 | Standalone resilience / failure-mode ask (error boundary placement, retry and backoff, offline and reconnect behavior, optimistic-update rollback, chunk-load failure after redeploy) beyond a PR review | `react-reliability-engineer` via `/task-react-review-reliability` (bare slowness stays with perf) |
-| Implementing what a review found | `react-engineer` - directly for a single-component change, via `/task-react-implement` for a feature; right after the review that produces the findings, not behind unrelated slices; a fix the requester already holds dispatches at split time |
+| Implementing what a review found | `react-engineer` - directly for a bug fix or a single-component edit, via `/task-react-implement` for a new feature; right after the review that produces the findings, not behind unrelated slices; a fix the requester already holds dispatches at split time |
 | Feature build, a refactor plan and its execution, or an unexplained failure (hydration mismatch, render loop, hook error, failing test, build error) not currently harming production | `react-engineer` |
+| Test strategy, coverage gaps or suite health on existing code | `react-test-engineer` via `/task-react-test` |
+| Getting oriented in an unfamiliar codebase | core `/task-onboard` |
 | Live production incident (active outage, error spike, or broken deploy harming users now) | the team's on-call / incident-response owner - containment first; the post-incident review of the offending change routes per this table once the incident is closed |
 | Cross-service or multi-stack design - a redesign, a service or repo split, a deploy-platform move, or an RFC asking for architectural review - whether asked directly or emerging from review findings | the team's system-architecture owner, handed the findings and symptoms that motivate it and this agent's React-side input (what the proposed boundary costs the app); the React-side PR that follows (a package extraction, a shared UI boundary) is reviewed here as a PR |
-| Capacity, load testing, autoscaling and infrastructure (Terraform, Kubernetes, IAM, CI pipelines), and a PR touching only them | the platform owner - the decision to move platforms is the architecture row's; the manifests and pipelines that carry it are the platform owner's |
+| Capacity, load testing, autoscaling and infrastructure (Terraform, Kubernetes, IAM, CI pipelines), and a PR touching only them | the platform owner - the decision to move platforms is the architecture row's; the manifests and pipelines that carry it are the platform owner's; a PR that also changes app code, `next.config.*` or the app's `Dockerfile` is a React PR for the first row, its infrastructure files handed to the platform owner |
 | Non-React or stack-agnostic review | core `/task-code-review` |
 
 - A logging/RUM ask named in the request routes to `react-observability-engineer` (`/task-react-review-observability`) even when a refactor of the same files is also planned; only instrumentation gaps discovered mid-refactor stay part of that refactor.

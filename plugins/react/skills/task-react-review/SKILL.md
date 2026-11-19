@@ -77,13 +77,13 @@ Pass `--req <path>` to name a requirement source (ticket export, PRD, spec) for 
 
 ### Step 1 - Behavioral Principles
 
-Use skill: `behavioral-principles`. Accept parent's confirmation if invoked as a subagent.
+Use skill: `behavioral-principles`.
 
 ### Step 2 - Confirm Stack and Detect Framework
 
 Use skill: `stack-detect`. Accept pre-detected stack from parent if applicable. `stack-detect` keys the primary stack on the root manifest, so in a polyglot repo (a Next.js app under `apps/<name>` beside a Rails root) it may appear only under `Additional`; that counts when the diff or request sits inside that package - confirm against the package's own `package.json`, scope the run to it, and name the package in the Summary's `Notes`.
 
-With no `next` dependency, print `task-react-review covers Next.js App Router projects only; <project framework> is out of scope - use core's /task-code-review for a generic review.` and stop. Record the React, TypeScript and `next` versions (resolution below) - `stack-detect` emits no versions - and `Framework` as `Next.js <version>`, suffixed ` (Pages Router)` when routes exist only under `pages/` or ` (App + Pages Router)` when both `app/` and `pages/` hold routes (detection only - review guidance stays App Router). When the declared `next` is below 16.3 or `react` below 19.2, put `<package> <declared> is below the plugin floor (Next.js 16.3, React 19.2); output targets Next.js 16.3 and React 19.2 - upgrade first.` in the Summary's `Notes` (`<package>` is `Next.js` or `React`; both below is one line, `Next.js 15.5.4 and React 18.3.1 are below the plugin floor ...`) and continue. Every recorded version (`<declared>` and TypeScript included) is the one the nearest lockfile at or above the package resolves for it (its own, else the workspace root's), else the lower bound of the `package.json` range (the package's, else the root's for a hoisted dependency; `^16.1.0` -> `16.1.0`), written in full, not as the major; a package with no `tsconfig.json` of its own records `JavaScript` in place of `TypeScript <version>` (the writer's `stack` is then `javascript-nextjs`).
+With no `next` dependency, print `task-react-review covers Next.js App Router projects only; <project framework> is out of scope - use core's /task-code-review for a generic review.` and stop. Record the React, TypeScript and `next` versions (resolution below) - `stack-detect` reads none from a manifest - and `Framework` as `Next.js <version>`, suffixed ` (Pages Router)` when routes exist only under `pages/` or ` (App + Pages Router)` when both `app/` and `pages/` hold routes (detection only - review guidance stays App Router). When the declared `next` is below 16.3 or `react` below 19.2, put `<package> <declared> is below the plugin floor (Next.js 16.3, React 19.2); output targets Next.js 16.3 and React 19.2 - upgrade first.` in the Summary's `Notes` (`<package>` is `Next.js` or `React`; both below is one line, `Next.js 15.5.4 and React 18.3.1 are below the plugin floor ...`) and continue. Every recorded version (`<declared>` and TypeScript included) is the one the nearest lockfile at or above the package resolves for it (its own, else the workspace root's), else the lower bound of the `package.json` range (the package's, else the root's for a hoisted dependency; `^16.1.0` -> `16.1.0`), written in full, not as the major; a package with no `tsconfig.json` of its own records `JavaScript` in place of `TypeScript <version>` (the writer's `stack` is then `javascript-nextjs`).
 
 ### Step 3 - Resolve the Diff
 
@@ -94,7 +94,7 @@ The handle may include a `prior_checkpoint` block (a prior `review-<branch>.md` 
 Capture the current SHAs for the report's checkpoint frontmatter - `current_head_sha = git rev-parse <head_ref>`, `current_base_sha = git rev-parse <base_ref>` - and decide the round (Step 3.5) before reading anything else. Then read once and reuse:
 
 - `git diff <base>...<head>`
-- `git diff --name-status <base>...<head>`
+- `git diff -M --name-status <base>...<head>`
 - `git log <base>..<head>` (full messages - Phase 0 reads acceptance criteria from commit bodies)
 
 **Skip entirely** when invoked as a subagent and the parent passed the handle plus pre-read artifacts.
@@ -115,7 +115,7 @@ Otherwise (valid prior checkpoint present):
 upstream=$(git rev-parse --abbrev-ref --symbolic-full-name "<head_short_name>@{u}" 2>/dev/null)
 ```
 
-If `upstream` resolves to `<remote>/<branch>` form, split and run:
+If `upstream` resolves to `<remote>/<branch>` form and `<remote>` is a configured remote (`git for-each-ref --format='%(upstream:remotename)' refs/heads/<head_short_name>` prints that name; `.` is a local upstream branch with a slash in its name - skip silently), split and run:
 
 ```bash
 git fetch <remote> <branch>
@@ -151,7 +151,7 @@ Scan the file list and diff for the signals listed under **Scope**. Log each fir
 - 2+ categories -> promote to Full
 - User passed an explicit scope -> respect it; still log signals so the Summary documents why
 
-**Scope precedence on round 2+:** user flag > firing signals. Signals are scored on the full range every round, so a scope that escalated in round 1 escalates again on its own - nothing is inherited from the prior checkpoint. When the resolved scope still falls below the checkpoint's (round 1 was user-flagged), note in Summary: `Scope narrowed vs round <prior.round>: <list> - re-run with <flags> to re-cover.`
+**Scope precedence on round 2+:** user flag > firing signals. Signals are scored on the full range every round, so a scope that escalated in round 1 escalates again on its own - nothing is inherited from the prior checkpoint. When the resolved scope still falls below the checkpoint's (round 1 was user-flagged wider, or this round's flag is narrower than what round 1 escalated to), note in Summary: `Scope narrowed vs round <prior.round>: <list> - re-run with <flags> to re-cover.`
 
 Surface the decision in Summary; if escalated, append `auto-escalated from Core; signals: <list>`.
 
@@ -274,7 +274,7 @@ Spawn these right after Phase A, once depth is final (an auto-promotion to `deep
 - The resolved review target (`base_ref`, `head_ref`) plus the pre-read diff, `--name-status` list and commit log (no re-running git)
 - The depth level
 - The pre-confirmed stack and framework - `Next.js <version>` with its Step 2 router suffix, the React version, and the Step 2 below-floor line or `none` - so the lens skips its own detection, scope stop and floor check
-- Instruction to return findings in its own Output Format
+- Instruction to load `behavioral-principles` as its own Step 1 (or the whole Rules section and the disclosure block inlined in the prompt) and to return findings in its own Output Format
 
 **Failure isolation:** if a subagent fails or times out, continue with the rest. Note the missing scope in Summary.
 
@@ -299,7 +299,7 @@ When Step 5 ran, also merge the subagent findings into the single Output Format 
 
 Use skill: `review-finding-verify` with the assembled findings (including any merged back from subagents), the diff already read, and `base_ref` / `head_ref`.
 
-Runs before reconciliation so prior-round matching sees the corrected set; a finding only carried from a prior round, not re-derived this round, is not re-verified. Publish only rows whose Verdict is not `Dropped`, carrying the skill's corrected `file:line`, `Label` and `Annotation` columns - the annotation goes on the finding's heading, and the table itself is not published. A finding whose heading file is a path this round's `name_status` does not list (a `-` no-cite row is excluded) carries `_(pre-existing)_` as its first annotation group after the `file:line` when verify gave it no group opening `pre-existing` (verify leaves an `Unverified` row unattributed, so this is where it gets its marker). Carry its tally into Summary in the atomic's Summary form.
+Runs before reconciliation so prior-round matching sees the corrected set; a finding only carried from a prior round, not re-derived this round, is not re-verified and not in the tally. Publish only rows whose Verdict is not `Dropped`, carrying the skill's corrected `file:line`, `Label` and `Annotation` columns - the annotation goes on the finding's heading, and the table itself is not published. A finding whose heading file is a path this round's `name_status` does not list (an `Unverified` row whose reason is `no cite` is excluded) carries `_(pre-existing)_` as its first annotation group after the `file:line` when verify gave it no group opening `pre-existing` (verify leaves an `Unverified` row unattributed, so this is where it gets its marker). Carry its tally into Summary in the atomic's Summary form.
 
 ### Step 6.6 - Reconcile Prior Findings (round 2+ only)
 
@@ -307,13 +307,13 @@ Skip on round 1. Otherwise Use skill: `review-prior-findings-reconcile` with the
 
 - `prior_report`: the body of the file at the handle's `report_path` (frontmatter excluded), passed as written - its headings already carry the publish-time `_(pre-existing)_` groups (`review-change-intent`'s `prior_report_path` in Phase 0 is this same path)
 - `diff`: the full-range diff from Step 3
-- `name_status`: the full-range `git diff --name-status <base_ref>...<head_ref>` from Step 3
+- `name_status`: the full-range `git diff -M --name-status <base_ref>...<head_ref>` from Step 3
 - `head_sha`: `current_head_sha`
 - `base_ref`: the handle's `base_ref` - reconcile derives the merge base from it
 
 The reconcile skill returns a Markdown table, any note lines (a missing section, a lens report not projected, a count mismatch) and a tally line. Insert all three, in that order, under `## Prior Round Reconciliation` (see Output Format).
 
-`Still open` **and `Needs re-check`** rows are unresolved: carry both into `## High-Impact Findings` at their prior label, mapped before publication (`[Blocker]`, `[High]`, `[Critical]` -> `[Must]`; any other label outside the two -> `[Recommend]`; `[Praise]` never carried), keeping the prior heading's annotations and adding `_(carried from round <N>)_` as its own heading group (`<N>` = the round the finding first appeared: the prior's own carried marker when present, else `prior.round`), so the Assessment rule sees a carried `[Must]` and the next round can reconcile them again. A carried finding this round's own pass re-derives publishes once, at the higher label. A `Still open` or `Needs re-check` row whose claim names an acceptance criterion or an unrequested change is not carried: Phase 0 re-derives those from the full range, so the finding publishes only as Phase 0's own finding at Phase 0's label, noted `_(carried from round <N>)_`, and nowhere when Phase 0 drafts none for it (for a criterion: met, deferred, untraceable, gone from the source, or no source resolved; for a change: now requested by the source, or, with no source, the commit log's stated intent - core's `task-code-review` rule); its reconciliation row stays as reconcile wrote it. Mirror each carried finding (and each Phase 0 finding that took a carried marker) in `## Next Steps` with the same marker. Do not emit a standalone "Carry-Over Open Items" section.
+`Still open` **and `Needs re-check`** rows are unresolved: carry both into `## High-Impact Findings` at their prior label, mapped before publication (`[Blocker]`, `[High]`, `[Critical]` -> `[Must]`; any other label outside the two -> `[Recommend]`; `[Praise]` never carried), keeping the prior heading's annotations and adding `_(carried from round <N>)_` as its own heading group, the heading citing reconcile's `now at line <n>` line when its Notes carry one (`<N>` = the round the finding first appeared: the prior's own carried marker when present, else `prior.round`), so the Assessment rule sees a carried `[Must]` and the next round can reconcile them again. A carried finding this round's own pass re-derives publishes once, at the higher label. A `Still open` or `Needs re-check` row whose claim names an acceptance criterion or an unrequested change is not carried: Phase 0 re-derives those from the full range, so the finding publishes only as Phase 0's own finding at Phase 0's label, noted `_(carried from round <N>)_`, and nowhere when Phase 0 drafts none for it (for a criterion: met, deferred, untraceable, gone from the source, or no source resolved; for a change: now requested by the source, or, with no source, the commit log's stated intent - core's `task-code-review` rule); its reconciliation row stays as reconcile wrote it. Mirror each carried finding (and each Phase 0 finding that took a carried marker) in `## Next Steps` with the same marker. Do not emit a standalone "Carry-Over Open Items" section.
 
 ### Step 7 - Write Report
 
@@ -323,7 +323,7 @@ Use skill: `review-report-writer` with `report_type: review`, `report_body` (the
 - `mode: full` (the writer's only accepted value), `round` (from Step 3.5), `prior_head_sha` = `prior_checkpoint.head_sha` (omit on round 1)
 - `scope` (resolved in Step 4, mapped to the writer's enum: `Core` -> `core-only`, `+Sec` -> `+sec`, `+Perf` -> `+perf`, `+Obs` -> `+obs`, `+Rel` -> `+rel`, `Full` -> `full`; two or three explicit extra scopes map to their tokens space-joined in `+perf +sec +obs +rel` order, and four are `Full` -> `full` - the writer rejects unmapped display values), `depth` (resolved/auto-promoted), `stack = typescript-nextjs` (`javascript-nextjs` when Step 2 recorded `JavaScript`)
 
-Write before ending; print the confirmation line.
+Write before ending; print the confirmation line after the report body.
 
 ## Feedback Labels
 
@@ -338,7 +338,7 @@ No `[Question]`, `[Suggestion]`, `[Consider]`, `[Nit]`, `[Nitpick]`, or `[Praise
 
 The fence below delimits the template for display only - it is not part of the report. Emit `report_body` as raw Markdown so headings, tables, and lists render; never wrap the whole report in a code fence.
 
-**Heading annotations** follow the bare `file:line`, each as its own group: the verify pass's `_(pre-existing)_` (its combined `_(pre-existing; newly reachable via <path>)_` written as `_(pre-existing)_ _(newly reachable via <path>)_`), `_(unverified: <reason>)_`, `_(mechanism: <actual>)_`, and `_(carried from round <N>)_`; none on a `Confirmed` finding without a mechanism note. `review-prior-findings-reconcile` keys its `untouched` classification on `_(pre-existing)_` in the heading, so dropping it misclassifies the finding next round.
+**Heading annotations** follow the bare `file:line`, each as its own group: the verify pass's `_(pre-existing)_` (its combined `_(pre-existing; newly reachable via <file:line>)_` written as `_(pre-existing)_ _(newly reachable via <file:line>)_`), `_(unverified: <reason>)_`, `_(mechanism: <actual>)_`, and `_(carried from round <N>)_`; none on a `Confirmed` finding without a mechanism note. `review-prior-findings-reconcile` keys its `untouched` classification on `_(pre-existing)_` in the heading, so dropping it misclassifies the finding next round.
 
 **Assessment follows the open-label set, not a mood:** `Request Changes` when any `[Must]` is open (new this round or carried); `Approve` when no `[Must]` is open, even if `[Recommend]`s remain; `Discuss` when the blocker is a design disagreement a finding cannot settle.
 
@@ -357,11 +357,11 @@ The fence below delimits the template for display only - it is not part of the r
 - **Findings verified:** <N> confirmed, <M> reattributed, <U> unverified, <K> dropped (<F> false positive, <R> resolved by diff) _(the parenthetical only when K > 0)_
 - **Requirement Source:** <`review-change-intent`'s line value as emitted: each source with its authority, two joined by ` + `> _(this line and the next are emitted together, or both omitted when Phase 0 resolved no source)_
 - **Requirement Fit:** <n> met, <n> partial, <n> unmet, <n> deferred, <n> untraceable
-- **Notes:** <one line per floor, round, scope or depth note the Workflow requires - the Step 2 below-floor line, `Prior report lacks checkpoint metadata`, `Same head as round <N>`, `Prior checkpoint unreachable`, `Base branch advanced`, `Base ref changed`, `Scope expanded round <N>`, `Scope narrowed vs round <N>`, `Depth narrowed vs round <N>`, `Scope incomplete: <scope>`, `lenses ran inline (no subagent runtime)`, `Local <head_short_name> is ahead of <remote>/<branch>`, the package the run was scoped to, and the per-signal `signal: <category> -> <file:line>` log; omit the line when none apply>
+- **Notes:** <one nested bullet per floor, round, scope or depth note the Workflow requires - the precondition handle's `notes` verbatim, the Step 2 below-floor line, `Prior report lacks checkpoint metadata`, `Same head as round <N>`, `Prior checkpoint unreachable`, `Base branch advanced`, `Base ref changed`, `Scope expanded round <N>`, `Scope narrowed vs round <N>`, `Depth narrowed vs round <N>`, `Scope incomplete: <scope>`, `lenses ran inline (no subagent runtime)`, `Local <head_short_name> is ahead of <remote>/<branch>`, the package the run was scoped to, and the per-signal `signal: <category> -> <file:line>` log; omit the line when none apply>
 
 ## Change Brief
 
-**Requested:** <what the change was asked to do, citing the source; `(inferred from commits)` when no source resolved>
+**Requested:** <what the change was asked to do, citing the source; `review-change-intent`'s inferred marker as emitted when no source resolved>
 
 **Delivered:** <the mechanism implemented and where>
 
@@ -447,7 +447,7 @@ _Omit if no actionable findings._
 
 ## Self-Check
 
-- [ ] Step 1: `behavioral-principles` loaded (or accepted from parent)
+- [ ] Step 1: behavioral-principles loaded
 - [ ] Step 2: Next.js confirmed (against the package's own manifest in a monorepo), or the out-of-scope line printed and the run stopped; React, TypeScript (or `JavaScript`) and `next` versions and `Framework` with its router suffix recorded; below-floor line in `Notes` when the declared `next` or `react` is below the floor
 - [ ] Step 3: `review-precondition-check` ran (or handle received); a fail-fast was surfaced verbatim and stopped the run; current_head_sha and current_base_sha captured and the round decided before the diff and commit log were read once and reused
 - [ ] Step 3.5 - round decided (1 / prior + 1 / no-op); auto-fetch attempted only when a prior checkpoint exists and `head_is_remote` is false, a differing remote SHA resolved as behind (stop), ahead (`Local ... is ahead` note) or diverged (stop); the full `<base_ref>...<head_ref>` range analyzed regardless of round; no-op path exits without writing the report
@@ -458,16 +458,12 @@ _Omit if no actionable findings._
 - [ ] Phase C: layering, RSC / Client split, custom hook / prop drilling / context discipline, settings, module boundaries, provider sandwich applied
 - [ ] Phase D: `complexity-review` + `react-overengineering-review` applied; React AI smells covered (pattern inflation, over-abstraction, redundant prop transforms, `useEffect` misapplication, memo overuse, `as any`, anonymous default-export components)
 - [ ] Phase E: naming, co-location, magic numbers, component length, conditional ladders, logging hygiene
-- [ ] Missing tests raised as a named finding (not buried)
-- [ ] Every Must cites system risk
-- [ ] Every finding has label + `file:line` + actionable React fix
-- [ ] Step 5: extra scopes spawned after Phase A at the final depth, in parallel, with the pre-resolved diff, name-status list and log plus the confirmed framework (router suffix included), React version and below-floor line or `none`
+- [ ] Step 5: subagent loaded behavioral-principles, or the whole Rules section and the disclosure block inlined in the spawning prompt; extra scopes spawned after Phase A at the final depth, in parallel, with the pre-resolved diff, name-status list and log plus the confirmed framework (router suffix included), React version and below-floor line or `none`
 - [ ] Step 6: cross-phase duplicates collapsed (runs whether or not Step 5 ran); subagent findings merged into one intent-ordered Findings list with each lens's `Label` carried through unchanged; raw reports not appended; every non-finding section preserved under `## Scope Sections`; failed/missing scope noted as `Scope incomplete: <scope>`; Next Steps tagged `[Implement]` / `[Delegate]`
 - [ ] Depth honored: `standard` ran Phases A-E (C-D skipped only by the low-risk short-circuit); `deep` additionally ran the Phase C and Phase D depth branches and spawned every extra scope at `deep`
-- [ ] Assessment set from the open-label set per the Output Format rule, not from overall impression
 - [ ] Step 6.5 - review-finding-verify ran on all assembled findings; Dropped rows excluded; verdict labels and annotations applied, an untouched-file finding marked `_(pre-existing)_` at publish; tally in Summary
 - [ ] Step 6.6 - on round 2+, review-prior-findings-reconcile ran with `head_sha`, `base_ref` and the prior body passed as written; reconciliation table, any note lines and tally inserted in that order; Still open and Needs re-check rows carried into High-Impact Findings and Next Steps with mapped labels and `_(carried from round <N>)_`
-- [ ] Step 7: review report written via `review-report-writer` with full checkpoint fields (`branch` = `head_short_name`, mode, round, prior_head_sha when round > 1, head_sha, base_sha, scope, depth, stack); confirmation line printed
+- [ ] Step 7: `report_body` matches the Output Format (every Must carries System Risk, every finding a label, `file:line` and a React fix, Assessment read from the open-label set); review report written via `review-report-writer` with full checkpoint fields (`branch` = `head_short_name`, mode, round, prior_head_sha when round > 1, head_sha, base_sha, scope, depth, stack); confirmation line printed
 
 ## Avoid
 

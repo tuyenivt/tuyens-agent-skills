@@ -24,7 +24,7 @@ Workflow needs Next.js-specific orientation: router, config mode, state, data fe
 - Detect state layer - `useState`+`useContext` (Context-only providers count here), Zustand, Redux Toolkit, Jotai, MobX, or none. Server-cache libraries answer data fetching, not state. Report a second store library as a finding, not a footnote: two are a migration in progress or an accident - a library installed beside code still on its predecessor's API (Redux Toolkit in dependencies, `createStore` in the code) counts.
 - Detect data fetching - Server Components (`fetch` or the ORM) with Server Actions for mutations, TanStack Query, SWR, Apollo, urql, RTK Query, or a raw HTTP client (axios/fetch with no cache library).
 - Detect the persistence layer - Prisma (`prisma/schema.prisma`, a `prisma/schema/` directory, or a `prisma.config.*` pointing elsewhere), Drizzle (`drizzle.config.*`), Kysely or a raw driver (a `pg`/`mysql2`/`postgres` dependency with no ORM config), or none. A Next.js repo with an ORM is a fullstack app: report the server surface, not just the UI.
-- Detect the deployment target - managed platform (`vercel.json`, `@vercel/*` dependencies, platform config; a `.vercel/` directory only in a local checkout - create-next-app git-ignores it) vs self-hosted (`Dockerfile`, `docker-compose.*`, `output: "standalone"` in `next.config.*`); with neither signal, report `static/unknown - no deploy signal observed`. Self-hosted changes the caching, image, and ISR story materially.
+- Detect the deployment target - managed platform (`vercel.json`, `@vercel/*` dependencies, platform config; a `.vercel/` directory only in a local checkout - create-next-app git-ignores it) vs self-hosted (`Dockerfile`, `docker-compose.*` / `compose.*`, `output: "standalone"` in `next.config.*`); with neither signal, report `static/unknown - no deploy signal observed`. Self-hosted changes the caching, image, and ISR story materially.
 
 ## Patterns
 
@@ -32,21 +32,18 @@ Workflow needs Next.js-specific orientation: router, config mode, state, data fe
 
 | File                              | What it tells you                                          |
 | --------------------------------- | ---------------------------------------------------------- |
-| `next.config.*`                   | Config mode (`cacheComponents`, `reactCompiler`, top-level or `experimental.*`), `output`, a `webpack` key with no `turbopack` key (own or from a `with...()` wrapper) |
 | `tsconfig.json`                   | TS config; `strict: true` matters; absent with `jsconfig.json` = JavaScript project |
 | `tailwind.config.*` / `postcss.config.*` | Tailwind; the version is the declared `tailwindcss` in `package.json`; markers when it is unresolved - `tailwindcss` as a PostCSS plugin or a config without `@config` is v3; `@tailwindcss/postcss` or `@import "tailwindcss"` in the entry CSS is v4 |
 | `.env.example` (`.env*` is git-ignored by create-next-app, `.env.example` included unless negated) | Env vars; `NEXT_PUBLIC_*` values are inlined into the client bundle at build |
 | `eslint.config.*` / `biome.json` / `.prettierrc.*` | Lint/format config; a `.eslintrc.*` is a leftover |
 | `vitest.config.*` / `jest.config.*` | Vitest or Jest unit/component runner             |
 | `playwright.config.*` / `cypress.config.*` | E2E framework (Cypress may also run component tests) |
-| `prisma/schema.prisma` / `drizzle.config.*` | ORM and migration tool; fullstack app          |
-| `Dockerfile` / `docker-compose.*` / `compose.*` | Self-hosted; check for `output: "standalone"` |
 | `src/server/` or `lib/server/`    | Service layer; the reuse seam for a future API    |
 
 ### Bootstrap
 
 1. Install: `<manager> install` (manager per the Rules' fallback chain; Node from `engines.node` or `.nvmrc`, else Node 22.12+ or 24).
-2. Env: when `.env.example` exists, copy it to `.env.local` - Next loads it and create-next-app git-ignores `.env*`; check `.gitignore` before trusting that for `.env`; fill required keys. With no example file, write `none observed - no example file` and list the env names the code reads. The Prisma CLI does not read `.env.local`: it takes `DATABASE_URL` from what `prisma.config.ts` loads (typically `dotenv/config`, i.e. `.env`) or the shell.
+2. Env: when `.env.example` exists, copy it to `.env.local` - Next loads it and create-next-app git-ignores `.env*`; check `.gitignore` before trusting that for `.env`; fill required keys. With no example file, write `none observed - no example file` and list the env names the code reads. The Prisma CLI does not read `.env.local`: it takes `DATABASE_URL` from what `prisma.config.ts` loads (typically `dotenv/config`, i.e. `.env`) or the shell, so `DATABASE_URL` goes in that file too.
 3. Fullstack (ORM detected): start the database (compose service when present) and run migrations through the detected manager's runner (`npx` / `pnpm exec` / `yarn` / `bunx`: `prisma migrate dev`, then `prisma generate` on Prisma 7+, where migrate no longer generates; `drizzle-kit migrate`) before first run. Prisma 7+ with no `prisma.config.*` cannot migrate (`datasource.url` is required there) - reported as `migration command unconfirmed - no prisma.config`.
 4. Run: `<manager> run dev` - `:3000` unless the script passes `-p`/`--port` or `PORT` is set.
 5. Verify: open entry route (mid-migration: one route from each router); check `pages/api/*` or `app/**/route.ts` if an API exists.
@@ -92,7 +89,7 @@ Workflow needs Next.js-specific orientation: router, config mode, state, data fe
 - **Store-on-server (Zustand/Redux)** - module-level stores share state across requests on the server. Instantiate per-request in a provider or keep stores in `"use client"` modules only.
 - **ORM client without a hot-reload guard** (any ORM) - a module-scope client not cached on `globalThis` leaks a pool per edit in development until the database refuses connections: see `react-server-data-layer`.
 - **Proxy doing data work** - `proxy.ts` (or a leftover `middleware.ts`) importing the ORM or calling the network on every matched request: see `react-nextjs-patterns`.
-- **Self-hosted ISR and CDN rules** (self-hosted only) - local-disk ISR cache with more than one instance, a CDN cache rule that does not bypass on the session cookie, a standalone Dockerfile that skips `.next/static` / `public/` or passes `NEXT_PUBLIC_*` only at run time (they inline at build): see `react-selfhost-operations`.
+- **Self-hosted ISR and CDN rules** (self-hosted, or a self-host move a repo document plans) - local-disk ISR cache with more than one instance, a CDN cache rule that does not bypass on the session cookie, a standalone Dockerfile that skips `.next/static` / `public/` or passes `NEXT_PUBLIC_*` only at run time (they inline at build): see `react-selfhost-operations`.
 
 ### First-PR Safe Zones
 
@@ -108,10 +105,9 @@ Composed by `task-onboard`, inject into its sections; invoked standalone, emit t
 - **Local Bootstrap**: install command, env file, database and migration step when an ORM is detected, run command, port (from the dev script's `-p`/`--port` or `PORT`, else `:3000`), entry route. Any documented command the repo contradicts is reported here, naming both what the docs say and what the repo supports.
 - **Architecture Map**: router convention, where components, hooks and utilities live (`components/`, `hooks/`, `lib/` or `utils/`, under `src/` or the root), server/client boundary (`"use client"` placement) on the App Router, API location (`app/**/route.ts`, `pages/api`, or external), service layer (`src/server/`, `lib/server/`) when present.
 - **Conventions**: TS strict, how the styling and data-fetching libraries are used (tokens and dark mode; where fetches and mutations live), form handling, auth provider, test framework and coverage gap.
-- **Risk Hotspots**: the Risk Hotspots list above is the source; emit every entry that applies to the detected router plus the conditional sets (ORM detected adds the hot-reload guard; self-hosted adds ISR/CDN). On a whole repo it is a floor, not a closed set - a hazard this project has that no entry names still gets reported here, one line, named plainly; on partial input the rule above governs.
+- **Risk Hotspots**: the Risk Hotspots list above is the source; emit every entry that applies to the detected router plus the conditional sets (ORM detected adds the hot-reload guard; self-hosted, or a self-host move a repo document plans, adds ISR/CDN). An entry is listed on its trigger alone; cite the file when the repo shows the hazard. On a whole repo it is a floor, not a closed set - a hazard this project has that no entry names still gets reported here, one line, named plainly; on partial input the rule above governs.
 - **First-PR Safe Zones**: scoped to observed structure.
 
 ## Avoid
 
-- Listing every UI dep - call out the one the project commits to
 - Recommending Apollo on a TanStack Query project (or vice versa) without justification

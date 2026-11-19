@@ -47,6 +47,9 @@ Identity values (theme, auth, locale) work in either Context or a tiny Zustand s
 ### useReducer for coupled fields
 
 ```tsx
+type Filters = { category: string; sort: string; page: number };
+const initial: Filters = { category: "", sort: "", page: 1 };
+
 type Action =
   | { type: "setCategory"; value: string }
   | { type: "setSort"; value: string }
@@ -68,6 +71,7 @@ Reach for `useReducer` when one input must move several fields atomically; other
 ```tsx
 import { create } from "zustand";
 
+type CartItem = { id: string; price: number; quantity: number };
 type CartStore = {
   items: CartItem[];
   add: (i: CartItem) => void;
@@ -115,6 +119,7 @@ Reach for Jotai over Zustand when consumers read disjoint slices that would othe
 const FormContext = createContext<{ values: Record<string, string>; set: (k: string, v: string) => void } | null>(null);
 
 // Good - form values in useReducer / React Hook Form / Zustand; Context holds only stable identity.
+type User = { id: string; name: string };
 const AuthContext = createContext<{ user: User; logout: () => void } | null>(null);
 ```
 
@@ -150,6 +155,8 @@ With `cacheComponents: true`, Next hides the route you leave with `<Activity>` i
 ### Redux Toolkit (when justified)
 
 ```tsx
+import { createSlice, type PayloadAction } from "@reduxjs/toolkit";
+
 const cart = createSlice({
   name: "cart",
   initialState: { items: [] as CartItem[] },
@@ -164,12 +171,12 @@ Use only when the project already needs middleware (sagas, undo/redo, cross-cutt
 
 ## Output Format
 
-When migrating, write `Primary library` as `{incumbent} -> {target}`, `Owner` as `{current} -> {target}` per slice, and order Findings as the migration sequence - server state out first, then one slice at a time; a slice nobody reads from the old store is done. The Findings list is the sequence; no separate order line. Stores lists the target stores and, when the incumbent is a store, the incumbent with its Domain suffixed `(retiring)`; a migration to no store writes only the incumbent row. When designing, the State Map and Stores describe the proposed architecture and Findings flag risks in it, using the same Issue values to name the mistake the design would otherwise make; state that has no owner yet takes the proposed name. When the design touches existing code, defects already in it are ordinary Findings marked `(pre-existing)` at their own severity. When auditing, the consuming workflow owns the finding envelope; invoked standalone, emit the State Map and Stores as the target state (`Owner` is the target owner, the current one named in the Fix - the `{current} -> {target}` form is migration-only), order Findings by severity, one finding per root cause (two slices duplicated across the same two stores are one `Duplicate-Source`; Location lists every file it spans, leading with the one the fix changes); `Primary library` is then the recommendation, not the incumbent. A design spanning several mechanisms names the one holding the largest client-state surface as `Primary library` and a scoped store as `Secondary`.
+When migrating, write `Primary library` as `{incumbent} -> {target}` (an incumbent outside the enum by its own name, `Redux (createStore)`), `Owner` as `{current} -> {target}` per slice, and order Findings as the migration sequence - server state out first, then one slice at a time; a slice nobody reads from the old store is done. The Findings list is the sequence; no separate order line. Stores lists the target stores and, when the incumbent is a store, the incumbent with its Domain suffixed `(retiring)`; a migration to no store writes only the incumbent row. When designing, the State Map and Stores describe the proposed architecture and Findings flag risks in it, using the same Issue values to name the mistake the design would otherwise make; state that has no owner yet takes the proposed name. A finding names a mistake the request asks for or implies, or a risk the design leaves open; a choice the design simply makes correctly is not one. When the design touches existing code, defects already in it are ordinary Findings marked `(pre-existing)` at their own severity. When auditing, the consuming workflow owns the finding envelope; invoked standalone, emit the State Map and Stores as the target state (`Owner` is the target owner, the current one named in the Fix - the `{current} -> {target}` form is migration-only), order Findings by severity, one finding per root cause (two slices duplicated across the same two stores are one `Duplicate-Source`, and occurrences with different fixes stay separate; Location lists every file it spans, leading with the one the fix changes); `Primary library` is then the recommendation, not the incumbent. A design spanning several mechanisms names the one holding the largest client-state surface (most State Map rows) as `Primary library` and a second library serving one domain as `Secondary`; several stores of one library are one library.
 
 ```
 ## React State Architecture
 
-**Stack:** {the React app's Framework and Language as a display name (`Next.js 16.3 / TypeScript` for stack-detect's `React (Next.js)`; its `Additional` `Frontend:` entry when the primary stack is not React), the major.minor from that app's `package.json`}
+**Stack:** {display name, e.g. `Next.js 16.3 / TypeScript` - the `Stack` rule below}
 
 Primary library: {Zustand | Redux Toolkit | Jotai | Context-only | none - useState/useReducer plus a server-cache library | none - Server Components and useState/useReducer only}
 
@@ -199,6 +206,8 @@ Not assessed: {input the review needed but never saw - a file referenced but not
 Notes: {observations outside this skill's concern, each naming the owning concern (a module-scope `QueryClient` -> data fetching; a persisted token -> application security); omit when none}
 ```
 
+`Stack` is the Framework and Language as a display name - `Next.js 16.3 / TypeScript` for stack-detect's `React (Next.js)` - in place of stack-detect's `<Language> / <Framework>` rendering. The version is the major.minor from the owning app's `package.json` (`^16.3.0` -> 16.3; in a monorepo, the app owning the reviewed code). With no `tsconfig.json`, the extensions of the files in scope decide JS vs TS, overriding stack-detect's Language. A qualifier the instruction file adds (`(Pages Router)`) is dropped; a part that is inconclusive is `unknown`. When the primary stack is not React, the slot takes stack-detect's `Additional` `Frontend:` entry.
+
 Derived values are not slices - they never get a State Map row; a stored one is a `Stored-Derived` finding. Jotai atom families take a Stores row with Middleware `-`; Context providers and server-cache libraries do not get Stores rows, and a target with no store at all writes one row `none` with `-` in every other cell. A migration map lists unchanged slices too, owner unchanged; a slice written but never read takes the row with Owner `{current} -> removed` and no finding, and an action nothing dispatches is named as removed in its slice's Rationale. A context bundling unrelated values is `Context-Re-render` (the re-render is the defect); a store bundling domains is `Mega-Store`. Category `Identity` covers auth/theme/locale, a session-derived `userId` passed as props included (Owner: the Server Component); feature-scoped shared values (grid atoms) are `Shared UI`. `Duplicate-Source`: the same state has two owners (URL copied into `useState`, one slice duplicated across stores); the Fix names the surviving owner. Server data mirrored into a store stays `Server-State-In-Store`.
 
 Severity: **Critical** = wrong data shown or updates lost (store mutation without a new reference, two sources of truth disagreeing); **High** = broad re-render or staleness (server data mirrored into a store, context re-rendering per keystroke, SSR hydration mismatch); **Medium** = structure debt (mega-store, stored derived, URL candidate, over-subscription) and stale-on-return; **Low** = convention drift (a `Wrong-Mechanism` that costs only idiom - Context where a tiny store would read better, with no re-render cost). An Issue value's row is set by the condition named; `Wrong-Mechanism` is Low when it costs only idiom, Medium otherwise, High when it is already producing staleness or a broad re-render. `Duplicate-Source` owners that still agree are High (a staleness risk); once they disagree, Critical. `Stored-Derived` is Medium, Critical once the stored value is out of step with its source (still `Stored-Derived`, not `Duplicate-Source`). A defect matching a named example takes that row's severity; where a named example and a general clause both fit, the named example wins; where two named examples fit, the higher row wins. The general clauses cover unnamed cases.
@@ -207,6 +216,5 @@ If stack-detect's Framework is not React and the project has no React sources, e
 
 ## Avoid
 
-- Reaching for Redux when useState + one Zustand store would do.
 - Prop drilling past 2 levels when a store or scoped context fits.
 - Per-keystroke dispatch into a shared store - debounce it or keep the value local / in the URL.

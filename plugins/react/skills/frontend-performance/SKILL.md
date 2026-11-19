@@ -113,10 +113,11 @@ Fixes:
 
 Profile first (React DevTools Profiler). Common causes: parent passing new object/array refs as props, context value churn re-rendering all consumers, missing list keys. Fix at the source: stabilize references (hoist constants, memoize callbacks passed to memoized children), split contexts into focused pieces, use selectors.
 
-Memoize only when profiling shows a slow render. Memoizing simple components adds overhead without benefit. With the React Compiler on, compiled components and values are memoized at build time; hand-written `memo`/`useMemo` stays only where the profiler shows the compiler missed a case.
+Memoizing simple components adds overhead without benefit; the memoization Rule decides when a hand-written `memo`/`useMemo` stays.
 
 ```tsx
 import { memo, useMemo } from "react"
+// Row, D3Chart and complexSortFn are the project's
 
 // Good: only the expensive child is memoized
 const ExpensiveChart = memo(function ExpensiveChart({ data }: { data: Row[] }) { return <D3Chart data={data} /> }) // named: eslint-config-next's react/display-name rejects an anonymous arrow
@@ -160,16 +161,16 @@ function Report({ data }: { data: Row[] }) {
 Consuming workflow skills depend on this structure.
 
 - Never invent numbers: a value is `(estimated)` only when derived from supplied data (a lab proxy such as TBT for INP, a sibling route's RUM) - a lab run's own reading of the reviewed route is `(measured)`; from static review alone write `Unknown - not measured` and set Status to `Unknown`. Supplied measurements are written `{value} (measured)`; when field (CrUX, RUM) and lab values both exist, the field value fills the cell, the lab value follows as `(lab: {value})`, and Status rates the field value; several routes with their own field data take one Core Web Vitals table each, headed by the route. Label each cell, since one table may mix all three. Bundle sizes follow the same rule: a value comes from the analyzer, `.next/diagnostics/route-bundle-stats.json` (uncompressed), Lighthouse or network-trace data in the input, labelled gzipped or uncompressed as its source reports.
-- `Not assessed` names anything the input never showed or that could not be verified from it - a file in scope that no route imports, a handler whose reachability the given files do not establish. Rate what you can see; a defect whose execution path is unconfirmed is capped at Medium (a Low stays Low) and says so - a build failure or a full-document navigation is confirmed by the code itself and keeps High. Config deprecations that only warn (`images.domains`, an unrecognized removed key such as `eslint`) go to `Notes:` for Next.js patterns; a removed key that fails the build (`experimental.ppr`, `experimental.dynamicIO`) is a High finding.
+- `Not assessed` names anything the input never showed or that could not be verified from it - a file in scope that no route imports, a handler whose reachability the given files do not establish. Rate what you can see; a defect whose execution path is unconfirmed is capped at Medium (a Low stays Low) and says so - a build failure or a full-document navigation is confirmed by the code itself and keeps High. Config deprecations that only warn (`images.domains`, an unrecognized removed key such as `eslint`) go to `Notes:` for Next.js patterns; a removed key that fails the build (`experimental.ppr`, `experimental.dynamicIO`) is a High finding. An accessibility defect in the reviewed code (`outline: none`, a text-less skeleton) goes to `Notes:` for accessibility; that Rule constrains the fixes this skill prescribes.
 - Issues Found = defects in the reviewed code (each with a fix). Recommendations = proactive improvements beyond fixing defects. Do not duplicate an item across both.
 - Order Issues Found by severity, highest first; within a band, file order (the order the input lists the files; ascending line within a file). `Location` lists every `file:line` one root cause spans, comma-separated; the finding sorts by its lead file, the one the fix changes.
-- Severity anchor: High = directly degrades a Core Web Vital on a primary route (LCP blocker, CLS source, long task on the interaction path, a heavy third-party widget booted eagerly with no facade), or fails the build or forces a full-document navigation; Medium = bundle or render waste with no direct vitals breach (waste on a primary route's initial bundle is High only when the input shows it on the LCP or interaction path); Low = polish. Impact uses the same bands, with one addition: a change that unblocks or measures the High items (instrumentation when no metrics exist) is also `[Impact: High]`.
-- In implement or design mode (planning or building, not reviewing), the vitals table holds targets with Status `Unknown`, Recommendations carries the plan, and Issues Found carries residual risks knowingly accepted. When the build or design touches existing code, defects already in it are ordinary Issues Found entries marked `(pre-existing)` at their own severity; the residual-risk reading covers only the new work. `No Issues Found` is then emitted only when neither exists, stating the plan carries no residual risk.
+- Severity anchor: High = directly degrades a Core Web Vital on a primary route (LCP blocker - a render-blocking stylesheet or font `<link>` included - CLS source, long task on the interaction path, a heavy third-party widget booted eagerly with no facade), or fails the build or forces a full-document navigation; Medium = bundle or render waste with no direct vitals breach (waste on a primary route's initial bundle is High only when the input shows it on the LCP or interaction path); Low = polish. Impact uses the same bands, with one addition: a change that unblocks or measures the High items (instrumentation when no metrics exist) is also `[Impact: High]`.
+- In implement or design mode (planning or building, not reviewing), the vitals table holds targets with Status `Unknown`, Recommendations carries the plan, and Issues Found carries residual risks knowingly accepted (each at the band it would take as a defect; a risk the design closes is not an entry). When the build or design touches existing code, defects already in it are ordinary Issues Found entries marked `(pre-existing)` at their own severity; the residual-risk reading covers only the new work. `No Issues Found` is then emitted only when neither exists, stating the plan carries no residual risk.
 
 ```
 ## Frontend Performance Assessment
 
-**Stack:** {Framework and Language as a display name (`Next.js 16.3 / TypeScript` for stack-detect's `React (Next.js)`) - the major.minor from the owning app's `package.json` (`^16.3.0` -> 16.3); with no `tsconfig.json`, the extensions of the files in scope decide JS vs TS, overriding stack-detect's Language; in a monorepo, the app owning the reviewed code; `unknown` for a part that is inconclusive}
+**Stack:** {display name, e.g. `Next.js 16.3 / TypeScript` - the `Stack` rule below}
 
 **Bundler:** {the production build's bundler - Turbopack (the `next build` default), webpack when the build script passes `--webpack`, or Rspack via `next-rspack` - with the dev server's in parentheses when it differs (`webpack (dev: Turbopack)`); a `webpack()` key in `next.config` with no flag changes nothing here (and with no `turbopack` key fails `next build` and `next dev` unless `--webpack` / `--turbopack` is passed or `turbopack: {}` is set - a High finding); in a monorepo, the owning app's; `unknown` when no build config was in scope. Named separately from `stack-detect`'s `Build tool`, which reports the package manager for JS/TS}
 
@@ -195,7 +196,7 @@ Consuming workflow skills depend on this structure.
 ### Issues Found {when at least one finding}
 
 - [Severity: High | Medium | Low] {description}{ (pre-existing)}
-  - Location: {file}:{line}[, {file}:{line}]
+  - Location: {file}:{line}[, {file}:{line}], or the planned file or component when no line exists yet
   - Problem: {what is wrong}
   - Fix: {concrete correction for the detected stack}
 
@@ -209,6 +210,8 @@ Consuming workflow skills depend on this structure.
 
 Notes: {observations outside this skill's concern, each naming the owning concern; omit when none}
 ```
+
+`Stack` is the Framework and Language as a display name - `Next.js 16.3 / TypeScript` for stack-detect's `React (Next.js)` - in place of stack-detect's `<Language> / <Framework>` rendering. The version is the major.minor from the owning app's `package.json` (`^16.3.0` -> 16.3; in a monorepo, the app owning the reviewed code). With no `tsconfig.json`, the extensions of the files in scope decide JS vs TS, overriding stack-detect's Language. A qualifier the instruction file adds (`(Pages Router)`) is dropped; a part that is inconclusive is `unknown`.
 
 ---
 

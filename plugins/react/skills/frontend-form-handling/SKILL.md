@@ -156,6 +156,9 @@ Review such a form against the baseline first: it should submit, validate, and r
 ### Dirty Tracking
 
 ```
+import { useEffect } from "react"
+import Link from "next/link"
+
 // Document unload only (tab close, reload, external link). Not SPA back/forward - that is popstate.
 useEffect(() => {
   if (!isDirty) return
@@ -176,6 +179,10 @@ useEffect(() => {
 ### Schema-Based Validation
 
 ```
+import { z } from "zod"
+import { useForm } from "react-hook-form"
+import { zodResolver } from "@hookform/resolvers/zod"
+
 // Shared schema - used both client and server
 const userSchema = z.object({
   email: z.email("Please enter a valid email"),   // Zod 4 top-level format; z.string().email() is deprecated
@@ -204,7 +211,7 @@ Consuming workflow skills depend on this structure.
 ```
 ## Form Handling Assessment
 
-**Stack:** {Framework and Language as a display name (`Next.js 16.3 / TypeScript` for stack-detect's `React (Next.js)`) - the major.minor from the owning app's `package.json` (`^16.3.0` -> 16.3); with no `tsconfig.json`, the extensions of the files in scope decide JS vs TS, overriding stack-detect's Language; in a monorepo, the app owning the reviewed code; `unknown` for a part that is inconclusive}
+**Stack:** {display name, e.g. `Next.js 16.3 / TypeScript` - the `Stack` rule below}
 
 **Form library:** {detected or recommended library}
 
@@ -222,8 +229,8 @@ Consuming workflow skills depend on this structure.
 
 ### Issues Found {when at least one finding}
 
-- [Severity: High | Medium | Low] {description}
-  - Location: {file}:{line}[, {file}:{line}]
+- [Severity: High | Medium | Low] {description}{ (pre-existing)}
+  - Location: {file}:{line}[, {file}:{line}], or the planned file or component when no line exists yet
   - Problem: {what is wrong}
   - Fix: {concrete correction for the detected stack}
 
@@ -236,9 +243,11 @@ Not assessed: {input the review needed but never saw - a file referenced but not
 Notes: {observations outside this skill's concern, each naming the owning concern; omit when none}
 ```
 
+`Stack` is the Framework and Language as a display name - `Next.js 16.3 / TypeScript` for stack-detect's `React (Next.js)` - in place of stack-detect's `<Language> / <Framework>` rendering. The version is the major.minor from the owning app's `package.json` (`^16.3.0` -> 16.3; in a monorepo, the app owning the reviewed code). With no `tsconfig.json`, the extensions of the files in scope decide JS vs TS, overriding stack-detect's Language. A qualifier the instruction file adds (`(Pages Router)`) is dropped; a part that is inconclusive is `unknown`.
+
 Severity: High = data loss (values collected but never submitted or never read by the server; a hydrated dirty form lost on reload, tab close or a navigation Activity does not preserve, with no warning or draft), security exposure, or blocked/duplicate submission (a stuck submit button, a submit with no double-submit guard at all, and a hand-rolled flag that contradicts the framework's pending state all land here), and a mutation with no server-side validation; Medium = broken validation timing, error-display UX (including per-keystroke validation and a server error mapped to the wrong field), a missing or placeholder-only label, or field-array rows keyed by index so errors follow the wrong row; Low = polish (debounce values, focus order, copy). A defect not named here takes the band whose description fits; when two fit, the higher wins.
 
-Order Issues Found by severity, highest first; within a band, file order (the order the input lists the files; ascending line within a file). A review reports every defect in the files in scope, not only the reported symptom. `Location` lists every `file:line` one root cause spans, comma-separated, the file the fix changes first; the finding sorts by that lead file. In implement or design mode (building a form, not reviewing), the Form Design table documents what was built or planned, and Issues Found carries residual risks knowingly accepted. When the build or design touches existing code, defects already in it are ordinary Issues Found entries marked `(pre-existing)` at their own severity; the residual-risk reading covers only the new work. `stack-detect` has no field for this: read the form and validation libraries from `package.json` dependencies (the owning app's manifest in a monorepo) and the imports in the files in scope.
+Order Issues Found by severity, highest first; within a band, file order (the order the input lists the files; ascending line within a file). A review reports every defect in the files in scope, not only the reported symptom. `Location` lists every `file:line` one root cause spans, comma-separated, the file the fix changes first; the finding sorts by that lead file. In implement or design mode (building a form, not reviewing), the Form Design table documents what was built or planned, and Issues Found carries residual risks knowingly accepted (each at the band it would take as a defect; a risk the design closes is not an entry). When the build or design touches existing code, defects already in it are ordinary Issues Found entries marked `(pre-existing)` at their own severity; the residual-risk reading covers only the new work. `stack-detect` has no field for this: read the form and validation libraries from `package.json` dependencies (the owning app's manifest in a monorepo) and the imports in the files in scope.
 
 ---
 

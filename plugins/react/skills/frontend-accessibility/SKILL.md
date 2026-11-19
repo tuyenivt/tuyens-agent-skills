@@ -29,7 +29,7 @@ Cite the WCAG criterion for every violation: in the `WCAG Criterion` column when
 - Every page declares `<html lang>` (3.1.1), exposes a bypass mechanism - landmarks (`<main>`, `<nav>`) or a "Skip to main content" link as the first focusable element (2.4.1; with landmarks present, a missing skip link is a Minor best practice, technique G1) - and sets a descriptive title, distinct per route (2.4.2)
 - Every image must have `alt` (decorative: `alt=""`) (1.1.1)
 - Never convey information by color alone (1.4.1)
-- Repeated controls need names that identify their target, alone or through programmatic context such as the product card around an "Add" button (2.4.6; 2.4.4 for links); identical bare names with no such context are a Minor best practice
+- Repeated controls need names that identify their target, alone or through programmatic context such as the product card around an "Add" button; identical bare link names with no such context fail 2.4.4; identical bare button names fail no criterion and are a Minor best practice
 - Dynamic content updates must be announced via live regions or focus management (4.1.3, 2.4.3)
 
 ---
@@ -153,7 +153,7 @@ A row is one criterion failing one way: a dialog missing both its role and its f
 ```
 ## Accessibility Assessment
 
-**Stack:** {Framework and Language as a display name (`Next.js 16.3 / TypeScript` for stack-detect's `React (Next.js)`) - the major.minor from the owning app's `package.json` (`^16.3.0` -> 16.3); with no `tsconfig.json`, the extensions of the files in scope decide JS vs TS, overriding stack-detect's Language; in a monorepo, the app owning the reviewed code; `unknown` for a part that is inconclusive}
+**Stack:** {display name, e.g. `Next.js 16.3 / TypeScript` - the `Stack` rule below}
 
 **Standard:** WCAG 2.1 AA
 
@@ -177,6 +177,8 @@ A row is one criterion failing one way: a dialog missing both its role and its f
 
 Notes: {observations outside this skill's concern, each naming the owning concern; omit when none}
 ```
+
+`Stack` is the Framework and Language as a display name - `Next.js 16.3 / TypeScript` for stack-detect's `React (Next.js)` - in place of stack-detect's `<Language> / <Framework>` rendering. The version is the major.minor from the owning app's `package.json` (`^16.3.0` -> 16.3; in a monorepo, the app owning the reviewed code). With no `tsconfig.json`, the extensions of the files in scope decide JS vs TS, overriding stack-detect's Language. A qualifier the instruction file adds (`(Pages Router)`) is dropped; a part that is inconclusive is `unknown`.
 
 `Not assessed` is independent of whether any issue was found.
 

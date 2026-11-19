@@ -168,7 +168,7 @@ Form schemas, validation, and submission flow are owned by `frontend-form-handli
 
 ## Output Format
 
-When reviewing, open with one line `Scope: <files or components reviewed>`, then emit one block per finding. When designing or authoring a hook, emit the hook code, design notes mapping each decision to a Rule or Pattern by name, then a self-review of the new code in this same envelope, opened with `Scope: <hook> (authored)` (or the closing no-issues line); for code not yet written to a file, `Location:` names the hook and the line within the block you just emitted (`useAutosaveDraft:12`).
+When reviewing, open with one line `Scope: <files or components reviewed>`, then emit one block per finding. When designing or authoring a hook, emit the hook code, design notes mapping each decision to a Rule or Pattern by name, then a self-review of the new code in this same envelope, opened with `Scope: <hook> (authored)` (or the closing no-issues line); for code not yet written to a file, `Location:` names the hook and the line within the block you just emitted (`useAutosaveDraft:12`). A debugging request (a reported symptom) is a review of the files given: the finding that causes the symptom appends `; causes <symptom>` to its `Evidence`, and a symptom no finding explains goes in `Notes:`.
 
 ```
 Scope: <files or components reviewed>
@@ -176,7 +176,7 @@ Scope: <files or components reviewed>
 - Location: <file>:<line>[, <file>:<line>] (<hook or component>)
   - Issue: {RulesOfHooks | StaleClosure | MissingDeps | MissingCleanup | EffectForFetch | EffectForDerivedState | InfiniteLoop | ConflictingWriters | CallbackIdentityChurn | UnstableDepIdentity | UnnecessaryMemo | RefVsStateMisuse | KitchenSinkHook | ContextOverbroad | UncancelledRequest | LegacyHookUsage | StaleStateAcrossKeyChange | ActivityReshow}
   - Severity: {Critical | High | Medium | Low}
-  - Evidence: <quoted snippet or symbol>
+  - Evidence: <quoted snippet or symbol>[; causes <reported symptom>]
   - Fix: <one-line action; reference a Pattern by name>
 
 Notes: <observations outside this skill's concern or unconfirmed from the input, each naming the owning concern; omit when none>
