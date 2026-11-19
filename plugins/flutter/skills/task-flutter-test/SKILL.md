@@ -30,7 +30,7 @@ Flutter-aware test strategy and scaffolding across unit, widget, golden, and `in
 
 ### Step 1 - Principles, Stack, and Project Shape
 
-Use skill: `behavioral-principles` first; a subagent loads it itself unless the spawning prompt inlined its Rules. Accept the project shape from a parent workflow when invoked as a subagent. Otherwise read `pubspec.yaml`; if it is absent or declares no `flutter` dependency, stop - this workflow tests Flutter projects only. Record state management (and the Riverpod major, 2 or 3, when Riverpod is used), navigation, networking client, persistence store, mocking library (mocktail / mockito / hand-written), and whether the project uses code generation.
+Use skill: `behavioral-principles` first; a subagent loads it too, unless the spawning prompt inlined its whole Rules section and its unverifiable-change disclosure, as that skill specifies. Accept the project shape from a parent workflow when invoked as a subagent. Otherwise read `pubspec.yaml`; if it is absent or declares no `flutter` dependency, stop - this workflow tests Flutter projects only. Record state management (and the Riverpod major, 2 or 3, when Riverpod is used), navigation, networking client, persistence store, mocking library (mocktail / mockito / hand-written), and whether the project uses code generation.
 
 The project's own tooling wins over this skill's defaults. Where the project differs, say so once and follow the project:
 
@@ -70,18 +70,18 @@ If no existing tests: say so and propose conventions on the `Conventions:` line 
 
 ### Step 3 - Flutter Test Pyramid
 
-| Layer | Tooling | What belongs |
-|-------|---------|--------------|
-| Unit | `test` / `flutter_test` + mocktail | State-holder logic, failure mapping, validators, formatters, pure functions |
-| Widget | `testWidgets` + finders | A screen or component in isolation: renders, responds to input, shows each state |
-| Golden | `matchesGoldenFile` | Pixel-level appearance of visually complex or regression-prone UI only |
-| Integration | `integration_test` on a device, emulator, or desktop host | Critical end-to-end journeys only |
+| Layer | Tooling |
+|-------|---------|
+| Unit | `test` / `flutter_test` + mocktail |
+| Widget | `testWidgets` + finders |
+| Golden | `matchesGoldenFile` |
+| Integration | `integration_test` on a device, emulator, or desktop host |
 
 **Many** unit, **some** widget, **few** golden and integration: goldens are the most expensive layer to keep stable and the least specific about what broke.
 
 ### Step 4 - Apply Flutter Test Patterns
 
-Use skill: `flutter-testing-patterns` - diagnose mode for a Diagnosis, implement mode otherwise - for canonical finders, pump semantics, golden stability, mocktail usage, and provider overrides. A Coverage Assessment is the implement-mode table with an empty plan: rows for the tests that exist, every missing test a Coverage Gap, defects in existing tests on `Pre-existing:`, and `Fixed in plan: none` - with no plan, the atomic's build-break rule does not apply and a build break is an Infrastructure Gap; a Strategy Doc or Scaffolds describes the state after the plan. Notes below cover layer-specific items.
+Use skill: `flutter-testing-patterns` - diagnose mode for a Diagnosis, implement mode otherwise - for canonical finders, pump semantics, golden stability, mocktail usage, and provider overrides. A Coverage Assessment is the implement-mode table with an empty plan: rows for the tests that exist, every missing test a Coverage Gap, defects in existing tests on `Pre-existing:` (an empty plan has no new code, so they are listed whatever the atomic's called-or-read scope, and stay listed when a Strategy Doc or Scaffolds shares the section unless its plan fixes them), and `Fixed in plan: none` - with no plan, the atomic's build-break rule does not apply and a build break is an Infrastructure Gap; a Strategy Doc or Scaffolds describes the state after the plan. In every deliverable, the Coverage Assessment included, a missing test that a production defect blocks (no seam, a state the code never reaches) is that defect's `Pre-existing:` line, not a Coverage Gap or a `Missing Layer` entry. Notes below cover layer-specific items.
 
 **Unit tests:**
 
@@ -221,8 +221,8 @@ Every deliverable carries the Step 1 record in its header (the Strategy Doc afte
 - Fakes injected through the project's own dependency seam, or through the sanctioned platform-interface or messenger swap; when production has no seam, the scaffold tests through what exists and the missing seam is a `Pre-existing:` line
 - mocktail fallback values registered once for custom matcher types; mockito `provideDummy` likewise
 - Goldens only where a widget test cannot express the concern, with font and size setup included
-- An existing test the scaffold supersedes is rewritten in place and named on the atomic's `Fixed in plan:` line with what it got wrong; `Pre-existing:` stays for defects the scaffolds do not fix
-- **Verified before delivery:** run `dart run build_runner build --delete-conflicting-outputs` first when Codegen is yes, then `flutter analyze` and the generated tests (`flutter test --exclude-tags golden` while a new golden has no baseline), and fix what they surface; the new golden's first run is `--update-goldens` in the pinned CI job or on the pinned platform, never on an unpinned machine, and it is named on the `Not verified:` line until then. When the environment cannot run them (no Flutter toolchain, no device for integration tests), deliver the scaffolds with an explicit `Not verified:` line naming the subset that did not run, the command the user runs before merging, and the specific things analysis would have caught - symbol names, generated-type accessors, and API shapes taken from simulated reads. A scaffold that failed a check you did run is never delivered.
+- An existing test the scaffold supersedes is rewritten in place, keeps its one row in the table, and is named on the atomic's `Fixed in plan:` line with what it got wrong; `Pre-existing:` stays for defects the scaffolds do not fix
+- **Verified before delivery:** run `dart run build_runner build` first when Codegen is yes (below build_runner 2.7 add `--delete-conflicting-outputs`), then `flutter analyze` and the generated tests (`flutter test --exclude-tags golden` while a new golden has no baseline), and fix what they surface; the new golden's first run is `--update-goldens` in the pinned CI job or on the pinned platform, never on an unpinned machine, and it is named on the `Not verified:` line until then. When the environment cannot run them (no Flutter toolchain, no device for integration tests), deliver the scaffolds with an explicit `Not verified:` line naming the subset that did not run, the command the user runs before merging, and the specific things analysis would have caught - symbol names, generated-type accessors, and API shapes taken from simulated reads. A scaffold that failed a check you did run is never delivered.
 
 **Strategy Doc:**
 
@@ -263,7 +263,7 @@ Every deliverable carries the Step 1 record in its header (the Strategy Doc afte
 
 **Always:**
 
-- [ ] Step 1: `behavioral-principles` loaded, or rules inlined in the spawning prompt
+- [ ] Step 1: behavioral-principles loaded
 - [ ] Stack confirmed; state management, mocking library, and codegen usage recorded and written into the deliverable's header
 - [ ] Request routed at Step 1b
 - [ ] Code under test + existing tests + shared setup read directly (Diagnosis: the failing test's whole file, its setup, and its CI configuration)

@@ -84,6 +84,11 @@ This is where Flutter test suites break most often. Address all four causes up f
 
 ```dart
 // test/flutter_test_config.dart
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
 Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   TestWidgetsFlutterBinding.ensureInitialized();
   final loader = FontLoader('Inter')
@@ -116,6 +121,8 @@ Without the tear-down the override leaks into later tests in the same file, so f
 **3. Set a tolerance deliberately.** The default comparator is an exact pixel match, so a single antialiased pixel fails the test. Replace `goldenFileComparator` in `flutter_test_config.dart`, before `testMain()`:
 
 ```dart
+import 'package:flutter/foundation.dart'; // FlutterError
+
 class _Tolerant extends LocalFileComparator {
   _Tolerant(super.testFile, {required this.tolerance});
   final double tolerance; // fraction of differing pixels, e.g. 0.005
@@ -144,6 +151,8 @@ Keep the threshold as low as CI tolerates - a generous tolerance silently accept
 A golden test, with the surface fixed and the capture scoped to the component rather than the whole app. `matchesGoldenFile` on a finder captures the nearest enclosing `RepaintBoundary`, so the component is wrapped in one, centred so it sizes to its content, under a `Scaffold` so its text has a `Material` ancestor:
 
 ```dart
+import 'package:flutter/material.dart';
+
 testWidgets('renders in dark theme', (tester) async {
   tester.view.physicalSize = const Size(1080, 1920);
   tester.view.devicePixelRatio = 3.0;
@@ -186,6 +195,8 @@ Diagnosing a drift:
 ### mocktail
 
 ```dart
+import 'package:mocktail/mocktail.dart';
+
 class MockUserRepo extends Mock implements UserRepo {}
 class FakeUser extends Fake implements User {}
 
@@ -225,6 +236,8 @@ Mocks are for verifying interactions. When the double needs behavior, a fake is 
 ### Riverpod overrides
 
 ```dart
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 // Notifier / provider tests
 final container = ProviderContainer(
   overrides: [userRepoProvider.overrideWithValue(InMemoryUserRepo([const User(id: 'u1', name: 'Ada')]))],
@@ -246,7 +259,7 @@ await tester.pumpWidget(
 
 `overrideWithValue` fits a plain `Provider` holding a dependency; `overrideWith((ref) => ...)` covers `Provider`, `FutureProvider`, and `StreamProvider` (return the value, future, or stream); a Notifier-backed provider takes `overrideWith(() => FakeNotifier())`. Always `addTearDown(container.dispose)` - an undisposed container keeps listeners and timers alive into the next test.
 
-On Riverpod 3, providers retry failures automatically: error-state tests pass `retry: (_, __) => null` to the `ProviderContainer` or `ProviderScope`, and a dependency's error reaches a dependent provider wrapped in `ProviderException`.
+On Riverpod 3, providers retry failures automatically: error-state tests pass `retry: (_, __) => null` to the `ProviderContainer` or `ProviderScope`, and an error thrown when a provider is read (a failing synchronous provider, or `.requireValue` on an `AsyncError`) arrives wrapped in `ProviderException`; an `AsyncError`'s `.error` and a dependency awaited through `ref.watch(dep.future)` carry the error as thrown.
 
 Override the dependency, not the thing under test. Overriding `userProvider` itself in a test about `userProvider` asserts only that the override works.
 
@@ -271,6 +284,10 @@ Swapping the adapter keeps interceptors, serialization, and error mapping inside
 
 ```dart
 // integration_test/login_test.dart
+import 'package:integration_test/integration_test.dart';
+
+import 'package:my_app/main.dart' as app; // the project's entrypoint
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
@@ -323,7 +340,7 @@ Pre-existing: {<file:line> - <defect> | none}
 Not read: {<path> - <reason> | none}
 ```
 
-Implement mode describes the state after the plan and ends with these lines, each on its own line with a blank line between: `Fixed in plan: <file:line> - <defect>` per defect in existing code the plan corrects, or `Fixed in plan: none`; `Pre-existing: <file:line> - <defect>` per defect left in place, or `Pre-existing: none`; `Not read: <path> - <reason>` per file the plan needs that is absent, could not be read, or was not read, or `Not read: none`. A defect is fixed in the plan when it sits in code the change edits, or when the new code would misbehave on first run on top of it; every other defect in code the new code calls or reads is `Pre-existing`; code the new code neither edits, calls, nor reads is not listed, except a defect that breaks the build, which is always `Fixed in plan`. Code not yet written is cited as `<path> (new)`. A production defect that blocks a planned test (a state the code can never reach) goes on a `Pre-existing` line, not in Coverage Gaps; the test plan does not fix production code.
+Implement mode describes the state after the plan and ends with these lines, each on its own line with a blank line between: `Fixed in plan: <file:line> - <defect>` per defect in existing code the plan corrects, or `Fixed in plan: none`; `Pre-existing: <file:line> - <defect>` per defect left in place, or `Pre-existing: none`; `Not read: <path> - <reason>` per file the plan needs that is absent, could not be read, or was not read, or `Not read: none`. A defect the plan corrects is `Fixed in plan`, and the plan must correct a defect that sits on a line the change edits, that would make the new code misbehave on first run, or that breaks the build. A defect the plan leaves in place is `Pre-existing` when it sits in code the new code calls or reads (a widget it builds counts as called); anywhere else it is not listed, and that includes an untouched line of an edited file that the new code neither calls nor reads. Code not yet written is cited as `<path> (new)`. These lines carry only defects this skill's review mode reports as its own rather than on an `Also seen` line, plus any build break; another skill's defect is that skill's to list. The one exception to the must-correct rule: a production defect that blocks a planned test (a state the code can never reach) is left in place and goes on a `Pre-existing` line, not in Coverage Gaps; the test plan does not fix production code.
 
 When invoked from a review workflow, or to diagnose a failing or flaky test (directly, or by a workflow passing the symptom), emit one finding block per defect:
 
@@ -341,7 +358,7 @@ When invoked from a review workflow, or to diagnose a failing or flaky test (dir
 | `Wrong-Layer` | tested at a slower layer than the behavior requires |
 | `Flaky-Pump` | `pumpAndSettle` on unbounded animation, or a missing pump before an assertion |
 | `Sleep-Wait` | `Future.delayed` or `sleep` used to wait for a rebuild |
-| `Unstable-Golden` | a nondeterminism source the pinning rules name (fonts, surface, pixel ratio, text scale, clock, randomness, animation state, image sources, tolerance, platform) left unpinned, an unpinned Flutter version in CI, or a baseline directory that does not exist |
+| `Unstable-Golden` | a nondeterminism source the pinning rules name (fonts, surface, pixel ratio, text scale, clock, randomness, animation state, image sources, tolerance, platform) left unpinned, an unpinned Flutter version in CI, a golden test without the tag CI routes goldens by, or a baseline directory that does not exist |
 | `Unreviewed-Golden` | golden regenerated, or tolerance raised, to turn CI green without an image review |
 | `Golden-Only` | goldens are a screen's only coverage |
 | `Live-Dependency` | real network, real clock, real filesystem, or shared backend |
@@ -351,13 +368,13 @@ When invoked from a review workflow, or to diagnose a failing or flaky test (dir
 | `Multi-Behavior` | one test asserts several behaviors |
 | `Fragile-Finder` | finder coupled to editable copy or incidental structure (`find.text` on copy localization will change) |
 
-`Blocker` = the test lies or cannot catch the break it exists for (Weak-Assertion on the only coverage, whether it passes or fails today, Unreviewed-Golden). `High` = flaky, environment-dependent, or testing the wrong thing (Flaky-Pump, Sleep-Wait, Unstable-Golden, Live-Dependency, Self-Override). `Medium` = order-dependence or maintenance drag (Leaky-Double, Wrong-Layer, Fragile-Finder, Golden-Only, Weak-Assertion where other coverage exists). `Low` = style (Multi-Behavior). When a finding matches two bands, the higher band wins. A test that cannot execute (setup throws before `expect`, `any()` on a custom type with no `registerFallbackValue`) is `Weak-Assertion`, Blocker; a pipeline that never runs `flutter test` is one `Weak-Assertion` block anchored on the workflow, Blocker; a platform pin with no CI file in the repository anchors on `<workflow path> (missing)`; an unpinned Flutter version in CI, or a golden path whose baseline directory does not exist, is `Unstable-Golden`. When other coverage is unknown, a `Weak-Assertion` is Blocker with `(unconfirmed: depends on <test dir>)`; the suffix may name a symbol when no path exists. `Unreviewed-Golden` may rest on a bug report's own account. `find.text` on fixture data is not `Fragile-Finder`. A missing dev dependency is part of the Fix, not a finding. A `Production:` line is emitted only when there is a production defect.
+`Blocker` = the test lies or cannot catch the break it exists for (Weak-Assertion on the only coverage, whether it passes or fails today, Unreviewed-Golden). `High` = flaky, environment-dependent, or testing the wrong thing (Flaky-Pump, Sleep-Wait, Unstable-Golden, Live-Dependency, Self-Override). `Medium` = order-dependence or maintenance drag (Leaky-Double, Wrong-Layer, Fragile-Finder, Golden-Only, Weak-Assertion where other coverage exists). `Low` = style (Multi-Behavior). When a finding matches two bands, the higher band wins. A test that cannot execute (setup throws before `expect`, an unstubbed plugin channel throws `MissingPluginException`, `any()` on a custom type with no `registerFallbackValue`) is `Weak-Assertion`, Blocker; a pipeline that never runs `flutter test` is one `Weak-Assertion` block anchored on the workflow, Blocker; a platform pin with no CI file in the repository anchors on `<workflow path> (missing)`; an unpinned Flutter version in CI, or a golden path whose baseline directory does not exist, is `Unstable-Golden`. When other coverage is unknown, a `Weak-Assertion` is Blocker with `(unconfirmed: depends on <test dir>)`; the suffix may name a symbol when no path exists. `Unreviewed-Golden` may rest on a bug report's own account. `find.text` on fixture data is not `Fragile-Finder`. A missing dev dependency is part of the Fix, not a finding. A `Production:` line is emitted only when there is a production defect.
 
 One block per defect, not per test - a test with three defects emits three blocks, and a defect in `setUp` that affects every test emits one block naming `setUp` as the Test. A defect in shared setup or CI configuration anchors to that file instead of a test file, or to `<path> (missing)` when the file the fix needs does not exist, and its Test names the setup function or CI job. A production defect a test exposes (a timer never cancelled that fails teardown) follows the `Also seen` and `Not checked` lines as `Production: <file:line> - <defect>`; its fix belongs to the production code's owner.
 
-Blocks are one per defect, ordered by severity, then file path (repository-relative, byte order), then line, then enum order. A defect is one rule at one fix site: the same rule broken at N sites that each need their own edit is N blocks; the same rule broken at N sites that one edit fixes (a declaration, a shared helper, a config key) is one block anchored on the line to edit, naming the other sites as `also <file:line>` on its citation line (the block's `Test:` line); one line breaking two rules with two different fixes is two blocks, with one fix it is one block under the rule naming the worse failure (on a tie, the earlier enum value).
+Blocks are one per defect, ordered by severity, then file path (repository-relative, byte order), then line, then enum order. A file seen only as a diff is cited at its post-change line, counted from the hunk header. A defect is one rule at one fix site: the same rule broken at N sites that each need their own edit is N blocks; the same rule broken at N sites that one edit fixes (a declaration, a shared helper, a config key) is one block anchored on the line to edit, naming the other sites as `also <file:line>` on its citation line (the block's `Test:` line); one line breaking two rules with two different fixes is two blocks, with one fix it is one block under the rule naming the worse failure (on a tie, the earlier enum value). Different rules on different lines, when no sentence here names the pairing as one defect, are separate blocks even when one rewrite would fix them all.
 
-Review output is, in order: any opening lines this skill defines, the finding blocks, one `Also seen: <file:line> - <defect> (owner: <skill>)` line per defect in the files read that no value of this skill's enum covers - one per line, blank-separated, in file order (no block, no severity; the owner is whichever of dart-language-patterns, flutter-widget-patterns, flutter-riverpod-patterns, flutter-navigation-patterns, flutter-networking, flutter-data-persistence, flutter-local-db-migration, flutter-adaptive-responsive, flutter-accessibility, flutter-i18n, flutter-performance, flutter-security-patterns, flutter-error-handling, flutter-platform-channels, flutter-build-release, flutter-overengineering-review covers it, or `unowned`), one `Not checked: <names> - <reason>` line (names are this skill's `Defect` values, or the path of a file that could not be read) when any check could not be exercised, then the `Production:` lines and `No testing findings.` when there are no blocks. A check is `Not checked` when the files read reference its subject but the code that decides it was not read (an imported file, a test or platform directory, release history); a check whose subject nothing in the files read references is clean; the sentinel is emitted only when there are no blocks, `Not checked` lines or not. A check with a finding is never `Not checked`. A file in scope that could not be read is its own `Not checked` entry, `<path> - not readable`; when the file that decides a finding is unknown, `<path>` in the unconfirmed suffix reads `unknown file`. A finding whose confirmation lies in a file not read is still emitted at the severity it would have if confirmed, with `(unconfirmed: depends on <path>)` appended to its `Impact:` line, and does not move its check to `Not checked`. A request to write or change code takes the implement shape and a request to review or audit takes the review shape; a supplied symptom or bug report takes diagnose mode whoever supplies it, the user directly or the calling workflow.
+Review output is, in order: any opening lines this skill defines, the finding blocks, one `Also seen: <file:line> - <defect> (owner: <skill>)` line per defect in the files read that no value of this skill's enum covers - one per line, blank-separated, ordered by file path, then line (no block, no severity; the owner is whichever of dart-language-patterns, flutter-widget-patterns, flutter-riverpod-patterns, flutter-navigation-patterns, flutter-networking, flutter-data-persistence, flutter-local-db-migration, flutter-adaptive-responsive, flutter-accessibility, flutter-i18n, flutter-performance, flutter-security-patterns, flutter-error-handling, flutter-platform-channels, flutter-build-release, flutter-overengineering-review covers it, or `unowned`), one `Not checked: <names> - <reason>` line (names are this skill's `Defect` values, or the path of a file that could not be read) when any check could not be exercised, then the `Production:` lines and `No testing findings.` when there are no blocks. A check is `Not checked` when the files read reference its subject but the code that decides it was not read (an imported file, a test or platform directory, release history); a check whose subject nothing in the files read references is clean; the sentinel is emitted only when there are no blocks, `Not checked` lines or not. A check with a finding is never `Not checked`. A file in scope that could not be read is its own `Not checked` entry, `<path> - not readable`; when the file that decides a finding is unknown, `<path>` in the unconfirmed suffix reads `unknown file`. A finding whose confirmation lies in a file not read is still emitted at the severity it would have if confirmed, with `(unconfirmed: depends on <path>)` appended to its `Impact:` line, and does not move its check to `Not checked`. A request to write or change code takes the implement shape and a request to review or audit takes the review shape; a supplied symptom or bug report takes diagnose mode whoever supplies it, the user directly or the calling workflow.
 
 The closing lines - `Also seen` and `Not checked` only when they have content, the sentinel only when there are no blocks:
 
@@ -371,21 +388,14 @@ Not checked: {<names> - <reason>}
 No testing findings.
 ```
 
-Diagnose mode opens with one line per reported symptom, `Symptom <n>: <the report's title or first sentence>`, a title that lists two symptoms is two lines, naming on each any premise the files read contradict (a flag the report says is on, a version it names) - the diagnosis then proceeds on what the code shows - and stating when the files read cannot cause the symptom. Blocks for the causes of the reported symptoms come first, grouped by symptom in reported order and within a group by severity, each such block's `Impact:` line opening with `Symptom <n>:`; a cause shared by two symptoms is one block opening `Symptom 1, 2:`, placed with the lower-numbered symptom; every other defect seen in the files read follows, ordered as in review mode. The sentinel is omitted in diagnose mode; `Also seen` and `Not checked` lines are kept.
+Diagnose mode opens with one line per reported symptom, `Symptom <n>: <the symptom, in the report's words>`, one per distinct failure the report describes however it is laid out (a title naming two is two lines, a paragraph of three observations is three), naming on each any premise the files read contradict (a flag the report says is on, a version it names) - the diagnosis then proceeds on what the code shows - and stating when the files read cannot cause the symptom or when its cause is a defect another skill owns (the `Also seen` line names it; it gets no block). Blocks for the causes of the reported symptoms come first, grouped by symptom in reported order and within a group by severity, each such block's `Impact:` line opening with `Symptom <n>:`; a cause shared by two symptoms is one block opening `Symptom 1, 2:`, placed with the lower-numbered symptom; every other defect seen in the files read follows, ordered as in review mode. The sentinel is omitted in diagnose mode; `Also seen` and `Not checked` lines are kept.
 
 ## Avoid
 
-- `pumpAndSettle` after triggering anything that animates continuously
-- `Future.delayed` or `sleep` inside a test to wait for a rebuild
-- Goldens as the only coverage for a screen - they assert appearance, not behavior
-- Regenerating goldens with `--update-goldens` to clear a red build without inspecting the diff
-- Golden tests without loaded fonts, a fixed surface size, or a pinned platform
-- Golden generation on developer machines when CI verifies on a different OS
 - Tolerance raised until the suite passes - fix the nondeterminism instead
 - A live backend, real clock, or real filesystem in unit, widget, or golden tests
 - `any()` on a custom type without `registerFallbackValue` for it
 - Overriding the provider under test rather than its dependencies
 - A `ProviderContainer` created without `addTearDown(container.dispose)`
 - `find.text` on user-facing copy that localization or product will change
-- `integration_test` for logic a widget test can already observe
 - Asserting only `findsOneWidget` on a screen while never checking its rendered state

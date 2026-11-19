@@ -26,7 +26,7 @@ user-invocable: false
 - Catch by type with `on`. Bare `catch (e, st)` only at a boundary that must not crash, and it logs the stack trace.
 - Preserve stack traces: `rethrow`, or `Error.throwWithStackTrace(failure, st)` when rethrowing a converted error. Never `throw e` inside a `catch`.
 - Exceptions model expected failures; `Error` subclasses model programmer bugs. Never catch an `Error` for control flow; the one exception is deserializing an untrusted payload, where a bad shape surfaces as `TypeError` or `ArgumentError`.
-- Inside a Riverpod async provider, throw the typed failure - `AsyncValue` is already the result type. Wrapping in `Result` as well is duplication. Riverpod 3 retries a failing provider automatically and wraps a failing dependency's error in `ProviderException`: set `retry:` so non-retryable failures are not retried - `retry: (count, e) => e is AppFailure && e.isRetryable && count < 3 ? Duration(seconds: 1 << count) : null` (a `ProviderException` gets `null`: its dependency already retries itself) - and unwrap `ProviderException` before switching on the failure in the UI.
+- Inside a Riverpod async provider, throw the typed failure - `AsyncValue` is already the result type. Wrapping in `Result` as well is duplication. Riverpod 3 retries a failing provider automatically and wraps an error thrown when a provider is read (a failing synchronous provider, or `.requireValue` on an `AsyncError`) in `ProviderException`, while an `AsyncError`'s `.error` and a dependency awaited through `.future` carry the error as thrown: set `retry:` so non-retryable failures are not retried - `retry: (count, e) => e is AppFailure && e.isRetryable && count < 3 ? Duration(seconds: 1 << count) : null` (a `ProviderException` gets `null`: its dependency already retries itself) - and unwrap `ProviderException` before switching on the failure in the UI.
 - Reach for `Result` where nothing else forces the caller to consider failure: Dart has no checked exceptions, so a thrown error is invisible in the signature.
 - Every failure carries a stable variant, whether retry is meaningful, and the original cause plus stack for reporting.
 - User-facing text is derived from the failure variant in the presentation layer and localized. `e.toString()` is never shown to a user.
@@ -127,6 +127,7 @@ Future<User> fetch(String id) async {
 AppFailure _toFailure(DioException e, StackTrace st) => switch (e.type) {
       DioExceptionType.connectionTimeout ||
       DioExceptionType.sendTimeout ||
+      DioExceptionType.transformTimeout || // Dio 5.10+; delete this line below it
       DioExceptionType.receiveTimeout =>
         TimeoutFailure(cause: e, stackTrace: st),
       DioExceptionType.connectionError => NetworkFailure(cause: e, stackTrace: st),
@@ -146,7 +147,7 @@ AppFailure _toFailure(DioException e, StackTrace st) => switch (e.type) {
 
 The mapper switch names every `DioExceptionType` member, so a new member is a compile error rather than a silent `NetworkFailure`. A parse boundary that catches only `FormatException` still crashes on a malformed payload: `json_serializable`'s generated casts throw `TypeError`, and an unknown enum value throws `ArgumentError`; with `checked: true` the generated code throws `CheckedFromJsonException` instead, and `required: true`, `disallowNullValue`, and `disallowUnrecognizedKeys` violations throw `BadKeyException` subclasses from `json_annotation`. This is the one place catching an `Error` subtype is correct: untrusted server data is input, not a local bug. A body Dio itself fails to decode arrives as `DioException` of type `unknown` with the `FormatException` in `error`; a body that does not match the requested response type arrives the same way with the `TypeError` in `error` - `fetch` wraps both.
 
-`DioException`/`DioExceptionType` exist from Dio 5.2; Dio 5.0-5.1 expose the same members as `DioError`/`DioErrorType`, while Dio 4's `DioErrorType` has a different member set (`connectTimeout`, `response`, `other`; no `badCertificate` or `connectionError`), so the mapper is rewritten there, not renamed.
+`DioException`/`DioExceptionType` exist from Dio 5.2 and `transformTimeout` from 5.10; Dio 5.0-5.1 expose the same members as `DioError`/`DioErrorType`, while Dio 4's `DioErrorType` has a different member set (`connectTimeout`, `response`, `other`; no `badCertificate` or `connectionError`), so the mapper is rewritten there, not renamed.
 
 ### `Result` vs `throw`
 
@@ -169,6 +170,11 @@ Pick one per layer and stay consistent. A codebase where half the repositories t
 ### Failure to UI state
 
 ```dart
+import 'package:flutter/widgets.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show ProviderException;
+
+// userRepoProvider, the *View widgets, messageFor and l10n are the project's
 final userProvider = FutureProvider.family<User, String>(
   (ref, id) => ref.watch(userRepoProvider).fetch(id),
   // Riverpod 3: pass the retry: callback from the Rules so non-retryable failures are not retried
@@ -179,7 +185,7 @@ ref.watch(userProvider(id)).when(
       loading: () => const LoadingView(),
       data: (user) => UserView(user),
       error: (e, st) {
-        final err = e is ProviderException ? e.exception : e; // Riverpod 3 wraps the thrown failure
+        final err = e is ProviderException ? e.exception : e; // Riverpod 3 wraps an error thrown by reading a failing dependency, not this provider's own
         return switch (err) {
           CancelledFailure() => const SizedBox.shrink(), // cancellation renders nothing
           final AppFailure f => ErrorView(
@@ -197,6 +203,9 @@ The `_` arm is required because `AsyncValue`'s error is typed `Object` - anythin
 ### App-level error boundaries
 
 ```dart
+import 'dart:ui'; // PlatformDispatcher
+
+// Report, CrashPlaceholder and App are the project's
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
 
@@ -254,7 +263,7 @@ When invoked from an implementation workflow, emit one row per boundary:
 | ImportBatchService | AppFailure per item | Result | partial success must survive one bad row |
 ```
 
-`Propagation: {Throw | Result | Degrade | Silent-Cancel | None}` - `Degrade` means a documented fallback value plus a report call, and the Failure Type cell names the failure degraded; `Silent-Cancel` means the boundary throws `CancelledFailure` and every presentation switch renders nothing for it, never reporting it (the one row value that also prescribes presentation); `None` means by design no failure crosses this boundary, with the reason in Rationale. Rows are data, service, and state boundaries, plus one row for the app-level handlers (`FlutterError.onError` + `PlatformDispatcher.onError`, Propagation `None`, Rationale naming the reporter); presentation mapping is not a row. A boundary that produces several failure types is one row listing them. Device failures more than one feature meets (`PermissionDeniedFailure`, `StorageFullFailure`) are variants of the shared type; a feature declares its own sealed type under the rule in the Patterns section. An existing stringly-typed exception class the new boundaries would throw through is replaced by the sealed type (`Fixed in plan`); one the new code never touches is `Pre-existing`. An open, server-defined reason code stays a `String` field, mapped to copy through a lookup with a generic fallback - exhaustiveness applies to the variant, not the code. A feature variant gets its own class when the UI or retry decision differs from the shared variant (a declined card, an idempotency conflict); server-supplied reason codes stay a field on that variant.
+`Propagation: {Throw | Result | Degrade | Silent-Cancel | None}` - `Degrade` means a documented fallback value plus a report call, and the Failure Type cell names the failure degraded; `Silent-Cancel` means the boundary throws `CancelledFailure` and every presentation switch renders nothing for it, never reporting it (the one row value that also prescribes presentation); `None` means by design no failure crosses this boundary, with the reason in Rationale. Rows are data, service, and state boundaries, plus one row for the app-level handlers (`FlutterError.onError` + `PlatformDispatcher.onError`, Propagation `None`, Rationale naming the reporter); presentation mapping is not a row. A boundary that produces several failure types is one row listing them. Device failures more than one feature meets (`PermissionDeniedFailure`, `StorageFullFailure`) are variants of the shared type; a feature declares its own sealed type under the rule in the Patterns section. An existing stringly-typed exception class the new boundaries would throw through is replaced by the sealed type (`Fixed in plan`); one the new code only calls or reads is `Pre-existing`. An open, server-defined reason code stays a `String` field, mapped to copy through a lookup with a generic fallback - exhaustiveness applies to the variant, not the code. A feature variant gets its own class when the UI or retry decision differs from the shared variant (a declined card, an idempotency conflict); server-supplied reason codes stay a field on that variant.
 
 ```
 Fixed in plan: {<file:line> - <defect> | none}
@@ -264,7 +273,7 @@ Pre-existing: {<file:line> - <defect> | none}
 Not read: {<path> - <reason> | none}
 ```
 
-Implement mode describes the state after the plan and ends with these lines, each on its own line with a blank line between: `Fixed in plan: <file:line> - <defect>` per defect in existing code the plan corrects, or `Fixed in plan: none`; `Pre-existing: <file:line> - <defect>` per defect left in place, or `Pre-existing: none`; `Not read: <path> - <reason>` per file the plan needs that is absent, could not be read, or was not read, or `Not read: none`. A defect is fixed in the plan when it sits in code the change edits, or when the new code would misbehave on first run on top of it; every other defect in code the new code calls or reads is `Pre-existing`; code the new code neither edits, calls, nor reads is not listed, except a defect that breaks the build, which is always `Fixed in plan`. Code not yet written is cited as `<path> (new)`.
+Implement mode describes the state after the plan and ends with these lines, each on its own line with a blank line between: `Fixed in plan: <file:line> - <defect>` per defect in existing code the plan corrects, or `Fixed in plan: none`; `Pre-existing: <file:line> - <defect>` per defect left in place, or `Pre-existing: none`; `Not read: <path> - <reason>` per file the plan needs that is absent, could not be read, or was not read, or `Not read: none`. A defect the plan corrects is `Fixed in plan`, and the plan must correct a defect that sits on a line the change edits, that would make the new code misbehave on first run, or that breaks the build. A defect the plan leaves in place is `Pre-existing` when it sits in code the new code calls or reads (a widget it builds counts as called); anywhere else it is not listed, and that includes an untouched line of an edited file that the new code neither calls nor reads. Code not yet written is cited as `<path> (new)`. These lines carry only defects this skill's review mode reports as its own rather than on an `Also seen` line, plus any build break; another skill's defect is that skill's to list.
 
 When invoked from a review workflow, emit one finding block per defect:
 
@@ -279,7 +288,7 @@ When invoked from a review workflow, emit one finding block per defect:
 
 | Defect | Meaning |
 |--------|---------|
-| `Swallowed` | caught and discarded, replaced by an empty/null value or a stored message with no report, or an awaited mutation whose failure leaves a loading state with no handler |
+| `Swallowed` | caught and discarded, replaced by an empty/null value or a stored message with no report, or an awaited mutation whose failure leaves a loading state with no handler (with no state left stuck, a failure that reaches the zone is `Leaked`) |
 | `Untyped` | failures modelled as `Exception`/`String` instead of a sealed variant |
 | `Unmapped` | a `switch` over failures, or a mapper over a foreign error enum, uses `default`/`_` outside the presentation `Object` guard, so new variants fall through |
 | `Leaked` | a data-layer exception type is visible above the repository boundary, or a failure reaches the zone handler instead of a boundary (an un-awaited call, a stream `listen` without `onError`) |
@@ -295,9 +304,9 @@ When invoked from a review workflow, emit one finding block per defect:
 
 `Blocker` = failure invisible or app unable to report (Swallowed, Boundary-Config with no reporting path, an `ErrorWidget.builder` that can throw). `High` = wrong handling on a user-facing path (Leaked, Raw-Message, Unmapped, Cancellation-Surfaced, Error-Caught). `Medium` = degraded diagnostics or fragile typing (Stack-Lost, Untyped, Incomplete-Failure, Double-Wrapped, Boundary-Config that still reports - split coverage, or one of the two app-level handlers missing while the other reports). `Medium` also covers Provider-Retry, emitted even when the failure is currently swallowed. `Low` = a finding whose only cost is readability (Duplicated-Mapping). When a finding matches two bands, the higher band wins.
 
-Blocks are one per defect, ordered by severity, then file path (repository-relative, byte order), then line, then enum order. A defect is one rule at one fix site: the same rule broken at N sites that each need their own edit is N blocks; the same rule broken at N sites that one edit fixes (a declaration, a shared helper, a config key) is one block anchored on the line to edit, naming the other sites as `also <file:line>` on its citation line (the block's `Code:` line); one line breaking two rules with two different fixes is two blocks, with one fix it is one block under the rule naming the worse failure (on a tie, the earlier enum value).
+Blocks are one per defect, ordered by severity, then file path (repository-relative, byte order), then line, then enum order. A file seen only as a diff is cited at its post-change line, counted from the hunk header. A defect is one rule at one fix site: the same rule broken at N sites that each need their own edit is N blocks; the same rule broken at N sites that one edit fixes (a declaration, a shared helper, a config key) is one block anchored on the line to edit, naming the other sites as `also <file:line>` on its citation line (the block's `Code:` line); one line breaking two rules with two different fixes is two blocks, with one fix it is one block under the rule naming the worse failure (on a tie, the earlier enum value). Different rules on different lines, when no sentence here names the pairing as one defect, are separate blocks even when one rewrite would fix them all.
 
-Review output is, in order: any opening lines this skill defines, the finding blocks, one `Also seen: <file:line> - <defect> (owner: <skill>)` line per defect in the files read that no value of this skill's enum covers - one per line, blank-separated, in file order (no block, no severity; the owner is whichever of dart-language-patterns, flutter-widget-patterns, flutter-riverpod-patterns, flutter-navigation-patterns, flutter-networking, flutter-data-persistence, flutter-local-db-migration, flutter-adaptive-responsive, flutter-accessibility, flutter-i18n, flutter-performance, flutter-security-patterns, flutter-platform-channels, flutter-testing-patterns, flutter-build-release, flutter-overengineering-review covers it, or `unowned`), one `Not checked: <names> - <reason>` line (names are this skill's `Defect` values, or the path of a file that could not be read) when any check could not be exercised, then `No error-handling findings.` when there are no blocks. A check is `Not checked` when the files read reference its subject but the code that decides it was not read (an imported file, a test or platform directory, release history); a check whose subject nothing in the files read references is clean; the sentinel is emitted only when there are no blocks, `Not checked` lines or not. A check with a finding is never `Not checked`. A file in scope that could not be read is its own `Not checked` entry, `<path> - not readable`; when the file that decides a finding is unknown, `<path>` in the unconfirmed suffix reads `unknown file`. A finding whose confirmation lies in a file not read is still emitted at the severity it would have if confirmed, with `(unconfirmed: depends on <path>)` appended to its `Impact:` line, and does not move its check to `Not checked`. Invoked directly, a request to write or change code takes the implement shape and a request to review, audit, or explain a failure takes the review shape.
+Review output is, in order: any opening lines this skill defines, the finding blocks, one `Also seen: <file:line> - <defect> (owner: <skill>)` line per defect in the files read that no value of this skill's enum covers - one per line, blank-separated, ordered by file path, then line (no block, no severity; the owner is whichever of dart-language-patterns, flutter-widget-patterns, flutter-riverpod-patterns, flutter-navigation-patterns, flutter-networking, flutter-data-persistence, flutter-local-db-migration, flutter-adaptive-responsive, flutter-accessibility, flutter-i18n, flutter-performance, flutter-security-patterns, flutter-platform-channels, flutter-testing-patterns, flutter-build-release, flutter-overengineering-review covers it, or `unowned`), one `Not checked: <names> - <reason>` line (names are this skill's `Defect` values, or the path of a file that could not be read) when any check could not be exercised, then `No error-handling findings.` when there are no blocks. A check is `Not checked` when the files read reference its subject but the code that decides it was not read (an imported file, a test or platform directory, release history); a check whose subject nothing in the files read references is clean; the sentinel is emitted only when there are no blocks, `Not checked` lines or not. A check with a finding is never `Not checked`. `Boundary-Config` is decided in the app entrypoint: with the entrypoint not among the files read and no `Boundary-Config` finding, it is `Not checked`, even when nothing in the files read references the app-level handlers. A file in scope that could not be read is its own `Not checked` entry, `<path> - not readable`; when the file that decides a finding is unknown, `<path>` in the unconfirmed suffix reads `unknown file`. A finding whose confirmation lies in a file not read is still emitted at the severity it would have if confirmed, with `(unconfirmed: depends on <path>)` appended to its `Impact:` line, and does not move its check to `Not checked`. Invoked directly, a request to write or change code takes the implement shape and a request to review, audit, or explain a failure takes the review shape.
 
 The closing lines - `Also seen` and `Not checked` only when they have content, the sentinel only when there are no blocks:
 
@@ -309,18 +318,11 @@ Not checked: {<names> - <reason>}
 No error-handling findings.
 ```
 
-On a non-Riverpod stack (Bloc, Provider), a caught failure lands in the framework's error state as the typed failure, never as `e.toString()`; `Leaked` and `Raw-Message` apply unchanged, while `Double-Wrapped` and `Provider-Retry` are Riverpod-only and are neither reported nor counted. On `package:http`, the boundary maps `ClientException`, `SocketException`, `TimeoutException`, and non-2xx status codes into the sealed type; with no cancellation mechanism in the stack, `Cancellation-Surfaced` is clean. `PlatformException` and `MissingPluginException` map at the same repository boundary (see `flutter-platform-channels`).
+On a non-Riverpod stack (Bloc, Provider), a caught failure lands in the framework's error state as the typed failure, never as `e.toString()`; `Leaked` and `Raw-Message` apply unchanged, while `Double-Wrapped` and `Provider-Retry` are Riverpod-only and are neither reported nor counted. On `package:http`, the boundary maps `ClientException`, `SocketException`, `TimeoutException`, and non-2xx status codes into the sealed type; with no cancellation mechanism in the stack, an unmodelled cancellation is not `Cancellation-Surfaced`; a completion after dispose or `close()` still is. `PlatformException` and `MissingPluginException` map at the same repository boundary (see `flutter-platform-channels`).
 
 ## Avoid
 
-- `catch (_) {}`, or returning `null`/`[]`/`false` from a `catch` without a report
-- `default` or `_` in a `switch` over the sealed failure type outside the presentation `Object` guard
-- `throw e` inside a `catch` block - use `rethrow` or `Error.throwWithStackTrace`
-- `DioException`, `SocketException`, `SqliteException` or `PlatformException` in a widget, notifier, or use case
-- `Result<T>` returned from a repository that a Riverpod async provider consumes - `AsyncValue` is the result
-- Catching `Error` subtypes for control flow, except deserialization of untrusted payloads
 - A single `AppException` with a `String code` field - that is a stringly-typed enum with no exhaustiveness
-- Showing `e.toString()`, a status code, or a stack trace to the user
 - Surfacing `CancelToken` cancellation or post-dispose errors as user-visible failures
 - `runZonedGuarded` alongside `PlatformDispatcher.instance.onError` - split coverage
 - Error-mapping logic duplicated across data sources instead of one mapper per source

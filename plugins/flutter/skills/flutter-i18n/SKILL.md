@@ -46,6 +46,8 @@ preferred-supported-locales: [en]   # generated supportedLocales is alphabetical
 ```
 
 ```dart
+import 'package:flutter/material.dart';
+
 MaterialApp(
   onGenerateTitle: (context) => AppLocalizations.of(context)!.appTitle, // `title:` cannot read localizations
   localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -62,7 +64,7 @@ const Text('Order total')
 Text(AppLocalizations.of(context)!.orderTotalLabel)
 ```
 
-The generated class is build output: raise findings against the ARB file and the call site, never against `app_localizations.dart`. Import it from its generated path (`output-dir` in `l10n.yaml`, defaulting to `arb-dir`); the synthetic `package:flutter_gen` import was deprecated in Flutter 3.29 and removed after. Setting `nullable-getter: false` in `l10n.yaml` removes the `!` at every call site.
+The generated class is build output: raise findings against the ARB file and the call site, never against `app_localizations.dart`. Import it from its generated path (`output-dir` in `l10n.yaml`, defaulting to `arb-dir`); the synthetic `package:flutter_gen` import was deprecated in Flutter 3.29 and removed after. Where `flutter gen-l10n` still defaults to the synthetic package (3.29 does), add `synthetic-package: false` to `l10n.yaml` or that import path does not exist; releases that removed the synthetic package warn on the key. Setting `nullable-getter: false` in `l10n.yaml` removes the `!` at every call site.
 
 ```dart
 // Bad - two fragments; word order, gender agreement, and spacing are not translatable
@@ -97,7 +99,7 @@ Text(count == 1 ? l10n.oneOrder : l10n.manyOrders(count))
 Text(l10n.orderCount(orders.length))
 ```
 
-The ICU categories are `zero`, `one`, `two`, `few`, `many`, `other`; gen_l10n also accepts the exact forms `=0`, `=1`, `=2`, each merged with `zero`, `one`, `two` (so `zero` matches exactly 0 even in English, and a message may not hold both forms of a pair). The template ARB only needs the forms English uses; translators supply the forms their language needs (Polish uses `one`, `few`, `many`, `other`; Arabic uses all six), which is exactly what the Dart branch makes impossible.
+The ICU categories are `zero`, `one`, `two`, `few`, `many`, `other`; gen_l10n also accepts the exact forms `=0`, `=1`, `=2`, each merged with `zero`, `one`, `two` (so `zero` matches exactly 0 even in English, and when a message holds both forms of a pair gen_l10n only warns and the later one wins). The template ARB only needs the forms English uses; translators supply the forms their language needs (Polish uses `one`, `few`, `many`, `other`; Arabic uses all six), which is exactly what the Dart branch makes impossible.
 
 `select` handles non-numeric variation, most commonly gender:
 
@@ -139,7 +141,11 @@ Text('\$${amount.toStringAsFixed(2)}')
 ```
 
 ```dart
-final fmt = NumberFormat.currency(locale: l10n.localeName, name: order.currencyCode); // import 'dart:math' as math
+import 'dart:math' as math;
+
+import 'package:intl/intl.dart';
+
+final fmt = NumberFormat.currency(locale: l10n.localeName, name: order.currencyCode);
 final amount = fmt.format(order.totalMinor / math.pow(10, fmt.decimalDigits ?? 2)); // JPY has 0, KWD 3
 Text(l10n.orderTotal(amount))
 ```
@@ -202,7 +208,7 @@ A user-selected locale is app state that must be persisted and applied through `
 Translated strings are commonly longer than English: short labels can double or more, and running text typically grows 20-40%. German, Finnish, and Russian are the usual first failures.
 
 ```dart
-// Bad - fits "Save"; wraps or truncates "Speichern" in German
+// Bad - fits "Save"; truncates "Speichern" in German
 SizedBox(width: 88, child: ElevatedButton(onPressed: _save, child: Text(l10n.save, maxLines: 1, overflow: TextOverflow.ellipsis)))
 
 // Good - the button sizes to its label, with a floor rather than a fixed width
@@ -236,7 +242,7 @@ Layout: {directional conversions / expansion floors at file:line | none needed}
 | {what the user reads or types} | {key \| -} | {plain \| plural \| select \| input} | {placeholder type and skeleton \| -} | {states, currency, label role} |
 ```
 
-For example: `Order count header | orderCount | plural | int decimalPattern | =0 / =1 / other`, `Order date | placedOn | plain | DateTime yMMMd | placeholder`, `Order total | orderTotal | plain | String, NumberFormat.currency(name: order code) | currency is the order's, not the locale's`, `Delete tooltip | deleteOrder | plain | - | semantic label`. `Form: input` is a value the user types (an amount, a date) with no ARB key: it is parsed with `NumberFormat.decimalPattern(locale).parse` or `DateFormat`, accepting the locale's separators and digit set, Arabic-Indic included. Semantic labels, tooltips, and error messages (reason as a placeholder) are rows, in screen order. Layout cites `<path> (new)` for unwritten code. New locales are listed in the `Supported` header, not as rows. New keys go into the template ARB only; existing translations surface them through `untranslated-messages-file` until translated. Once an RTL locale ships, every physical-side value in the lines the plan edits goes on the Layout line; the rest are `Pre-existing`.
+For example: `Order count header | orderCount | plural | int decimalPattern | =0 / =1 / other`, `Order date | placedOn | plain | DateTime yMMMd | placeholder`, `Order total | orderTotal | plain | String, NumberFormat.currency(name: order code) | currency is the order's, not the locale's`, `Delete tooltip | deleteOrder | plain | - | semantic label`. `Form: input` is a value the user types (an amount, a date) with no ARB key: it is parsed with `NumberFormat.decimalPattern(locale).parse` or `DateFormat`, accepting the locale's separators and digit set, Arabic-Indic included. Semantic labels, tooltips, and error messages (reason as a placeholder) are rows, in screen order. Layout cites `<path> (new)` for unwritten code. New locales are listed in the `Supported` header, not as rows. New keys go into the template ARB only; existing translations surface them through `untranslated-messages-file` until translated. Once an RTL locale ships, every physical-side value in the lines the plan edits goes on the Layout line; the rest in code the new code calls or reads are `Pre-existing`.
 
 ```
 Fixed in plan: {<file:line> - <defect> | none}
@@ -246,7 +252,7 @@ Pre-existing: {<file:line> - <defect> | none}
 Not read: {<path> - <reason> | none}
 ```
 
-Implement mode describes the state after the plan and ends with these lines, each on its own line with a blank line between: `Fixed in plan: <file:line> - <defect>` per defect in existing code the plan corrects, or `Fixed in plan: none`; `Pre-existing: <file:line> - <defect>` per defect left in place, or `Pre-existing: none`; `Not read: <path> - <reason>` per file the plan needs that is absent, could not be read, or was not read, or `Not read: none`. A defect is fixed in the plan when it sits in code the change edits, or when the new code would misbehave on first run on top of it; every other defect in code the new code calls or reads is `Pre-existing`; code the new code neither edits, calls, nor reads is not listed, except a defect that breaks the build, which is always `Fixed in plan`. Code not yet written is cited as `<path> (new)`.
+Implement mode describes the state after the plan and ends with these lines, each on its own line with a blank line between: `Fixed in plan: <file:line> - <defect>` per defect in existing code the plan corrects, or `Fixed in plan: none`; `Pre-existing: <file:line> - <defect>` per defect left in place, or `Pre-existing: none`; `Not read: <path> - <reason>` per file the plan needs that is absent, could not be read, or was not read, or `Not read: none`. A defect the plan corrects is `Fixed in plan`, and the plan must correct a defect that sits on a line the change edits, that would make the new code misbehave on first run, or that breaks the build. A defect the plan leaves in place is `Pre-existing` when it sits in code the new code calls or reads (a widget it builds counts as called); anywhere else it is not listed, and that includes an untouched line of an edited file that the new code neither calls nor reads. Code not yet written is cited as `<path> (new)`. These lines carry only defects this skill's review mode reports as its own rather than on an `Also seen` line, plus any build break; another skill's defect is that skill's to list.
 
 When invoked from a review workflow or directly to diagnose a localization defect report, emit one block per finding:
 
@@ -267,9 +273,9 @@ When invoked from a review workflow or directly to diagnose a localization defec
 
 If the project has no `l10n.yaml` or ARB directory, emit `Localization not configured` once, raise the setup as one `High` finding with Check `Setup` anchored at the `dependencies:` line of `pubspec.yaml`, and still file each hardcoded literal as its own `Hardcoded-String` finding capped at `Medium`, and `Locale-Format` is capped the same; other Checks keep their normal severity. Findings cite the ARB file or the Dart call site, never the generated localizations output. With localization not configured, `Locale-Resolution` and `Translator-Context` are `Not checked`.
 
-Blocks are one per defect, ordered by severity, then file path (repository-relative, byte order), then line, then enum order. A defect is one rule at one fix site: the same rule broken at N sites that each need their own edit is N blocks; the same rule broken at N sites that one edit fixes (a declaration, a shared helper, a config key) is one block anchored on the line to edit, naming the other sites as `also <file:line>` on its citation line (the block's `Code:` line); one line breaking two rules with two different fixes is two blocks, with one fix it is one block under the rule naming the worse failure (on a tie, the earlier enum value; a pairing the calibration paragraph names is filed as it says).
+Blocks are one per defect, ordered by severity, then file path (repository-relative, byte order), then line, then enum order. A file seen only as a diff is cited at its post-change line, counted from the hunk header. A defect is one rule at one fix site: the same rule broken at N sites that each need their own edit is N blocks; the same rule broken at N sites that one edit fixes (a declaration, a shared helper, a config key) is one block anchored on the line to edit, naming the other sites as `also <file:line>` on its citation line (the block's `Code:` line); one line breaking two rules with two different fixes is two blocks, with one fix it is one block under the rule naming the worse failure (on a tie, the earlier enum value; a pairing the calibration paragraph names is filed as it says). Different rules on different lines, when no sentence here names the pairing as one defect, are separate blocks even when one rewrite would fix them all.
 
-Review output is, in order: any opening lines this skill defines, the finding blocks, one `Also seen: <file:line> - <defect> (owner: <skill>)` line per defect in the files read that no value of this skill's enum covers - one per line, blank-separated, in file order (no block, no severity; the owner is whichever of dart-language-patterns, flutter-widget-patterns, flutter-riverpod-patterns, flutter-navigation-patterns, flutter-networking, flutter-data-persistence, flutter-local-db-migration, flutter-adaptive-responsive, flutter-accessibility, flutter-performance, flutter-security-patterns, flutter-error-handling, flutter-platform-channels, flutter-testing-patterns, flutter-build-release, flutter-overengineering-review covers it, or `unowned`), one `Not checked: <names> - <reason>` line (names are this skill's `Check` values, or the path of a file that could not be read) when any check could not be exercised, then the `Checks clean:` line. A check is `Not checked` when the files read reference its subject but the code that decides it was not read (an imported file, a test or platform directory, release history); a check whose subject nothing in the files read references is clean and is listed on `Checks clean:`; a check on the `Not checked` line is not. A check with a finding is never `Not checked`. A file in scope that could not be read is its own `Not checked` entry, `<path> - not readable`; when the file that decides a finding is unknown, `<path>` in the unconfirmed suffix reads `unknown file`. A finding whose confirmation lies in a file not read is still emitted at the severity it would have if confirmed, with `(unconfirmed: depends on <path>)` appended to its `Impact:` line, and does not move its check to `Not checked`. Invoked directly, a request to write or change code takes the implement shape, a request to review or audit takes the review shape, and a supplied symptom or bug report takes diagnose mode.
+Review output is, in order: any opening lines this skill defines, the finding blocks, one `Also seen: <file:line> - <defect> (owner: <skill>)` line per defect in the files read that no value of this skill's enum covers - one per line, blank-separated, ordered by file path, then line (no block, no severity; the owner is whichever of dart-language-patterns, flutter-widget-patterns, flutter-riverpod-patterns, flutter-navigation-patterns, flutter-networking, flutter-data-persistence, flutter-local-db-migration, flutter-adaptive-responsive, flutter-accessibility, flutter-performance, flutter-security-patterns, flutter-error-handling, flutter-platform-channels, flutter-testing-patterns, flutter-build-release, flutter-overengineering-review covers it, or `unowned`), one `Not checked: <names> - <reason>` line (names are this skill's `Check` values, or the path of a file that could not be read) when any check could not be exercised, then the `Checks clean:` line. A check is `Not checked` when the files read reference its subject but the code that decides it was not read (an imported file, a test or platform directory, release history); a check whose subject nothing in the files read references is clean and is listed on `Checks clean:`; a check on the `Not checked` line is not. A check with a finding is never `Not checked`. A file in scope that could not be read is its own `Not checked` entry, `<path> - not readable`; when the file that decides a finding is unknown, `<path>` in the unconfirmed suffix reads `unknown file`. A finding whose confirmation lies in a file not read is still emitted at the severity it would have if confirmed, with `(unconfirmed: depends on <path>)` appended to its `Impact:` line, and does not move its check to `Not checked`. Invoked directly, a request to write or change code takes the implement shape, a request to review or audit takes the review shape, and a supplied symptom or bug report takes diagnose mode.
 
 The closing lines - `Also seen` and `Not checked` only when they have content, `Checks clean:` in review mode:
 
@@ -281,20 +287,13 @@ Not checked: {<names> - <reason>}
 Checks clean: {comma-separated Check values with zero findings | none}
 ```
 
-Diagnose mode opens with one line per reported symptom, `Symptom <n>: <the report's title or first sentence>`, a title that lists two symptoms is two lines, naming on each any premise the files read contradict (a flag the report says is on, a version it names) - the diagnosis then proceeds on what the code shows - and stating when the files read cannot cause the symptom. Blocks for the causes of the reported symptoms come first, grouped by symptom in reported order and within a group by severity, each such block's `Impact:` line opening with `Symptom <n>:`; a cause shared by two symptoms is one block opening `Symptom 1, 2:`, placed with the lower-numbered symptom; every other defect seen in the files read follows, ordered as in review mode. The `Checks clean:` line is omitted in diagnose mode; `Also seen` and `Not checked` lines are kept.
+Diagnose mode opens with one line per reported symptom, `Symptom <n>: <the symptom, in the report's words>`, one per distinct failure the report describes however it is laid out (a title naming two is two lines, a paragraph of three observations is three), naming on each any premise the files read contradict (a flag the report says is on, a version it names) - the diagnosis then proceeds on what the code shows - and stating when the files read cannot cause the symptom or when its cause is a defect another skill owns (the `Also seen` line names it; it gets no block). Blocks for the causes of the reported symptoms come first, grouped by symptom in reported order and within a group by severity, each such block's `Impact:` line opening with `Symptom <n>:`; a cause shared by two symptoms is one block opening `Symptom 1, 2:`, placed with the lower-numbered symptom; every other defect seen in the files read follows, ordered as in review mode. The `Checks clean:` line is omitted in diagnose mode; `Also seen` and `Not checked` lines are kept.
 
 ## Avoid
 
-- User-facing string literals in Dart, including semantic labels, tooltips, error messages, and dialog titles
-- Sentences built by concatenating or interpolating translated fragments
-- `count == 1` branching in Dart instead of an ICU `plural` key
-- `toString()`, `toStringAsFixed`, or a hand-built `dd/MM/yyyy` for anything the user reads
 - A hardcoded currency symbol, or reformatting an amount into the locale's currency instead of the order's
-- ARB keys with no `@key` description
-- `EdgeInsets.only(left:)`, `Alignment.centerLeft`, `Positioned(left:)` in a layout that ships an RTL locale
 - Mirroring an icon with intrinsic orientation, or leaving a directional arrow unmirrored
 - `supportedLocales.first` chosen by accident - it is the fallback for every unmatched device
 - Shipping without `untranslated-messages-file`, so missing translations are a console count nobody reads
-- Fixed-width buttons, chips, and labels around translated text
 - Verifying RTL or long-text behaviour by inspection instead of rendering an `ar` or `de` locale in a test
 - Raising findings against generated localization output instead of the ARB source

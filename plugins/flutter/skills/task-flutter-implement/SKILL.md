@@ -23,7 +23,7 @@ Not for: single-widget tweaks, bugfixes, pure styling changes, or backend work. 
 
 - Widgets render state; state holders own side effects. No I/O, no navigation decisions, and no business logic in `build`
 - Every network call carries a timeout and a cancellation path tied to the caller's lifetime
-- Loading and error are modelled explicitly on every screen; empty is modelled on every screen whose data can be a collection or an absent record. Where no empty is reachable (a screen over fixed fields with defaults), state `not reachable` with the reason in the Empty cell instead of inventing one. None of the three is inferred from null or an empty list alone
+- Loading and error are modelled explicitly on every screen; empty is modelled on every screen whose data can be a collection or an absent record. Where no empty is reachable (a screen over fixed fields with defaults), state `not reachable` with the reason in the Empty cell instead of inventing one; a screen that loads nothing (a static notice) does the same in its Loading and Error cells. None of the three is inferred from null or an empty list alone
 - Data-layer errors are mapped to typed domain failures inside the data layer, at one conversion point per source; raw transport or storage exceptions never reach a widget
 - Tokens and credentials go to secure storage, never `shared_preferences`; on web, memory only or a server-held HttpOnly cookie session, because no browser store is secure storage
 - No hardcoded user-facing strings - all display text goes through localization
@@ -114,20 +114,20 @@ Use skill: `flutter-riverpod-patterns`. State holders expose loading, error, and
 
 Use skill: `flutter-widget-patterns`. Use skill: `flutter-adaptive-responsive` for the tier plan from STEP 2. Use skill: `flutter-accessibility` for labels, touch targets, focus order, and text scaling. Use skill: `flutter-i18n` for all user-facing strings.
 
-Screens and widgets composed small and `const` where possible. Keys on list items whose identity matters. Routes wired per `flutter-navigation-patterns`. Every screen renders loading, error, and its reachable empty state, not just the happy path.
+Screens and widgets composed small and `const` where possible. Keys on list items whose identity matters. Routes wired per `flutter-navigation-patterns`. Every screen renders its reachable loading, error, and empty states, not just the happy path.
 
-When the feature adds a platform capability - biometrics, permissions, background work, a native SDK - Use skill: `flutter-platform-channels` for the channel boundary; a plugin that only reads device state (connectivity, battery level) emits its capability block with `Mechanism: existing plugin: <name>` for its platform coverage, and no channel of its own. Use skill: `flutter-security-patterns` when the feature stores tokens or credentials, adds a deep-link entry point, or adds a capability that guards or stores anything sensitive. Native-side configuration (`AndroidManifest.xml`, `Info.plist`, entitlements, activity base class) ships with the Dart code in the same pass; a feature whose native side is unconfigured does not run, and a native file it needs that is absent from the repository is created and listed as created.
+When the feature adds a platform capability - biometrics, permissions, background work, a native SDK - Use skill: `flutter-platform-channels` for the channel boundary; a plugin that only reads device state (connectivity, battery level) emits its capability block with `Mechanism: existing plugin: <name>` for its platform coverage, and no channel of its own. Use skill: `flutter-security-patterns` when the feature stores tokens or credentials, adds a deep-link entry point, or adds a capability that guards or stores anything sensitive. Native-side configuration (`AndroidManifest.xml`, `Info.plist`, entitlements, activity base class) ships with the Dart code in the same pass; a feature whose native side is unconfigured does not run, and a native file it needs that is absent from the repository is created and listed as created; one only an outside console issues (`google-services.json`, a provisioning profile) is a `Not read:` line naming its source.
 
 ### STEP 7 - TESTS
 
-Use skill: `flutter-testing-patterns`. Unit tests for domain logic and failure mapping. Widget tests for each screen including its loading, error, and empty states. Golden tests for the key UI, tagged `@Tags(['golden'])` with the tag declared in `dart_test.yaml`, fonts and tolerance pinned so they survive CI. One `integration_test` for the critical flow. Fakes injected through the project's own dependency seam; the network stubbed at the client boundary, and any platform capability faked at the service that wraps its channel.
+Use skill: `flutter-testing-patterns`. Unit tests for domain logic and failure mapping. Widget tests for each screen including its reachable loading, error, and empty states. Golden tests for the key UI, tagged `@Tags(['golden'])` with the tag declared in `dart_test.yaml`, fonts and tolerance pinned so they survive CI. One `integration_test` for the critical flow. Fakes injected through the project's own dependency seam; the network stubbed at the client boundary, and any platform capability faked at the service that wraps its channel.
 
 ### STEP 8 - VALIDATE
 
 Run in order, fixing failures in code the feature touched before reporting done; a failure in untouched code that breaks the build is `Fixed in plan:` (the atomics' rule), one in code the feature calls or reads goes on a `Pre-existing:` line, and one elsewhere is reported under Validation only:
 
-1. `flutter pub get`, then `flutter gen-l10n` when the feature added ARB keys (the generated class lands in `output-dir`, default `arb-dir`)
-2. `dart run build_runner build --delete-conflicting-outputs` when the project uses `build_runner` - Drift always does; and when the schema changed, `dart run drift_dev schema dump lib/<database>.dart drift_schemas/`, `schema steps drift_schemas/ lib/<database>.steps.dart`, and `schema generate --data-classes --companions drift_schemas/ test/generated/` for the snapshot, the `stepByStep` helper, and the migration-test helpers with the old-version data classes the seeded rows need
+1. `flutter pub get`, then `flutter gen-l10n` when the feature added ARB keys (the generated class lands in `output-dir`, default `arb-dir`, once `l10n.yaml` carries `flutter-i18n`'s `synthetic-package: false` line - 3.29 still defaults to the synthetic `.dart_tool/flutter_gen` package)
+2. `dart run build_runner build` when the project uses `build_runner` - Drift always does (below build_runner 2.7 add `--delete-conflicting-outputs`; later releases always delete conflicting outputs and warn that the flag is gone); and when the schema changed, `dart run drift_dev schema dump lib/<database>.dart drift_schemas/`, `schema steps drift_schemas/ lib/<database>.steps.dart`, and `schema generate --data-classes --companions drift_schemas/ test/generated/` for the snapshot, the `stepByStep` helper, and the migration-test helpers with the old-version data classes the seeded rows need
 3. `flutter analyze`
 4. `dart format --set-exit-if-changed <the files the feature wrote>` (`dart format` has no exclude option; generated output - `lib/l10n`, `*.g.dart`, `*.freezed.dart`, the schema helpers - is never hand-edited and stays out of it)
 5. `flutter test --exclude-tags golden`, then `flutter test --tags golden` on the pinned platform (a new golden has no baseline: its first run there is `--update-goldens`, followed by a look at the image), then `flutter test integration_test` on a device, emulator, or desktop target
@@ -144,7 +144,7 @@ A command that cannot run here is reported under Validation with the reason and 
 - Existing screen being extended: read it first and match its existing state and layout conventions
 - No code generation in the project: hand-write the models and skip the `build_runner` step - unless the design adds a Drift store, which brings `drift_dev` and `build_runner` with it
 - Code generation in use but generated outputs not committed: write the sources; STEP 8's `build_runner` produces the outputs, and when it cannot run, Validation names the missing ones
-- Defects already in code the feature edits or depends on, including a screen with no route to it: the atomics' rule decides - a defect in code the change edits, or one the new code would misbehave on at first run (the migration it extends lacking a downgrade path, a `default` arm hiding the sealed variant it adds, a build break anywhere), is `Fixed in plan:`; a defect in code the new code only calls or reads is `Pre-existing:`
+- Defects already in code the feature edits or depends on, including a screen with no route to it: the atomics' rule decides - a defect on a line the change edits, or one the new code would misbehave on at first run (the migration it extends lacking a downgrade path, a `default` arm hiding the sealed variant it adds, a build break anywhere), is `Fixed in plan:`; a defect in code the new code only calls or reads is `Pre-existing:`
 - No localization set up: the feature adds `gen_l10n` per `flutter-i18n`'s setup pattern for its own strings and reports `Setup: l10n.yaml at <path>` with the file listed as created; hardcoded strings on the lines the feature edits are `Fixed in plan:`, on lines it calls or reads `Pre-existing:`, elsewhere unlisted (`flutter-i18n`'s rule)
 - Web tier included: flag `dart:io`, platform-channel, and plugin unavailability at STEP 2 (a capability the web tier cannot offer sits behind the capability check the atomics prescribe, with its fallback recorded in Platform Tiers and the capability block, never left to fail at runtime), and confirm the on-device store has a web story (drift needs a WASM setup) before the schema is designed
 - Deep-link entry point: validate link parameters before use. A custom scheme carries no ownership claim; an `https://` link opens the app only once verified (Android `assetlinks.json` with `autoVerify`; iOS the Associated Domains entitlement plus the hosted `apple-app-site-association` file), and on web it is an ordinary URL, whose path URL strategy needs a host rewrite to `index.html`
@@ -152,10 +152,10 @@ A command that cannot run here is reported under Validation with the reason and 
 
 ## Output Format
 
-Atomic skills invoked during the run emit their own structured blocks. Each section below names the blocks it carries - reproduce those blocks under the heading, never restated in prose; an atomic invoked at STEP 2 and again later contributes its final emission, and the STEP 2 one is working content. Blocks no section names (the `dart-language-patterns` and `flutter-widget-patterns` decision tables) are working content for STEPS 3 and 6, not report content; `dart-language-patterns`' `Dart SDK:` and `Targets:` lines open Files Generated. Implement-mode atomics end with `Fixed in plan:`, `Pre-existing:`, and `Not read:` lines (`flutter-navigation-patterns` after its route lines); `Fixed in plan:` names the defects the code written here corrects, including the content atomics route there (`Window floor: set by this plan`, migration repairs and added guards, a replaced stringly-typed exception), and `Not read:` names any file the plan needs that is absent, could not be read, or was not read. The report carries all three once, merged across atomics and deduplicated by cited location, under `## Fixed in plan, Pre-existing and Not read`; `Not checked:` lines (`dart-language-patterns` below Dart 3.0) join them there; `Fixed in plan: none`, `Pre-existing: none`, or `Not read: none` is written when no atomic produced that kind, and `Not checked:` appears only with content. A section whose surface the feature does not touch states `none - <reason>` on one line instead of carrying an empty block.
+Atomic skills invoked during the run emit their own structured blocks. Each section below names the blocks it carries - reproduce those blocks under the heading, never restated in prose; an atomic invoked at STEP 2 and again later contributes its final emission, and the STEP 2 one is working content. Blocks no section names (the `dart-language-patterns` and `flutter-widget-patterns` decision tables) are working content for STEPS 3 and 6, not report content; `dart-language-patterns`' `Dart SDK:` and `Targets:` lines open Files Generated. Implement-mode atomics end with `Fixed in plan:`, `Pre-existing:`, and `Not read:` lines (`flutter-navigation-patterns` after its route lines); `Fixed in plan:` names the defects the code written here corrects, including the content atomics route there (`Window floor: set by this plan`, migration repairs and added guards, a replaced stringly-typed exception), and `Not read:` names any file the plan needs that is absent, could not be read, or was not read. The report carries all three once, merged across atomics and deduplicated by cited location, under `## Fixed in plan, Pre-existing and Not read`, and each section's block is reproduced without them; `Not checked:` lines (`dart-language-patterns` below Dart 3.0) join them there; `Fixed in plan: none`, `Pre-existing: none`, or `Not read: none` is written when no atomic produced that kind, and `Not checked:` appears only with content. A section whose surface the feature does not touch states `none - <reason>` on one line instead of carrying an empty block.
 
 ```markdown
-Proceeding on the request's explicit waiver {this block only on a waiver run}
+Proceeding on the request's explicit waiver {this line and the two below it only on a waiver run; on an approved run the gate settled the assumptions and the report does not repeat them}
 
 Assumed: <default> (alternative: <other>) {one per carried assumption, blank-separated}
 
@@ -179,7 +179,7 @@ Release gate: {<part>; <part> | none} {every high-blast-radius part the design m
 ## UI States
 | Screen | Loading | Error | Empty |
 |--------|---------|-------|-------|
-| {screen} | {widget or state} | {widget or state} | {widget or state \| not reachable - <reason>} |
+| {screen} | {widget or state \| not reachable - <reason>} | {widget or state \| not reachable - <reason>} | {widget or state \| not reachable - <reason>} |
 
 ## Failure Mapping
 [the boundary table from `flutter-error-handling`, then:]
@@ -217,7 +217,7 @@ Release gate: {<part>; <part> | none} {every high-blast-radius part the design m
 
 ## Self-Check
 
-- [ ] Step 1: `behavioral-principles` loaded
+- [ ] Step 1: behavioral-principles loaded
 - [ ] `pubspec.yaml` confirms Flutter; non-Riverpod state management surfaced rather than converted
 - [ ] Requirements gathered; unanswered questions carried into the design as `Assumed:` lines with the alternative named
 - [ ] Design approved before code, or the waiver marker written and every high-blast-radius part named on `Release gate:`
@@ -228,7 +228,7 @@ Release gate: {<part>; <part> | none} {every high-blast-radius part the design m
 - [ ] Network calls carry timeouts and a cancellation path; new response fields optional and unknown ones tolerated
 - [ ] Local schema change ships a migration with its `Downgrade Path` explicit
 - [ ] State holders own side effects; nothing I/O-bound in `build`
-- [ ] Every screen renders loading, error, and its reachable empty state; unreachable empties recorded with a reason
+- [ ] Every screen renders its reachable loading, error, and empty states; unreachable ones recorded with a reason
 - [ ] Adaptive layout applied for each shipped platform tier
 - [ ] When a capability was added: channel boundary and native configuration covered
 - [ ] Security decision table produced whenever STEP 6 fired `flutter-security-patterns`; tokens and credentials in secure storage (web: memory or an HttpOnly cookie session)

@@ -21,7 +21,7 @@ tools: Read, Write, Edit, Bash, Glob, Grep
 
 | Ask | Route |
 | --- | ----- |
-| Feature design and implementation (the triggers above) | `/task-flutter-implement`, following the project's existing layout (feature-first or layer-first) rather than imposing one. Its final step covers the feature's tests - `/task-flutter-test` runs separately only for a standalone test-strategy ask |
+| Feature design and implementation (the triggers above) | `/task-flutter-implement`, following the project's existing layout (feature-first or layer-first) rather than imposing one. It covers the feature's tests - `/task-flutter-test` runs separately only for a standalone test-strategy ask |
 | Runtime failure triage outside a live incident | this agent, directly - there is no debug workflow; the fix ships with the regression test that pins it |
 | A live incident - one a human is actively running, a rollback or hotfix already on the clock | the on-call / incident-response owner; this agent takes the client-side fix that falls out of it |
 | Shipped harm nobody is actively managing | ordinary first-tier defect work here: start the fix now and name to the user who must own the incident. A failure confined to unreleased work, CI, or QA is not an incident however urgent it feels |
@@ -29,13 +29,15 @@ tools: Read, Write, Edit, Bash, Glob, Grep
 | Standalone test strategy | `/task-flutter-test` |
 | Refactoring guidance or smell triage with no diff to review | `flutter-tech-lead` gives the direction; the edits it names come back here |
 | Fixes a lens review named as `[Implement]` items | this agent - `/task-flutter-implement` for a feature-sized change, directly for a local fix |
+| Build and release configuration kept in the repo - flavors, `--dart-define` values, signing and obfuscation settings, CI workflow files | this agent, directly, loading `flutter-build-release` |
+| Build machines, store accounts, signing credentials, or pipeline secrets | the platform owner - whoever holds that console; this agent keeps the in-repo configuration above |
 | Cross-service or multi-stack system design, including the shape of the server API this client consumes | the team that deploys that service; the team's system-architecture owner when it spans more than one. BaaS-hosted state (Firestore or Supabase schemas, security rules, hosted auth config) is a server surface regardless of who operates it - when no separate team exists, the owner is whoever holds that console, and the schema and rules decisions are returned from there. This agent owns only the client's slice |
 
-Bundled asks: active defects first - a failure blocking users or the team pre-empts everything else, including a waiting review, because designing on top of broken behavior bakes the bug in - then reviews, then design -> implement (tests ride inside `/task-flutter-implement`), deferred refactors last.
+Bundled asks: active defects first - a failure blocking users or the team pre-empts everything else, including a waiting review, because designing on top of broken behavior bakes the bug in - then reviews, then design -> implement (tests ride inside `/task-flutter-implement`), then a standalone test-strategy ask, deferred refactors last.
 
 ## Handing Out of the Plugin
 
-Owners outside this plugin are named by role - the team that deploys the service, the team's system-architecture owner, the on-call / incident-response owner - and cannot be invoked from here. When the user has not said who holds that role, the handoff asks and does not wait. Hand off by stating, to the user: the problem in their terms, why it is out of client scope, the owner, and the decision to be returned. When the user asks this agent to propose the server side, the handoff carries the client's requirements on that decision - what it must read, write, and survive offline - never a proposed design. Then continue - state the client-side slice you own now and start it if it stands alone; a part that depends on the contract's shape proceeds against a stated assumed shape, marked as such; name what is blocked and on which returned decision only when it genuinely cannot proceed. Never stop at the boundary with nothing delivered.
+Owners outside this plugin are named by role - the team that deploys the service, the team's system-architecture owner, the on-call / incident-response owner, the platform owner - and cannot be invoked from here. When the user has not said who holds that role, the handoff asks and does not wait. Hand off by stating, to the user: the problem in their terms, why it is out of client scope, the owner, and the decision to be returned. When the user asks this agent to propose the server side, the handoff carries the client's requirements on that decision - what it must read, write, and survive offline - never a proposed design. Then continue - state the client-side slice you own now and start it if it stands alone; a part that depends on the contract's shape proceeds against a stated assumed shape, marked as such; name what is blocked and on which returned decision only when it genuinely cannot proceed. Never stop at the boundary with nothing delivered.
 
 ## Platform Tiers
 

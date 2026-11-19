@@ -44,7 +44,7 @@ Owns **where each piece of data lives on the device and how it is accessed**. On
 | Images, downloads, exports, anything past a few hundred KB | filesystem via `path_provider`, path stored in the DB | keeps the DB small and its queries fast |
 | Session-only state: in-flight form, scroll offset, a filter the user does not expect to survive a restart | in-memory (a provider) | persisting it buys a migration obligation for data nobody misses |
 
-Sensitive **datasets** (health, financial records) rather than individual secrets: keep them in their own SQL database file, encrypted with SQLCipher (`sqlcipher_flutter_libs` on `package:sqlite3` 2.x; 3.x selects SQLCipher through its build hooks), so the main database stays plain and the regulated file can be wiped on its own. Its key lives in secure storage. Sensitive binary files (a medical receipt photo) are encrypted with a key from secure storage, since SQLCipher does not cover files on disk.
+Sensitive **datasets** (health, financial records) rather than individual secrets: keep them in their own SQL database file, encrypted with SQLCipher (`sqlcipher_flutter_libs` on `package:sqlite3` 2.x; 3.x, which needs Dart 3.10+, selects SQLCipher through its build hooks and drops that package), so the main database stays plain and the regulated file can be wiped on its own. Its key lives in secure storage. Sensitive binary files (a medical receipt photo) are encrypted with a key from secure storage, since SQLCipher does not cover files on disk.
 
 ### Secrets are never in `shared_preferences`
 
@@ -116,11 +116,16 @@ Any field you filter, sort, or index on is a column. Storing the raw response as
 ### Blobs on disk, path in the row
 
 ```dart
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+
 final dir = await getApplicationSupportDirectory();
 final rel = 'receipts/$id.jpg';                     // relative: the iOS container path changes across updates; regulated or high-harm bytes are encrypted first (key in secure storage)
 final file = await File(p.join(dir.path, rel)).create(recursive: true);
 await file.writeAsBytes(bytes);
-await db.into(db.receipts).insert(ReceiptsCompanion.insert(path: rel));
+await db.into(db.receipts).insert(ReceiptsCompanion.insert(path: rel)); // the project's drift table
 ```
 
 Large BLOB columns inflate every read that touches the row. Choose the directory by intent: application support for app-owned data the OS should preserve (on desktop the documents directory is the user's own Documents folder), the temporary or cache directory for regenerable data the OS is allowed to purge. Rebuild the absolute path at read time from the stored relative one. Handle the missing-file case on read - the OS can delete cache files without telling the app.
@@ -131,7 +136,7 @@ Enumerate it once, in the repository layer: secure storage keys deleted, user-sc
 
 ### Platform tiers
 
-Mobile is the default assumption. On **desktop**, `dart:io` and the same stores are available, but files sit in user-accessible locations and secure storage maps to less uniform OS facilities. On **web**, `dart:io` is unavailable, SQLite requires drift's WASM setup (plain `sqflite` does not work), storage is browser-quota-bound and clearable by the user at any moment, binary payloads go to IndexedDB, and **no browser store offers secure-storage guarantees** - do not persist secrets on web; keep session secrets in memory and re-authenticate, or have the server manage the session via HttpOnly cookies.
+Mobile is the default assumption. On **desktop**, `dart:io` and the same stores are available, but files sit in user-accessible locations and secure storage maps to less uniform OS facilities. On **web**, `dart:io` is unavailable, SQLite needs a WASM build (drift's WASM setup, or `sqflite_common_ffi_web` behind the sqflite API; plain `sqflite` does not work), storage is browser-quota-bound and clearable by the user at any moment, binary payloads go to IndexedDB, and **no browser store offers secure-storage guarantees** - do not persist secrets on web; keep session secrets in memory and re-authenticate, or have the server manage the session via HttpOnly cookies.
 
 ## Output Format
 
@@ -157,7 +162,7 @@ Pre-existing: {<file:line> - <defect> | none}
 Not read: {<path> - <reason> | none}
 ```
 
-Implement mode describes the state after the plan and ends with these lines, each on its own line with a blank line between: `Fixed in plan: <file:line> - <defect>` per defect in existing code the plan corrects, or `Fixed in plan: none`; `Pre-existing: <file:line> - <defect>` per defect left in place, or `Pre-existing: none`; `Not read: <path> - <reason>` per file the plan needs that is absent, could not be read, or was not read, or `Not read: none`. A defect is fixed in the plan when it sits in code the change edits, or when the new code would misbehave on first run on top of it; every other defect in code the new code calls or reads is `Pre-existing`; code the new code neither edits, calls, nor reads is not listed, except a defect that breaks the build, which is always `Fixed in plan`. Code not yet written is cited as `<path> (new)`.
+Implement mode describes the state after the plan and ends with these lines, each on its own line with a blank line between: `Fixed in plan: <file:line> - <defect>` per defect in existing code the plan corrects, or `Fixed in plan: none`; `Pre-existing: <file:line> - <defect>` per defect left in place, or `Pre-existing: none`; `Not read: <path> - <reason>` per file the plan needs that is absent, could not be read, or was not read, or `Not read: none`. A defect the plan corrects is `Fixed in plan`, and the plan must correct a defect that sits on a line the change edits, that would make the new code misbehave on first run, or that breaks the build. A defect the plan leaves in place is `Pre-existing` when it sits in code the new code calls or reads (a widget it builds counts as called); anywhere else it is not listed, and that includes an untouched line of an edited file that the new code neither calls nor reads. Code not yet written is cited as `<path> (new)`. These lines carry only defects this skill's review mode reports as its own rather than on an `Also seen` line, plus any build break; another skill's defect is that skill's to list.
 
 When invoked from a review workflow, emit one block per store the files read touch, citing every file that touches it:
 
@@ -187,7 +192,7 @@ Platform Tiers: {Mobile | Mobile, Desktop | Mobile, Web | Mobile, Desktop, Web} 
 
 Access Path lists every path found. Typed columns the screens read are a projection even when their names match the server's. One block per store the files read touch; a dependency present but unused gets no block; a datum held in two stores appears in both blocks, each citing the other. For an in-memory store, Model Shape, Blobs, Schema Version, and Migration are `N/A`; Logout Wipe follows the rule below like any store. `openDatabase` on one path with sqflite's default `singleInstance: true` returns the shared instance and is not a second instance. A `Future` exposed through `asStream()` is `one-shot, stale (defect)`. `Logout Wipe: undefined` when the app has sign-in and the files read define no wipe; `N/A no account scope` only when the app has no sign-in. A store whose migration step looks wrong keeps `Migration: present - ...`; the step's defect is an `Also seen` line for `flutter-local-db-migration`. Several values in one slot are `;`-separated. A sync loop of upserts is one action: wrapped, or a batch. A value marked `(defect)` is a finding; the consuming workflow assigns severity.
 
-Review output is, in order: any opening lines this skill defines, the finding blocks, one `Also seen: <file:line> - <defect> (owner: <skill>)` line per defect in the files read that no value of this skill's enum covers - one per line, blank-separated, in file order (no block, no severity; the owner is whichever of dart-language-patterns, flutter-widget-patterns, flutter-riverpod-patterns, flutter-navigation-patterns, flutter-networking, flutter-local-db-migration, flutter-adaptive-responsive, flutter-accessibility, flutter-i18n, flutter-performance, flutter-security-patterns, flutter-error-handling, flutter-platform-channels, flutter-testing-patterns, flutter-build-release, flutter-overengineering-review covers it, or `unowned`), one `Not checked: <names> - <reason>` line (names are this skill's slot names, or the path of a file that could not be read) when any check could not be exercised. A check is `Not checked` when the files read reference its subject but the code that decides it was not read (an imported file, a test or platform directory, release history); a check whose subject nothing in the files read references is clean. A check with a finding is never `Not checked`. A file in scope that could not be read is its own `Not checked` entry, `<path> - not readable`; when the file that decides a finding is unknown, `<path>` in the unconfirmed suffix reads `unknown file`. A finding whose confirmation lies in a file not read is still emitted at the severity it would have if confirmed, with `(unconfirmed: depends on <path>)` appended to its slot, and does not move its check to `Not checked`. Invoked directly, a request to write or change code takes the implement shape and a request to review, audit, or explain a failure takes the review shape.
+Review output is, in order: any opening lines this skill defines, the finding blocks, one `Also seen: <file:line> - <defect> (owner: <skill>)` line per defect in the files read that no value of this skill's enum covers - one per line, blank-separated, ordered by file path, then line (no block, no severity; the owner is whichever of dart-language-patterns, flutter-widget-patterns, flutter-riverpod-patterns, flutter-navigation-patterns, flutter-networking, flutter-local-db-migration, flutter-adaptive-responsive, flutter-accessibility, flutter-i18n, flutter-performance, flutter-security-patterns, flutter-error-handling, flutter-platform-channels, flutter-testing-patterns, flutter-build-release, flutter-overengineering-review covers it, or `unowned`), one `Not checked: <names> - <reason>` line (names are this skill's slot names, or the path of a file that could not be read) when any check could not be exercised. A check is `Not checked` when the files read reference its subject but the code that decides it was not read (an imported file, a test or platform directory, release history); a check whose subject nothing in the files read references is clean. A check with a finding is never `Not checked`. A file in scope that could not be read is its own `Not checked` entry, `<path> - not readable`; when the file that decides a finding is unknown, `<path>` in the unconfirmed suffix reads `unknown file`. A finding whose confirmation lies in a file not read is still emitted at the severity it would have if confirmed, with `(unconfirmed: depends on <path>)` appended to its slot, and does not move its check to `Not checked`. Invoked directly, a request to write or change code takes the implement shape and a request to review, audit, or explain a failure takes the review shape.
 
 The closing lines, each only when it has content:
 
@@ -199,15 +204,8 @@ Not checked: {<names> - <reason>}
 
 ## Avoid
 
-- Tokens, credentials, or keys in `shared_preferences`, a plain SQLite column, or a file
 - Bulk data in secure storage - it is for small values
-- Widgets or notifiers holding a DAO, `SharedPreferences`, or secure-storage handle directly
 - Mirroring the server's schema on-device, or storing raw response JSON in a column you then query
-- Multi-table writes for one user action outside a transaction
-- Changing a persisted shape without a migration and a version bump - old installs carry old data forever
-- Large binaries as BLOB columns, or absolute file paths stored in a row
-- One-shot reads for screens that must reflect background writes
 - Assuming cache-directory files still exist on the next launch
-- A logout path that clears rows but leaves tokens, or leaves the Keychain populated across an uninstall
 - Adopting an object store without checking it is still maintained
 - Persisting secrets on web, or assuming `sqflite` runs there

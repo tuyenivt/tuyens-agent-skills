@@ -51,7 +51,7 @@ A defect whose severity turns on a fact the diff cannot settle - a keystore's pr
 - Token in `shared_preferences` (High, plaintext-file clause) + backup left enabled (High, backup-eligible clause) = **Critical**: the token is extractable without root through a routine backup (an iOS local backup; on Android, `adb backup` when the device runs below Android 12, the app targets below 31, or the build is debuggable; device-to-device transfer unless excluded - by `dataExtractionRules`' `<device-transfer>` section when targeting 31+, where `allowBackup="false"` alone does not stop it, or by `fullBackupContent` below 31)
 - Deep-link handler that trusts its parameters (High) + a WebView or external launcher that loads a URL taken from them = **Critical** by the Critical row's sink clause: attacker-controlled HTML rendered inside the app's own WebView context
 
-Findings that do not compose into a worse threat stay separate at independent severities.
+Findings that do not compose into a worse threat stay separate at independent severities, as do two that each need their own fix and gain no tier from the pairing (a JavaScript channel exposing a privileged operation, beside the deep-link finding for the same WebView).
 
 A combined finding anchors `Location:` at the code site that handles the asset (the storage write, the WebView load) and names each other composing site as `also <file:line>` there.
 
@@ -65,7 +65,7 @@ Generated files are build output, not review surface. Exclude from findings: `*.
 
 Defaults to the current branch vs its base; `pr-<N>` reviews a locally fetched PR ref. `review-precondition-check` fails fast on a dirty working tree and on a trunk head - review compares committed code only.
 
-**Never modify the working tree.** Git is read-only here (`status`, `diff`, `log`, `show`, `rev-parse`, `ls-tree`, `cat-file`).
+**Never modify the working tree** beyond the report Step 12 writes on a standalone run. Git is read-only here: no command that moves a ref, stages or unstages content, or writes the working tree.
 
 A request to audit the whole repository is not a mode: the change set is the review subject, and defects outside it go on `Pre-existing:` lines.
 
@@ -75,7 +75,7 @@ When invoked as a subagent (of `task-flutter-review`), the parent supplies the r
 
 ### Step 1 - Behavioral Principles
 
-Use skill: `behavioral-principles`. A subagent loads it itself unless the spawning prompt inlined its Rules.
+Use skill: `behavioral-principles`. A subagent loads it too, unless the spawning prompt inlined its whole Rules section and its unverifiable-change disclosure, as that skill specifies.
 
 ### Step 2 - Stack and Project Shape
 
@@ -89,7 +89,7 @@ Use skill: `review-precondition-check` with the invocation's target argument, an
 
 **Round gate.** Capture `base_sha` / `head_sha` via `git rev-parse` on the handle's refs and decide the round before reading any surface: a valid `prior_checkpoint` whose `head_sha` and `base_sha` equal the captured pair -> print `No new commits since prior security review.` and stop - no review, no report. Otherwise `round` = its `round` + 1 and `prior_head_sha` = its `head_sha`; no `prior_checkpoint`, or `legacy` (Step 12 overwrites the file) -> `round: 1`, no `prior_head_sha`.
 
-Then resolve the review set - the paths in `git diff --name-status <base_ref>...<head_ref>`, minus the generated-file list - and read once and reuse, limited to it: `git diff <base_ref>...<head_ref> -- <paths>` for the change body and the name-status for per-file status; a renamed path adds its old path to `<paths>`. The handle's `notes` go to Coverage Notes.
+Then resolve the review set - the paths in `git diff -M --name-status <base_ref>...<head_ref>`, minus the generated-file list - and read once and reuse, limited to it: `git diff <base_ref>...<head_ref> -- <paths>` for the change body and the name-status for per-file status; a renamed path adds its old path to `<paths>`. The handle's `notes` go to Coverage Notes.
 
 Reading outside the review set is expected: manifests, entitlements, build config, the lockfile, and prior revisions are security surface whether or not the diff touched them. Every such file is read at the head (`git show <head_ref>:<path>`); the working tree is read only when the handle's `head_matches_current` is true.
 
@@ -142,6 +142,7 @@ Use skill: `flutter-security-patterns` for the canonical storage and crypto patt
 **Bad / good.**
 
 ```dart
+// prefs, secureStorage and token are the project's
 // Bad - session token in a plaintext preferences file
 await prefs.setString('access_token', token);
 
@@ -232,7 +233,7 @@ Standalone only. A subagent run writes no file and prints no confirmation line: 
 
 **Pre-existing defects.** A defect on a line the change set does not touch is a finding only when the change makes it reachable or worse - a new caller, a new route into it, a new composition such as a token now stored where backup copies it, or an omission the change needs filled in an untouched file; anchor it at the changed line and name the old line as `also`. Anchor precedence: a combined finding anchors at the asset-handling site; otherwise that changed line; otherwise the atomic's heading line, the element that should carry an absent attribute, the atomic's anchor for an absent file, or the write or teardown site a persistence slot describes. A finding anchored in a file the name-status does not list writes `(pre-existing)` after its `file:line` on the Location line. Any other defect seen while reading goes on a `Pre-existing: <file:line> - <defect>` line in Coverage Notes and does not affect the Overall Posture count. A defect outside this lens - a correctness or compile error, a cost the perf lens owns - goes on an `Outside this lens: <file:line> - <defect>` line there; in a subagent run the parent routes it to its owning phase. A pre-existing defect that composes into a combined finding keeps the combined-finding anchor.
 
-**Round 2+ reconcile (standalone).** Project the prior report (the file at the handle's `report_path`, every severity section) into reconcile's parse shape: one `## High-Impact Findings` section with one `### [Label] file:line` heading per finding - the label its severity section maps to (Critical / High -> `[Must]`, Medium / Low -> `[Recommend]`), the bare `file:line` prefix of its `Location` line (a `<path> (missing)` anchor projects as its bare path; reconcile marks it `Needs re-check` while the path is in neither base nor head, and `Obsolete` when the range deleted it or added and removed it), a `_(pre-existing)_` group when the Location reads `(pre-existing)`, and a trailing `_(carried from round <N>)_` group re-emitted on the heading as its own group - followed by its `Issue` line written as `Issue:`. Then Use skill: `review-prior-findings-reconcile` with that projection, the diff, the name-status, `head_sha`, `base_ref`, and `git ls-tree -r --name-only <head_sha>` as `head_files` when the name-status has a `D` entry. Its table, note line, and tally render as `## Prior Round Reconciliation`. A `Still open` or `Needs re-check` row this run did not re-derive publishes in its prior severity section with `_(carried from round <N>)_` (`<N>` = the prior report's `round`) appended to its `Location` line; one this run re-derived publishes once, at this run's severity, and its reconciliation row's Notes names a changed tier (`now Critical`). Both get a Next Steps entry.
+**Round 2+ reconcile (standalone).** Project the prior report (the file at the handle's `report_path`, every severity section) into reconcile's parse shape: one `## High-Impact Findings` section with one `### [Label] file:line` heading per finding - the label its severity section maps to (Critical / High -> `[Must]`, Medium / Low -> `[Recommend]`), the bare `file:line` prefix of its `Location` line (a `<path> (missing)` anchor projects as `<path>:1`, because reconcile parses no heading without a line token; reconcile marks it `Needs re-check` while the path is in neither base nor head, and `Obsolete` when the range deleted it or added and removed it), a `_(pre-existing)_` group when the Location reads `(pre-existing)`, and a trailing `_(carried from round <N>)_` group re-emitted on the heading as its own group - followed by its `Issue` line written as `Issue:`. Then Use skill: `review-prior-findings-reconcile` with that projection, the diff, the name-status, `head_sha`, `base_ref`, and `git ls-tree -r --name-only <head_sha>` as `head_files` when the name-status has a `D` entry. Its table, note line, and tally render as `## Prior Round Reconciliation`. A `Still open` or `Needs re-check` row this run did not re-derive (Steps 6-11 did not file the same defect, wherever this run anchors it) publishes in its prior severity section with `_(carried from round <N>)_` (`<N>` = the prior report's `round`) appended to its `Location` line; one this run re-derived publishes once, at this run's severity; when that tier differs from the prior one, this workflow appends `now <tier>` to the row's Notes, after reconcile's own notes. Both get a Next Steps entry.
 
 Use skill: `review-report-writer` with `report_type: review-security`, `report_body` (the assembled body), `branch` (the handle's `head_short_name`), `base_ref` / `head_ref` as the handle emitted them, `base_sha` / `head_sha` from the Step 3 round gate, `mode: full`, `round` and `prior_head_sha` from the round gate, `scope: +sec`, `depth: deep` (every step runs on every invocation), `stack: flutter`, and `pr_url` when the request carried a PR/MR URL, else copied from `prior_checkpoint.pr_url` when present. Print the writer's confirmation line.
 
@@ -252,7 +253,7 @@ The fence below delimits the template for display only - it is not part of the r
 - **Deep Links:** <package> | none | unconfirmed
 - **Platform Targets:** <list> | unconfirmed
 - **Round:** <N> {round 2+ standalone runs only}
-- **Overall Posture:** Clean | Issues Found - <n> Critical / <n> High / <n> Medium / <n> Low {this run's tiers; a re-derived finding counts once at its new tier}
+- **Overall Posture:** Clean | Issues Found - <n> Critical / <n> High / <n> Medium / <n> Low {every finding this report publishes, carried ones included; a re-derived finding counts once at its new tier; an `Addressed` row is not counted}
 
 [2-3 sentence assessment naming the client-specific risks: a token in plaintext preferences, a disabled certificate check, a deep link reaching an authed screen, a secret compiled into the binary.]
 
@@ -315,7 +316,7 @@ _Omit if no issues found._
 
 ## Coverage Notes
 
-[One line each, omitted when empty: the handle's notes (standalone runs), persistence's `Tiers:` opener, `Not checked:` (an in-scope file that could not be read among them), `Pre-existing:`, `Outside this lens:`]
+[One line each, blank-separated, omitted when empty: the handle's notes (standalone runs), persistence's `Tiers:` opener, `Not checked:` (an in-scope file that could not be read among them), `Pre-existing:`, `Outside this lens:`]
 ```
 
 `Stack Detected` carries the `pubspec.yaml` constraints (`environment.flutter`, `environment.sdk`) as written; a missing constraint is `unconfirmed`.
@@ -332,7 +333,7 @@ _Omit if no issues found._
 
 **Verifiable from the diff (must check):**
 
-- [ ] `behavioral-principles` loaded, or rules inlined in the spawning prompt
+- [ ] Step 1: behavioral-principles loaded
 - [ ] Stack confirmed after the round gate; storage plugin, persistence store, networking client and pinning, WebView presence, channels, deep-link mechanism, notification handling, biometric plugin, and platform targets recorded
 - [ ] `review-precondition-check` ran with `report_type: review-security` (or parent-supplied refs and diff reused); round decided on `head_sha` and `base_sha` before any surface was read (or the stop line printed); diff and name-status read once and reused; files beyond the diff read at `head_ref`
 - [ ] Security surface read directly (manifest, plist and entitlements, network config, lockfile, build config, storage and network call sites, routes, channels, WebView); prior revision consulted wherever a control was removed
@@ -353,8 +354,8 @@ _Omit if no issues found._
 
 **Requires repo or device access:**
 
-- [ ] Merged manifest inspected for permissions contributed by plugins
-- [ ] Release build configuration confirmed (obfuscation flags, signing, absence of debug overrides) rather than inferred from the diff
+- [ ] Merged manifest inspected for permissions contributed by plugins, or named under Limitations
+- [ ] Release build configuration confirmed (obfuscation flags, signing, absence of debug overrides) rather than inferred from the diff, or named under Limitations
 
 ## Avoid
 
@@ -362,12 +363,5 @@ _Omit if no issues found._
 - Writing a report when invoked as a subagent - the parent owns it
 - Reporting without an attack scenario ("input not validated" vs "any app can register this scheme and drive the victim's client to this authed screen")
 - Skipping a MASVS group - state `no signal in diff` rather than leaving the row blank
-- Raising findings against `*.g.dart`, `*.freezed.dart`, `*.gr.dart`, `*.config.dart`, `*.mocks.dart`, or generated localization output
-- Accepting obfuscation, a compile-time environment define, or an asset file as a way to ship a secret safely
-- Accepting a client-side role or ownership check as an authorization control
-- Treating a local biometric result as proof of anything beyond "someone unlocked the prompt"
 - Recommending pinning without a backup pin, a rotation plan, and a recovery path for pinned-out installs
-- Leaving a permissive certificate callback or global HTTP override reachable from a release build
-- Reviewing the server's authentication or API contract here - it belongs to the owning service
 - Filing a hardcoded user-facing string as a security finding - that is a localization (`flutter-i18n`) finding, unless the string is itself a secret
-- Conflating security with perf or general review

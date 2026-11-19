@@ -9,7 +9,7 @@ user-invocable: false
 
 # Flutter Riverpod Patterns
 
-> **Riverpod 2 and 3 differ where noted; read the major from `pubspec.yaml`.** In 3, `AsyncValue.value` returns null on error (2 rethrows; use `valueOrNull` there), a failing provider retries automatically (configure `retry:`), a dependency's error arrives wrapped in `ProviderException`, and touching `ref` or `state` after dispose throws (guard with `ref.mounted`). Riverpod 3 also moved `StateProvider`, `StateNotifierProvider`, and `ChangeNotifierProvider` to `package:flutter_riverpod/legacy.dart` and removed the `AutoDispose*` and `Family*` notifier base classes: every notifier extends `Notifier`, `AsyncNotifier`, or `StreamNotifier`, and a family notifier receives its argument through its constructor (`AsyncNotifierProvider.family<TodoNotifier, Todo, String>(TodoNotifier.new)`) rather than as a `build` parameter.
+> **Riverpod 2 and 3 differ where noted; read the major from `pubspec.yaml`.** In 3, `AsyncValue.value` returns null on error (2 rethrows; use `valueOrNull` there), a failing provider retries automatically (configure `retry:`), an error thrown when a provider is read (a failing synchronous provider, or `.requireValue` on an `AsyncError`) arrives wrapped in `ProviderException`, while an `AsyncError`'s `.error` and a dependency awaited through `.future` carry the error as thrown, and touching `ref` or `state` after dispose throws (guard with `ref.mounted`). Riverpod 3 also moved `StateProvider`, `StateNotifierProvider`, and `ChangeNotifierProvider` to `package:flutter_riverpod/legacy.dart` and removed the `AutoDispose*` and `Family*` notifier base classes: every notifier extends `Notifier`, `AsyncNotifier`, or `StreamNotifier`, and a family notifier receives its argument through its constructor (`AsyncNotifierProvider.family<TodoNotifier, Todo, String>(TodoNotifier.new)`) rather than as a `build` parameter.
 >
 > **This skill is Riverpod-only.** If the detected project uses Bloc, Provider, or GetX, open the response with `Detected <X>; Riverpod-specific guidance does not apply` and fall back to the state-management-agnostic subset: keep UI state out of widgets, model async work as explicit loading/error/data states, do side effects in event handlers rather than in build/render, release every subscription, timer, and controller on teardown and never emit after close, and inject dependencies so tests can substitute them. Do not rewrite a working Bloc/Provider/GetX codebase into Riverpod unless the user asks for a migration.
 
@@ -52,6 +52,9 @@ If nothing outside one widget reads it and it dies with the widget, it is `setSt
 ### `Notifier` and `AsyncNotifier`
 
 ```dart
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+// Todo, User, Catalog, their repositories and repo providers, apiProvider, dio, App and the list and *View widgets in the fences below are the project's
 final counterProvider = NotifierProvider<Counter, int>(Counter.new);
 
 class Counter extends Notifier<int> {
@@ -102,6 +105,10 @@ void onScreenOpened() => ref.read(analyticsProvider).log('todos_opened');
 ### Code generation (`riverpod_generator`)
 
 ```dart
+import 'package:riverpod_annotation/riverpod_annotation.dart';
+
+part 'user.g.dart'; // generated beside this file, user.dart
+
 @riverpod
 Future<User> user(Ref ref, String id) => ref.watch(apiProvider).fetchUser(id);
 // generates userProvider; the extra parameter makes it a family: ref.watch(userProvider('42'))
@@ -169,7 +176,7 @@ return ref.watch(todosProvider).when(
 );
 ```
 
-Dart 3 pattern matching is equivalent and often reads better (`AsyncValue` is `sealed` from Riverpod 2.4; below that the switch is not exhaustive, so use `.when`):
+Dart 3 pattern matching is equivalent and often reads better (`AsyncValue` is a `sealed` class from Riverpod 3.0; on Riverpod 2 the switch is not exhaustive and does not compile, so use `.when`):
 
 ```dart
 return switch (ref.watch(todosProvider)) {
@@ -205,6 +212,8 @@ ref.watch(itemsProvider((status: 'open', page: 1)));
 ```
 
 ```dart
+import 'dart:async'; // Timer
+
 // Good - keep an expensive result alive only while it is worth caching
 final catalogProvider = FutureProvider.autoDispose<Catalog>((ref) async {
   final catalog = await ref.watch(catalogRepoProvider).fetch();
@@ -223,6 +232,8 @@ State that must outlive the screen that started it - an undo window, an upload q
 ### Dependency injection via overrides
 
 ```dart
+import 'package:flutter/material.dart';
+
 // Declared without an implementation; the composition root supplies it
 final todoRepoProvider = Provider<TodoRepo>((ref) => throw UnimplementedError());
 
@@ -237,6 +248,8 @@ This makes a missing binding fail loudly on its first read instead of a silent d
 ### Test overrides
 
 ```dart
+import 'package:flutter_test/flutter_test.dart';
+
 test('loads todos', () async {
   final container = ProviderContainer(
     overrides: [todoRepoProvider.overrideWithValue(FakeTodoRepo())],
@@ -273,7 +286,7 @@ Pre-existing: {<file:line> - <defect> | none}
 Not read: {<path> - <reason> | none}
 ```
 
-Implement mode describes the state after the plan and ends with these lines, each on its own line with a blank line between: `Fixed in plan: <file:line> - <defect>` per defect in existing code the plan corrects, or `Fixed in plan: none`; `Pre-existing: <file:line> - <defect>` per defect left in place, or `Pre-existing: none`; `Not read: <path> - <reason>` per file the plan needs that is absent, could not be read, or was not read, or `Not read: none`. A defect is fixed in the plan when it sits in code the change edits, or when the new code would misbehave on first run on top of it; every other defect in code the new code calls or reads is `Pre-existing`; code the new code neither edits, calls, nor reads is not listed, except a defect that breaks the build, which is always `Fixed in plan`. Code not yet written is cited as `<path> (new)`.
+Implement mode describes the state after the plan and ends with these lines, each on its own line with a blank line between: `Fixed in plan: <file:line> - <defect>` per defect in existing code the plan corrects, or `Fixed in plan: none`; `Pre-existing: <file:line> - <defect>` per defect left in place, or `Pre-existing: none`; `Not read: <path> - <reason>` per file the plan needs that is absent, could not be read, or was not read, or `Not read: none`. A defect the plan corrects is `Fixed in plan`, and the plan must correct a defect that sits on a line the change edits, that would make the new code misbehave on first run, or that breaks the build. A defect the plan leaves in place is `Pre-existing` when it sits in code the new code calls or reads (a widget it builds counts as called); anywhere else it is not listed, and that includes an untouched line of an edited file that the new code neither calls nor reads. Code not yet written is cited as `<path> (new)`. These lines carry only defects this skill's review mode reports as its own rather than on an `Also seen` line, plus any build break; another skill's defect is that skill's to list.
 
 When invoked from a review workflow, emit one finding block per issue:
 
@@ -290,9 +303,9 @@ The heading severity is one of Critical, High, Medium, Low. Critical = code that
 
 When one line breaks two rules with one fix, file it under the rule naming the runtime failure: a subscription that is never released is `disposal`, not `side-effect-in-build`. Missing `autoDispose` files under `disposal`. A `family-equality` defect anchors on the argument class declaration, with its call sites as `also`; when that file was not read it anchors on the first call site in path order with `(unconfirmed: depends on <path>)`. A removed base class or a legacy kind that no longer compiles is `provider-kind`. A mutable handle exposed through a `Provider` anchors on the declaration. `ref.read` inside `build` is `ref-lifecycle`, Critical when the value is rendered and Medium otherwise. A shared resource (database, HTTP client) a keep-alive provider never closes is `disposal`, Medium. A legacy `StateNotifier` releases in its `dispose` override.
 
-Blocks are one per defect, ordered by severity, then file path (repository-relative, byte order), then line, then enum order. A defect is one rule at one fix site: the same rule broken at N sites that each need their own edit is N blocks; the same rule broken at N sites that one edit fixes (a declaration, a shared helper, a config key) is one block anchored on the line to edit, naming the other sites as `also <file:line>` on its citation line (the block's `Code:` line); one line breaking two rules with two different fixes is two blocks, with one fix it is one block under the rule naming the worse failure (on a tie, the earlier enum value).
+Blocks are one per defect, ordered by severity, then file path (repository-relative, byte order), then line, then enum order. A file seen only as a diff is cited at its post-change line, counted from the hunk header. A defect is one rule at one fix site: the same rule broken at N sites that each need their own edit is N blocks; the same rule broken at N sites that one edit fixes (a declaration, a shared helper, a config key) is one block anchored on the line to edit, naming the other sites as `also <file:line>` on its citation line (the block's `Code:` line); one line breaking two rules with two different fixes is two blocks, with one fix it is one block under the rule naming the worse failure (on a tie, the earlier enum value). Different rules on different lines, when no sentence here names the pairing as one defect, are separate blocks even when one rewrite would fix them all.
 
-Review output is, in order: any opening lines this skill defines, the finding blocks, one `Also seen: <file:line> - <defect> (owner: <skill>)` line per defect in the files read that no value of this skill's enum covers - one per line, blank-separated, in file order (no block, no severity; the owner is whichever of dart-language-patterns, flutter-widget-patterns, flutter-navigation-patterns, flutter-networking, flutter-data-persistence, flutter-local-db-migration, flutter-adaptive-responsive, flutter-accessibility, flutter-i18n, flutter-performance, flutter-security-patterns, flutter-error-handling, flutter-platform-channels, flutter-testing-patterns, flutter-build-release, flutter-overengineering-review covers it, or `unowned`), one `Not checked: <names> - <reason>` line (names are this skill's `Rule` values, or the path of a file that could not be read) when any check could not be exercised, then the `No <rule> findings.` lines. A check is `Not checked` when the files read reference its subject but the code that decides it was not read (an imported file, a test or platform directory, release history); a check whose subject nothing in the files read references is clean and gets its `No <rule> findings.` line; a check on the `Not checked` line does not. A check with a finding is never `Not checked`. A file in scope that could not be read is its own `Not checked` entry, `<path> - not readable`; when the file that decides a finding is unknown, `<path>` in the unconfirmed suffix reads `unknown file`. A finding whose confirmation lies in a file not read is still emitted at the severity it would have if confirmed, with `(unconfirmed: depends on <path>)` appended to its `Problem:` line, and does not move its check to `Not checked`. Invoked directly, a request to write or change code takes the implement shape, a request to review or audit takes the review shape, and a supplied symptom or bug report takes diagnose mode.
+Review output is, in order: any opening lines this skill defines, the finding blocks, one `Also seen: <file:line> - <defect> (owner: <skill>)` line per defect in the files read that no value of this skill's enum covers - one per line, blank-separated, ordered by file path, then line (no block, no severity; the owner is whichever of dart-language-patterns, flutter-widget-patterns, flutter-navigation-patterns, flutter-networking, flutter-data-persistence, flutter-local-db-migration, flutter-adaptive-responsive, flutter-accessibility, flutter-i18n, flutter-performance, flutter-security-patterns, flutter-error-handling, flutter-platform-channels, flutter-testing-patterns, flutter-build-release, flutter-overengineering-review covers it, or `unowned`), one `Not checked: <names> - <reason>` line (names are this skill's `Rule` values, or the path of a file that could not be read) when any check could not be exercised, then the `No <rule> findings.` lines. A check is `Not checked` when the files read reference its subject but the code that decides it was not read (an imported file, a test or platform directory, release history); a check whose subject nothing in the files read references is clean and gets its `No <rule> findings.` line; a check on the `Not checked` line does not. A check with a finding is never `Not checked`. A file in scope that could not be read is its own `Not checked` entry, `<path> - not readable`; when the file that decides a finding is unknown, `<path>` in the unconfirmed suffix reads `unknown file`. A finding whose confirmation lies in a file not read is still emitted at the severity it would have if confirmed, with `(unconfirmed: depends on <path>)` appended to its `Problem:` line, and does not move its check to `Not checked`. Invoked directly, a request to write or change code takes the implement shape, a request to review or audit takes the review shape, and a supplied symptom or bug report takes diagnose mode.
 
 The closing lines - `Also seen` and `Not checked` only when they have content, then one `No <rule> findings.` line per clean check (no block, not on the `Not checked` line), blank-separated:
 
@@ -304,20 +317,13 @@ Not checked: {<names> - <reason>}
 {No <rule> findings.}
 ```
 
-Diagnose mode opens with one line per reported symptom, `Symptom <n>: <the report's title or first sentence>`, a title that lists two symptoms is two lines, naming on each any premise the files read contradict (a flag the report says is on, a version it names) - the diagnosis then proceeds on what the code shows - and stating when the files read cannot cause the symptom. Blocks for the causes of the reported symptoms come first, grouped by symptom in reported order and within a group by severity, each such block's `Problem:` line opening with `Symptom <n>:`; a cause shared by two symptoms is one block opening `Symptom 1, 2:`, placed with the lower-numbered symptom; every other defect seen in the files read follows, ordered as in review mode. The zero-finding lines named above are omitted in diagnose mode; `Also seen` and `Not checked` lines are kept.
+Diagnose mode opens with one line per reported symptom, `Symptom <n>: <the symptom, in the report's words>`, one per distinct failure the report describes however it is laid out (a title naming two is two lines, a paragraph of three observations is three), naming on each any premise the files read contradict (a flag the report says is on, a version it names) - the diagnosis then proceeds on what the code shows - and stating when the files read cannot cause the symptom or when its cause is a defect another skill owns (the `Also seen` line names it; it gets no block). Blocks for the causes of the reported symptoms come first, grouped by symptom in reported order and within a group by severity, each such block's `Problem:` line opening with `Symptom <n>:`; a cause shared by two symptoms is one block opening `Symptom 1, 2:`, placed with the lower-numbered symptom; every other defect seen in the files read follows, ordered as in review mode. The zero-finding lines named above are omitted in diagnose mode; `Also seen` and `Not checked` lines are kept.
 
-In fallback mode (non-Riverpod project), emit the same structures using the detected framework's terms (e.g., Bloc/Cubit kinds in the graph table), with `Scope` becoming that framework's lifetime vocabulary and DI through its own seam (`RepositoryProvider`, `BlocProvider`, get_it); constructing the repository at the composition root is that seam, not a defect. Findings use only `async-value`, `disposal`, `side-effect-in-build`, `di-override`, `test-override`, and `state-in-widget`, at the band of the analogous Riverpod defect; a Cubit or Bloc constructor runs once per creation, so side effects there file under `side-effect-in-build`. The Riverpod-only rules - `ref-lifecycle`, `provider-kind`, `family-equality` - are neither reported nor enumerated as zero-finding lines. Under Bloc, a subscription a Cubit or Bloc holds is released in its `close()` override and `emit` after close is guarded by `isClosed` (`disposal`); a repository that swallows failures into an empty result is `async-value`; a test asserting only `isA<State>()` is `test-override`.
+In fallback mode (non-Riverpod project), emit the same structures using the detected framework's terms (e.g., Bloc/Cubit kinds in the graph table), with `Scope` becoming that framework's lifetime vocabulary and DI through its own seam (`RepositoryProvider`, `BlocProvider`, get_it); constructing the repository at the composition root is that seam, not a defect. Findings use only `async-value`, `disposal`, `side-effect-in-build`, `di-override`, `test-override`, and `state-in-widget`, at the band of the analogous Riverpod defect; a Cubit or Bloc constructor runs once per creation, so side effects there file under `side-effect-in-build` at Medium. The Riverpod-only rules - `ref-lifecycle`, `provider-kind`, `family-equality` - are neither reported nor enumerated as zero-finding lines. Under Bloc, a subscription a Cubit or Bloc holds is released in its `close()` override and `emit` after close is guarded by `isClosed` (`disposal`: Critical for an unreleased subscription or timer, High for an unguarded `emit`); a repository that swallows failures into an empty result is `async-value`; a test asserting only `isA<State>()` is `test-override`.
 
 ## Avoid
 
-- `StateProvider` / `StateNotifierProvider` / `ChangeNotifierProvider` in new code - use `Notifier` / `AsyncNotifier`
-- Side effects in `build()` - navigation, analytics, writes, snackbars belong in methods or `ref.listen`
-- `ref.read` for a value the UI renders, or `ref.watch` inside a callback
 - `.value!` or `?? fallback` on an `AsyncValue` as a way to skip the error branch
-- Constructing a repository, `Dio`, or storage client inside a notifier - it removes the only test seam
-- `family` arguments without value equality (freshly constructed non-`freezed` objects, closures, lists)
-- Global keep-alive by default - `autoDispose` unless the state is genuinely app-lifetime
 - Providers that open streams, timers, or controllers without a matching `ref.onDispose`
-- `ProviderContainer` without `addTearDown(container.dispose)`
 - Business logic in widgets - the widget reads state and dispatches intent, nothing else
 - Rewriting a Bloc/Provider/GetX project to Riverpod as an unrequested side effect

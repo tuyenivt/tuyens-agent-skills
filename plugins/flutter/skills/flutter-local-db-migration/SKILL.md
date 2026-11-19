@@ -23,7 +23,7 @@ user-invocable: false
 ## Rules
 
 - One released schema revision = one `schemaVersion` bump = one step; ops developed and shipped together belong in that one step. Never fold a new change into a version that has already shipped - that edits a frozen step. Emit one implementation-contract block per step
-- **A step that has shipped is frozen.** Never edit, renumber, or reorder it - devices in the field have already run it, and their state is defined by what it did, not by what the file says now. A shipped step that is broken is repaired forward: the next step detects the state it left and fixes it. A step that throws on every device never completed anywhere, so it is not frozen: replace it
+- **A step that has shipped is frozen** - shipped means installed on any device outside the team, an internal-test track included. Never edit, renumber, or reorder it - devices in the field have already run it, and their state is defined by what it did, not by what the file says now. A shipped step that is broken is repaired forward: the next step detects the state it left and fixes it. A step that throws on every device never completed anywhere, so it is not frozen: replace it
 - Migration from **any shipped version** to current must work, not just from the previous one. Correctness is per-step and order-independent of the starting point
 - A migration is offline, unattended, and forward-only. No network calls, no reads of app settings or other app state, no user prompts inside a step; writing the files a step moves data into is allowed. It completes on the device's own resources or the install is bricked
 - Preserve data by default. Dropping user-authored rows is a product decision with a user-visible consequence, not an implementation shortcut
@@ -82,12 +82,14 @@ Each step receives the schema **as it existed at that version**, so `schema.todo
 ### Adding a column
 
 ```dart
-// Bad - non-nullable with no default; SQLite rejects the ALTER itself, whatever the row count
+// Bad - non-nullable with no default; SQLite rejects the ALTER once the table holds a row (recent SQLite accepts it on an empty table, so a test on a fresh database can pass)
 IntColumn get priority => integer()();
 await m.addColumn(todos, todos.priority);
 ```
 
 ```dart
+import 'package:drift/drift.dart';
+
 // Good - existing rows get a stored default
 IntColumn get priority => integer().withDefault(const Constant(0))();
 ```
@@ -128,6 +130,10 @@ Silent loss of user-authored data is a defect, not a tradeoff. If a shape genuin
 ### Test against real old versions
 
 ```dart
+import 'package:drift_dev/api/migrations_native.dart'; // SchemaVerifier
+
+import 'generated/schema.dart'; // GeneratedHelper, written by the schema generate command below
+
 // Commit a snapshot per version: dart run drift_dev schema dump lib/database.dart drift_schemas/
 // Generate helpers:      dart run drift_dev schema generate --data-classes --companions drift_schemas/ test/generated/
 final verifier = SchemaVerifier(GeneratedHelper());
@@ -183,7 +189,7 @@ Pre-existing: {<file:line> - <defect> | none}
 Not read: {<path> - <reason> | none}
 ```
 
-Implement mode describes the state after the plan and ends with these lines, each on its own line with a blank line between: `Fixed in plan: <file:line> - <defect>` per defect in existing code the plan corrects, or `Fixed in plan: none`; `Pre-existing: <file:line> - <defect>` per defect left in place, or `Pre-existing: none`; `Not read: <path> - <reason>` per file the plan needs that is absent, could not be read, or was not read, or `Not read: none`. A defect is fixed in the plan when it sits in code the change edits, or when the new code would misbehave on first run on top of it; every other defect in code the new code calls or reads is `Pre-existing`; code the new code neither edits, calls, nor reads is not listed, except a defect that breaks the build, which is always `Fixed in plan`. Code not yet written is cited as `<path> (new)`.
+Implement mode describes the state after the plan and ends with these lines, each on its own line with a blank line between: `Fixed in plan: <file:line> - <defect>` per defect in existing code the plan corrects, or `Fixed in plan: none`; `Pre-existing: <file:line> - <defect>` per defect left in place, or `Pre-existing: none`; `Not read: <path> - <reason>` per file the plan needs that is absent, could not be read, or was not read, or `Not read: none`. A defect the plan corrects is `Fixed in plan`, and the plan must correct a defect that sits on a line the change edits, that would make the new code misbehave on first run, or that breaks the build. A defect the plan leaves in place is `Pre-existing` when it sits in code the new code calls or reads (a widget it builds counts as called); anywhere else it is not listed, and that includes an untouched line of an edited file that the new code neither calls nor reads. Code not yet written is cited as `<path> (new)`. These lines carry only defects this skill's review mode reports as its own rather than on an `Also seen` line, plus any build break; another skill's defect is that skill's to list.
 
 When invoked from a review workflow, emit one finding block per issue:
 
@@ -200,9 +206,9 @@ The heading severity is one of Critical, High, Medium, Low. Critical = crash on 
 
 Review scope is the whole migration strategy of the file the change touches, not only the added lines: defects in its shipped steps are reported and fixed forward, never by editing a step that has completed on any device (a step that throws on every device is replaced). A missing guard or file anchors on the call that should carry it: `openDatabase` for a missing `onDowngrade` in `sqflite`, the `MigrationStrategy(` line for a missing `from > to` check, snapshot directory, or migration test in drift. A new op folded into a shipped step is `shipped-step-mutated`, not `version-bump`; a fresh-install schema (`onCreate`) that differs from the upgraded one is `step-composition`. When the review has a diff, a defect that predates it opens its Problem line with `Pre-existing:`; a whole-strategy review with no diff uses no prefix. A missing or ineffective `PRAGMA foreign_keys` toggle is Medium, Critical when a rebuild with foreign keys on would cascade into child rows (`data-loss`). `version-bump` and `shipped-step-mutated` are `Not checked` when the files read carry no release history. For `sqflite`, `snapshot-missing` is `Not checked` (no snapshot tooling), `system-sqlite` is clean unless a version-gated feature is used, and tests go under `test-coverage`. Several reasons on the `Not checked` line are `;`-separated. An absolute file path stored in a row is `Also seen` for `flutter-data-persistence`.
 
-Blocks are one per defect, ordered by severity, then file path (repository-relative, byte order), then line, then enum order. A defect is one rule at one fix site: the same rule broken at N sites that each need their own edit is N blocks; the same rule broken at N sites that one edit fixes (a declaration, a shared helper, a config key) is one block anchored on the line to edit, naming the other sites as `also <file:line>` on its citation line (the block's `Code:` line); one line breaking two rules with two different fixes is two blocks, with one fix it is one block under the rule naming the worse failure (on a tie, the earlier enum value).
+Blocks are one per defect, ordered by severity, then file path (repository-relative, byte order), then line, then enum order. A file seen only as a diff is cited at its post-change line, counted from the hunk header. A defect is one rule at one fix site: the same rule broken at N sites that each need their own edit is N blocks; the same rule broken at N sites that one edit fixes (a declaration, a shared helper, a config key) is one block anchored on the line to edit, naming the other sites as `also <file:line>` on its citation line (the block's `Code:` line); one line breaking two rules with two different fixes is two blocks, with one fix it is one block under the rule naming the worse failure (on a tie, the earlier enum value). Different rules on different lines, when no sentence here names the pairing as one defect, are separate blocks even when one rewrite would fix them all.
 
-Review output is, in order: any opening lines this skill defines, the finding blocks, one `Also seen: <file:line> - <defect> (owner: <skill>)` line per defect in the files read that no value of this skill's enum covers - one per line, blank-separated, in file order (no block, no severity; the owner is whichever of dart-language-patterns, flutter-widget-patterns, flutter-riverpod-patterns, flutter-navigation-patterns, flutter-networking, flutter-data-persistence, flutter-adaptive-responsive, flutter-accessibility, flutter-i18n, flutter-performance, flutter-security-patterns, flutter-error-handling, flutter-platform-channels, flutter-testing-patterns, flutter-build-release, flutter-overengineering-review covers it, or `unowned`), one `Not checked: <names> - <reason>` line (names are this skill's `Rule` values, or the path of a file that could not be read) when any check could not be exercised, then the `No <rule> findings.` lines. A check is `Not checked` when the files read reference its subject but the code that decides it was not read (an imported file, a test or platform directory, release history); a check whose subject nothing in the files read references is clean and gets its `No <rule> findings.` line; a check on the `Not checked` line does not. A check with a finding is never `Not checked`. A file in scope that could not be read is its own `Not checked` entry, `<path> - not readable`; when the file that decides a finding is unknown, `<path>` in the unconfirmed suffix reads `unknown file`. A finding whose confirmation lies in a file not read is still emitted at the severity it would have if confirmed, with `(unconfirmed: depends on <path>)` appended to its `Problem:` line, and does not move its check to `Not checked`. Invoked directly, a request to write or change code takes the implement shape, a request to review or audit takes the review shape, and a supplied symptom or bug report takes diagnose mode.
+Review output is, in order: any opening lines this skill defines, the finding blocks, one `Also seen: <file:line> - <defect> (owner: <skill>)` line per defect in the files read that no value of this skill's enum covers - one per line, blank-separated, ordered by file path, then line (no block, no severity; the owner is whichever of dart-language-patterns, flutter-widget-patterns, flutter-riverpod-patterns, flutter-navigation-patterns, flutter-networking, flutter-data-persistence, flutter-adaptive-responsive, flutter-accessibility, flutter-i18n, flutter-performance, flutter-security-patterns, flutter-error-handling, flutter-platform-channels, flutter-testing-patterns, flutter-build-release, flutter-overengineering-review covers it, or `unowned`), one `Not checked: <names> - <reason>` line (names are this skill's `Rule` values, or the path of a file that could not be read) when any check could not be exercised, then the `No <rule> findings.` lines. A check is `Not checked` when the files read reference its subject but the code that decides it was not read (an imported file, a test or platform directory, release history); a check whose subject nothing in the files read references is clean and gets its `No <rule> findings.` line; a check on the `Not checked` line does not. A check with a finding is never `Not checked`. A file in scope that could not be read is its own `Not checked` entry, `<path> - not readable`; when the file that decides a finding is unknown, `<path>` in the unconfirmed suffix reads `unknown file`. A finding whose confirmation lies in a file not read is still emitted at the severity it would have if confirmed, with `(unconfirmed: depends on <path>)` appended to its `Problem:` line, and does not move its check to `Not checked`. Invoked directly, a request to write or change code takes the implement shape, a request to review or audit takes the review shape, and a supplied symptom or bug report takes diagnose mode.
 
 The closing lines - `Also seen` and `Not checked` only when they have content, then one `No <rule> findings.` line per clean check (no block, not on the `Not checked` line), blank-separated:
 
@@ -214,20 +220,12 @@ Not checked: {<names> - <reason>}
 {No <rule> findings.}
 ```
 
-Diagnose mode opens with one line per reported symptom, `Symptom <n>: <the report's title or first sentence>`, a title that lists two symptoms is two lines, naming on each any premise the files read contradict (a flag the report says is on, a version it names) - the diagnosis then proceeds on what the code shows - and stating when the files read cannot cause the symptom. Blocks for the causes of the reported symptoms come first, grouped by symptom in reported order and within a group by severity, each such block's `Problem:` line opening with `Symptom <n>:`; a cause shared by two symptoms is one block opening `Symptom 1, 2:`, placed with the lower-numbered symptom; every other defect seen in the files read follows, ordered as in review mode. The zero-finding lines named above are omitted in diagnose mode; `Also seen` and `Not checked` lines are kept.
+Diagnose mode opens with one line per reported symptom, `Symptom <n>: <the symptom, in the report's words>`, one per distinct failure the report describes however it is laid out (a title naming two is two lines, a paragraph of three observations is three), naming on each any premise the files read contradict (a flag the report says is on, a version it names) - the diagnosis then proceeds on what the code shows - and stating when the files read cannot cause the symptom or when its cause is a defect another skill owns (the `Also seen` line names it; it gets no block). Blocks for the causes of the reported symptoms come first, grouped by symptom in reported order and within a group by severity, each such block's `Problem:` line opening with `Symptom <n>:`; a cause shared by two symptoms is one block opening `Symptom 1, 2:`, placed with the lower-numbered symptom; every other defect seen in the files read follows, ordered as in review mode. The zero-finding lines named above are omitted in diagnose mode; `Also seen` and `Not checked` lines are kept.
 
 ## Avoid
 
-- Assuming the previous version is the starting version - v3 -> v9 in one launch is normal
-- Editing, renumbering, or reordering a step that has completed on any device
-- Splitting one released revision's ops across several version bumps, or folding new ops into a step that already shipped
 - Adding a non-nullable column with no stored default
 - Reaching for `ALTER COLUMN` (SQLite has none) instead of a table rebuild
 - Wiping and recreating the database as a migration strategy
 - Dropping user-authored data without an archive or an explicit product decision
-- Network calls, app-state reads, or user prompts inside a migration step
-- Shipping without committed schema snapshots, or testing only the newest shipped version
-- Verifying schema shape while never asserting that seeded rows survived with correct values
-- Relying on the device's system SQLite for features that vary by OS version
-- Toggling `PRAGMA foreign_keys` inside a step's transaction instead of around the whole upgrade
 - Server framing: there is no deploy window, no rollback, no concurrent writer, and no operator on the device
