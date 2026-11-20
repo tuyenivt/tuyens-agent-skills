@@ -55,7 +55,7 @@ var elapsed = raw < TimeSpan.Zero ? TimeSpan.Zero : (raw > MaxOffline ? MaxOffli
 
 Three defences, in increasing strength:
 
-1. **Clamp** to a maximum offline window (a design number anyway - most idle games cap at 2-12 hours). Costs nothing, bounds the exploit to one cap per app launch
+1. **Clamp** to a maximum offline window (a design number anyway - most idle games cap at 2-12 hours). Costs nothing, bounds the exploit to one cap per resume
 2. **Detect clock tampering**: a `LastSeenUtc` in the future, or a wall-clock delta far exceeding the monotonic delta measured while running, marks the save suspicious. Record the flag, degrade the grant, do not silently continue
 3. **Server timestamp** for anything with real-money consequence. The server is the only authority a modified client cannot forge; enforcement design belongs to `unity-security-patterns`
 
@@ -182,6 +182,7 @@ For tower-defense waves, scale count, health, and reward on separate curves. One
 Because accrual takes `IClock` and randomness takes `IRandom` (`unity-architecture-patterns`), the whole economy is testable without Play mode:
 
 ```csharp
+using NUnit.Framework;
 // Advance a fake clock by a week; assert the grant equals the clamp, not the raw elapsed
 var clock = new FakeClock(start); clock.Advance(TimeSpan.FromDays(7));
 Assert.AreEqual(MaxOffline.TotalSeconds * rate, Compute(save, clock));
@@ -193,9 +194,9 @@ Cases worth having: clock moved backwards, clock moved forward past the clamp, e
 
 Two modes, chosen by what the request supplies.
 
-**Authoring mode** - the request asks for code or a design. Emit, in order: any `Precondition: {defect in existing code the design depends on fixing}` lines; the code or design; one-line notes after it, one per decision this skill governs; then any `Deferred:` lines. No finding blocks, no severity, no status line.
+**Authoring mode** - the request asks for code or a design. Emit, in order: any `Precondition: {defect in existing code the design depends on fixing}` lines; the code or design; one-line notes after it; then any `Deferred:` lines. No finding blocks, no severity, no status line. A `Precondition:` is a defect this skill's review mode would report, in code the design builds on or would inherit; any other existing defect is a `Deferred:` line when a sibling this file names owns it and no line otherwise, and missing input is stated in the design. Notes: one per place this skill's Rules or Patterns offer alternatives (a decision table, an either/or, a default with a stated exception) where the design took one, naming it and why - none for a rule simply followed.
 
-**Review mode** - the request supplies something to judge: source, a diff, an asset or setting, or a report of a symptom (a QA ticket, a crash or CI log, a verbal description). Emit, in order: the finding blocks, any `Deferred:` lines, and - only when no block was emitted - the status line. Nothing else precedes the first block. A review requested with nothing to judge is still review mode.
+**Review mode** - the request supplies something to judge: source, a diff, an asset or setting, or a report of a symptom (a QA ticket, a crash or CI log, a verbal description). Emit, in order: the finding blocks, any `Deferred:` lines, any `No finding:` lines, and - only when no block was emitted - the status line. Nothing else precedes the first block. A review requested with nothing to judge is still review mode.
 
 ```
 ### [{Critical | High | Medium | Low}] {anchor}
@@ -207,19 +208,19 @@ Two modes, chosen by what the request supplies.
 - Fix: {concrete change}
 ```
 
-The anchor is the first that applies: `file:line` when the source carries paths (a diff hunk by its new-file line); `Type.Member` when it arrived without paths; the asset path for an asset or setting; a short paraphrase of the reported symptom when nothing was read. `Code` is `not supplied` when nothing was read.
+The anchor is the first that applies: `file:line` when the source carries paths (a diff hunk by its new-file line; a read asset or settings file by its own line); `Type.Member` when it arrived without paths; the asset path for an asset or setting described rather than read, or for a file that should exist and does not; a short paraphrase of the reported symptom when nothing was read. `Code` is `not supplied` when nothing was read. A ScriptableObject mutated at runtime is a `Deferred:` line to `unity-architecture-patterns`.
 
-**One block per defect** - one root cause with one fix. The same defect at several sites is one block: anchor the clearest site and list the others in `Impact`. One line carrying two defects with separate fixes is two blocks. A reported symptom gets one block per cause - among those this skill's Patterns name for it - that the evidence cannot rule out, most likely first, each `Fix` opening with the check that confirms or eliminates it.
+**One block per defect** - one root cause with one fix. The same defect at several sites is one block: anchor the clearest site and list the others in `Impact`. One line carrying two defects with separate fixes is two blocks. A reported symptom gets one block per cause - among those this skill's Patterns name for it - that the evidence cannot rule out, each `Fix` opening with the check that confirms or eliminates it. A reported symptom left with no block and no `Deferred:` line gets one line, `No finding: {symptom} - {what rules it out, or that it lies outside this skill}`.
 
 `Category` takes exactly one value. Where a defect fits two, take the one whose failure is worse and name the other in `Impact`; where it fits none, take the closest and name the real concern in `Impact`. A value in this enum is this skill's finding even where a sibling owns adjacent mechanics.
 
 Severity bands - Critical = a currency grant unbounded, or repeatable at will with no clamp, from player-controllable input, or progress lost on a prestige reset. High = silent precision loss, a spend with no balance check (a negative balance or a free purchase), an offline catch-up that hangs at resume, or a monetised grant computed client-side. Medium = balance hardcoded in code, a curve flaw affecting pacing, or an untestable time read. Low = a naming, structure, or documentation nit in economy data. A defect no band names takes the band of the listed defect with the closest consequence, and `Impact` names that comparison.
 
-`Evidence: source` means the lines that decide the defect and its band were read; an absence is source when the whole file that would hold it was read, and a diff hunk is source for the lines it shows. `Evidence: inferred` means some were not - a symptom report, a diff summary naming only a path, or a read line whose band turns on something unseen (a declaration, a caller, whether an asset is referenced); state what was not seen. Inferred caps the header at High: a Critical-band defect is written `[High]` and its `Impact` ends with `Uncapped: Critical.` Evidence never raises a band.
+`Evidence: source` means the lines that decide the defect and its band were read - an unseen caller, callee, or file that could change neither leaves it `source`; an absence is source when the whole file that would hold it was read, and a diff hunk is source for the lines it shows. `Evidence: inferred` means some were not - a symptom report, a diff summary naming only a path, or a read line whose band turns on something unseen (a declaration, a caller, whether an asset is referenced); state what was not seen. Inferred caps the header at High: a Critical-band defect is written `[High]` and its `Impact` ends with `Uncapped: Critical.` Evidence never raises a band. A defect on a line a diff leaves unchanged is reported the same way; marking it as predating the change is the consuming workflow's.
 
-Order blocks by band, Critical first; a capped `[High]` block sorts before the other High blocks. Within a band, a root cause comes before the symptoms it produces, then the defect with the wider player impact; where neither separates two blocks, keep the order the input presents them in.
+Order blocks by band, Critical first; a capped `[High]` block sorts before the other High blocks. Within a band, a root cause comes before the symptoms it produces, and the candidate causes of one reported symptom go most likely first; otherwise keep the order the input presents them in.
 
-A defect owned by a sibling skill this file names is not emitted here. Write it after the findings as `Deferred: {defect} -> {owning skill}`, one line per defect. When a finding's fix needs a sibling's decision, emit the finding and add a `Deferred:` line for that part. In authoring mode the same line routes a design decision the sibling owns (`Deferred: reset save-schema migration -> unity-save-persistence`). `Deferred:` lines may precede any status line; omit them when there are none.
+A defect owned by a sibling skill this file names is not emitted here. Write it after the findings as `Deferred: {defect} -> {owning skill}`, one line per defect. When a finding's fix needs a sibling's decision, emit the finding and add a `Deferred:` line for that part. In authoring mode the same line routes a design decision the sibling owns (`Deferred: reset save-schema migration -> unity-save-persistence`). A defect found in the input, rather than reported as a symptom, that is neither this skill's nor a named sibling's gets no line. `Deferred:` lines may precede any status line; omit them when there are none.
 
 When no block was emitted, close with exactly one status line - the first row whose condition holds:
 
@@ -230,16 +231,12 @@ When no block was emitted, close with exactly one status line - the first row wh
 
 ## Avoid
 
-- `DateTime.Now` or `DateTime.UtcNow` read directly inside economy math
 - Local time stored as the last-seen timestamp
-- Offline elapsed time used unclamped and unchecked
 - Backward clock movement producing a negative or absolute elapsed span
-- Simulating skipped ticks to catch up an absence
 - `float` as a currency type, or `double`/`long` totals in a game with exponential growth
 - A mantissa/exponent type without normalisation, comparison, and exact save round-trip
 - Direct arithmetic on a currency field instead of a guarded `TrySpend`
 - Prestige reset written as "clear everything except" rather than an explicit data-driven list
-- Balance constants as literals in gameplay code
 - Data tables validated at first use rather than at import
 - ScriptableObject balance assets mutated at runtime
 - Wave count, health, and reward driven by one shared multiplier

@@ -9,7 +9,7 @@ user-invocable: false
 
 # C# Unity Patterns
 
-> This skill owns **C# language mechanics under the Unity runtime**. Where code lives and what it may depend on belongs to `unity-architecture-patterns`; callback timing, event-subscription lifetime, and coroutine lifetime belong to `unity-monobehaviour-lifecycle`; what the serializer persists belongs to `unity-serialization-prefabs`; measured frame budget and profiling belong to `unity-performance`.
+> This skill owns **C# language mechanics under the Unity runtime**. Where code lives and what it may depend on belongs to `unity-architecture-patterns`; callback timing, event-subscription lifetime, and coroutine lifetime belong to `unity-monobehaviour-lifecycle`; what the serializer persists belongs to `unity-serialization-prefabs`; measured frame budget, profiling, and per-frame lookups that allocate nothing (`GetComponent`, `Find`) belong to `unity-performance`.
 
 ## When to Use
 
@@ -23,7 +23,7 @@ user-invocable: false
 - **Never use `?.`, `??`, `??=`, `is null`, or `is not null` on a `UnityEngine.Object`.** They test the runtime's real null, not Unity's overloaded `==`. A destroyed object is not real null, so `?.` invokes on it, and the call throws once it touches native engine state. Compare with `== null` / `!= null`, or `if (obj)`
 - Do not allocate on any per-frame path - `Update`, `FixedUpdate`, `LateUpdate`, a coroutine or async loop resuming every frame - or in per-entity loops. LINQ, lambdas capturing locals, string concatenation, and `new` collections all allocate
 - Reuse collections and buffers across frames; clear, do not reallocate
-- A `struct` passed to a parameter typed `object` or a non-generic interface boxes. Keep hot-path generics constrained and concrete
+- A `struct` passed to a parameter typed `object` or an interface boxes; a generic parameter constrained to that interface does not. Keep hot-path generics constrained and concrete
 - `async void` gives the caller nothing to await or cancel; Unity logs its exceptions, but no caller can handle them. Use it only for an event handler that catches internally. Elsewhere return `Task` or `Awaitable` and await it - an un-awaited `Task` or `Awaitable` drops its exception silently
 - Async work started from a MonoBehaviour must be cancelled when that object dies (`destroyCancellationToken`). Work that must also stop on disable takes its own `CancellationTokenSource`, cancelled in `OnDisable`. Nothing cancels it for you
 - Unity 6.3 compiles C# 9: no `record struct`, file-scoped namespaces, `required` members, global usings, or primary constructors on classes. An allocation claim that depends on the scripting backend is confirmed with the profiler on that backend
@@ -62,6 +62,7 @@ Treat NRT annotations on `UnityEngine.Object`-derived fields as documentation of
 ### LINQ and closures in hot paths
 
 ```csharp
+using System.Collections.Generic;
 // Bad - per frame: an enumerator, a delegate for the lambda, a List
 void Update() {
     var near = enemies.Where(e => e.Distance < range).ToList();
@@ -153,9 +154,9 @@ Unity's non-allocating overloads exist across physics, mesh, and component APIs;
 
 Two modes, chosen by what the request supplies.
 
-**Authoring mode** - the request asks for code or a design. Emit, in order: any `Precondition: {defect in existing code the design depends on fixing}` lines; the code or design; one-line notes after it, one per decision this skill governs; then any `Deferred:` lines. No finding blocks, no severity, no status line.
+**Authoring mode** - the request asks for code or a design. Emit, in order: any `Precondition: {defect in existing code the design depends on fixing}` lines; the code or design; one-line notes after it; then any `Deferred:` lines. No finding blocks, no severity, no status line. A `Precondition:` is a defect this skill's review mode would report, in code the design builds on or would inherit; any other existing defect is a `Deferred:` line when a sibling this file names owns it and no line otherwise, and missing input is stated in the design. Notes: one per place this skill's Rules or Patterns offer alternatives (a decision table, an either/or, a default with a stated exception) where the design took one, naming it and why - none for a rule simply followed.
 
-**Review mode** - the request supplies something to judge: source, a diff, an asset or setting, or a report of a symptom (a QA ticket, a crash or CI log, a verbal description). Emit, in order: the finding blocks, any `Deferred:` lines, and - only when no block was emitted - the status line. Nothing else precedes the first block. A review requested with nothing to judge is still review mode.
+**Review mode** - the request supplies something to judge: source, a diff, an asset or setting, or a report of a symptom (a QA ticket, a crash or CI log, a verbal description). Emit, in order: the finding blocks, any `Deferred:` lines, any `No finding:` lines, and - only when no block was emitted - the status line. Nothing else precedes the first block. A review requested with nothing to judge is still review mode.
 
 ```
 ### [{Critical | High | Medium | Low}] {anchor}
@@ -167,21 +168,21 @@ Two modes, chosen by what the request supplies.
 - Fix: {concrete change}
 ```
 
-The anchor is the first that applies: `file:line` when the source carries paths (a diff hunk by its new-file line); `Type.Member` when it arrived without paths; the asset path for an asset or setting; a short paraphrase of the reported symptom when nothing was read. `Code` is `not supplied` when nothing was read.
+The anchor is the first that applies: `file:line` when the source carries paths (a diff hunk by its new-file line; a read asset or settings file by its own line); `Type.Member` when it arrived without paths; the asset path for an asset or setting described rather than read, or for a file that should exist and does not; a short paraphrase of the reported symptom when nothing was read. `Code` is `not supplied` when nothing was read.
 
 When the band turns on an unseen declaration (whether a field is a `UnityEngine.Object`), `Fix` opens with the check that settles it. `DestroyedObjectNullCheck` also covers a reference to an object that can be destroyed, used with no check at all. `LanguageLevel` covers syntax the C# 9 compiler rejects.
 
-**One block per defect** - one root cause with one fix. The same defect at several sites is one block: anchor the clearest site and list the others in `Impact`. One line carrying two defects with separate fixes is two blocks. A reported symptom gets one block per cause - among those this skill's Patterns name for it - that the evidence cannot rule out, most likely first, each `Fix` opening with the check that confirms or eliminates it.
+**One block per defect** - one root cause with one fix. The same defect at several sites is one block: anchor the clearest site and list the others in `Impact`. One line carrying two defects with separate fixes is two blocks. A reported symptom gets one block per cause - among those this skill's Patterns name for it - that the evidence cannot rule out, each `Fix` opening with the check that confirms or eliminates it. A reported symptom left with no block and no `Deferred:` line gets one line, `No finding: {symptom} - {what rules it out, or that it lies outside this skill}`.
 
 `Category` takes exactly one value. Where a defect fits two, take the one whose failure is worse and name the other in `Impact`; where it fits none, take the closest and name the real concern in `Impact`. A value in this enum is this skill's finding even where a sibling owns adjacent mechanics.
 
 Severity bands - Critical = `?.`, `??`, `??=`, `is null`, or `is not null` applied to a `UnityEngine.Object`. High = C# 10+ syntax (a compile failure), a destroyed-capable reference used with no check, allocation on any per-frame path (`Update`/`FixedUpdate`/`LateUpdate`, or a coroutine or async loop resuming every frame), async work that outlives its object (no `destroyCancellationToken`), or an exception path nothing observes (an un-awaited `Task` or `Awaitable`). Medium = allocation on a per-interaction path, boxing in a warm loop, or a `renderer.material` instance created per object. Low = a cold-path allocation with no measured cost. A defect no band names takes the band of the listed defect with the closest consequence, and `Impact` names that comparison.
 
-`Evidence: source` means the lines that decide the defect and its band were read; an absence is source when the whole file that would hold it was read, and a diff hunk is source for the lines it shows. `Evidence: inferred` means some were not - a symptom report, a diff summary naming only a path, or a read line whose band turns on something unseen (a declaration, a caller, whether an asset is referenced); state what was not seen. Inferred caps the header at High: a Critical-band defect is written `[High]` and its `Impact` ends with `Uncapped: Critical.` Evidence never raises a band.
+`Evidence: source` means the lines that decide the defect and its band were read - an unseen caller, callee, or file that could change neither leaves it `source`; an absence is source when the whole file that would hold it was read, and a diff hunk is source for the lines it shows. `Evidence: inferred` means some were not - a symptom report, a diff summary naming only a path, or a read line whose band turns on something unseen (a declaration, a caller, whether an asset is referenced); state what was not seen. Inferred caps the header at High: a Critical-band defect is written `[High]` and its `Impact` ends with `Uncapped: Critical.` Evidence never raises a band. A defect on a line a diff leaves unchanged is reported the same way; marking it as predating the change is the consuming workflow's.
 
-Order blocks by band, Critical first; a capped `[High]` block sorts before the other High blocks. Within a band, a root cause comes before the symptoms it produces, then the defect with the wider player impact; where neither separates two blocks, keep the order the input presents them in.
+Order blocks by band, Critical first; a capped `[High]` block sorts before the other High blocks. Within a band, a root cause comes before the symptoms it produces, and the candidate causes of one reported symptom go most likely first; otherwise keep the order the input presents them in.
 
-A defect owned by a sibling skill this file names is not emitted here. Write it after the findings as `Deferred: {defect} -> {owning skill}`, one line per defect. When a finding's fix needs a sibling's decision, emit the finding and add a `Deferred:` line for that part. In authoring mode the same line routes a design decision the sibling owns (`Deferred: pool ownership and scene placement -> unity-architecture-patterns`). `Deferred:` lines may precede any status line; omit them when there are none.
+A defect owned by a sibling skill this file names is not emitted here. Write it after the findings as `Deferred: {defect} -> {owning skill}`, one line per defect. When a finding's fix needs a sibling's decision, emit the finding and add a `Deferred:` line for that part. In authoring mode the same line routes a design decision the sibling owns (`Deferred: pool ownership and scene placement -> unity-architecture-patterns`). A defect found in the input, rather than reported as a symptom, that is neither this skill's nor a named sibling's gets no line. `Deferred:` lines may precede any status line; omit them when there are none.
 
 When no block was emitted, close with exactly one status line - the first row whose condition holds:
 
@@ -192,12 +193,4 @@ When no block was emitted, close with exactly one status line - the first row wh
 
 ## Avoid
 
-- `?.`, `??`, `??=`, `is null`, or `is not null` applied to any `UnityEngine.Object`
 - Treating a nullable-reference annotation as proof a component reference is alive
-- LINQ, string concatenation, or capturing lambdas inside per-frame code
-- `async void` outside an event handler that catches internally
-- A `Task` or `Awaitable` started and never awaited, so its exception is lost
-- Async work started on a `MonoBehaviour` without `destroyCancellationToken`
-- Allocating a new collection or array per frame where a reused buffer fits
-- Passing a `struct` as `object` or through a non-generic interface in a hot loop
-- C# 10+ syntax, or an allocation claim about a scripting backend you did not profile

@@ -27,7 +27,7 @@ user-invocable: false
 - An abstraction with **visible** justification - a second implementer, a test seam, a profiler measurement in the PR - is not a finding
 - **Scale is the discriminator, and scale is not genre.** Price an abstraction against the variation it absorbs: team size, shipped platforms, storefronts, locales, and runtime-selected variants. A casual 2D game on four platforms with a runtime consent split has a large distribution matrix and earns the layers that track it; a 2-scene puzzle game on one store does not. Cite the project's actual numbers, not a general principle
 - **This skill has a floor as well as a ceiling.** Where structure is absent rather than excessive - a God object, global mutable statics as the only channel between systems, no test seam on a live title - say so plainly and route it to `unity-architecture-patterns`. Never read "small project" as licence for no structure: a codebase where one feature costs edits in nine places has already paid more than the abstraction would have cost
-- Never propose deleting a layer the diff's own tests bind to
+- Never propose deleting a layer the diff's own tests bind to. Turning a `MonoBehaviour` its test builds with `AddComponent` into a plain class the test `new`s keeps the layer and is not a deletion
 - Performance abstractions need a measurement, not an argument. A pool, a cache, or a Job introduced without a profile is speculative regardless of how reasonable it sounds
 
 ## Patterns
@@ -163,7 +163,7 @@ Justified when remote config, a staged rollout, or a kill switch backs it. Other
 
 ## Output Format
 
-The output is, in order: `Justified as-is:` lines, finding blocks (`[Must]` first, then `[Recommend]`, each in file order), one `No <category> findings.` line for every one of the five categories with no finding block, then `Deferred:` lines. A planned, unbuilt change is `[Recommend]`: `[Must]` needs a cost already being paid. The consuming workflow merges it.
+The output is, in order: `Justified as-is:` lines, finding blocks (`[Must]` first, then `[Recommend]`, each in the order the input presents the files, then by line), one `No <category> findings.` line for every one of the five categories with no finding block, then `Deferred:` lines. A planned, unbuilt change is `[Recommend]`: `[Must]` needs a cost already being paid. The consuming workflow merges it.
 
 ```
 Justified as-is: {abstraction} - {the visible justification: implementer count, the test double, the measurement}
@@ -186,17 +186,13 @@ A `Justified as-is:` line is written for an abstraction that matched a category 
 
 Emit `Necessity check not run: no source supplied.` in place of the category lines only when nothing at all was supplied. A prose description of the architecture or of a planned change is checkable input, and yields findings, `Justified as-is:` lines, or `Deferred:` lines like any other source.
 
-Absent Structure is always this skill's finding: emit it, and name `unity-architecture-patterns` as the owner of the extraction in `Recommendation`. Any other defect owned by a sibling skill this file names is written at the end as `Deferred: {defect} -> {owning skill}`, so the workflow routes rather than drops it. Omit `Deferred:` lines when there are none.
+Absent Structure is always this skill's finding: emit it, and name `unity-architecture-patterns` as the owner of the extraction in `Recommendation`. Any other defect owned by a sibling skill this file names is written at the end as `Deferred: {defect} -> {owning skill}`, so the workflow routes rather than drops it. A defect that is neither this skill's nor a named sibling's gets no line. Omit `Deferred:` lines when there are none.
 
 ## Avoid
 
 - Flagging a `MonoBehaviour` that uses a lifecycle callback, serialized field, coroutine, or collision hook
-- Flagging `IClock`, `IRandom`, or another interface that exists as a visible test seam
 - Flagging a ScriptableObject that a designer tunes, or one holding a real balance table
-- Flagging a DI container the project already standardized on, or proposing migration off it
-- Flagging a pool, cache, or Job whose PR cites a profile showing it pays
 - Flagging ECS in a project that already uses it throughout
 - Treating file count, class count, or folder depth as a complexity metric
-- Removing a layer the diff's own tests bind to
 - Raising findings against generated files, `.meta` files, or imported third-party SDK sources
 - Confusing the `?.`-on-destroyed-object correctness bug with an unnecessary null check

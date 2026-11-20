@@ -145,9 +145,9 @@ Never gate progression or story on reaction speed in a casual puzzle game unless
 
 Two modes, chosen by what the request supplies.
 
-**Authoring mode** - the request asks for code or a design, including what accessibility a store listing may claim. Emit, in order: any `Precondition: {defect in existing code the design depends on fixing}` lines; the code or design; one-line notes after it, one per decision this skill governs; then any `Deferred:` lines. No finding blocks, no severity, no status line. A claim recommendation is: the verdict, the exact wording that may ship, and what must be verified (feature, platform, Unity version) before a broader claim.
+**Authoring mode** - the request asks for code or a design, including what accessibility a store listing may claim. Emit, in order: any `Precondition: {defect in existing code the design depends on fixing}` lines; the code or design; one-line notes after it; then any `Deferred:` lines. No finding blocks, no severity, no status line. A `Precondition:` is a defect this skill's review mode would report, in code the design builds on or would inherit; any other existing defect is a `Deferred:` line when a sibling this file names owns it and no line otherwise, and missing input is stated in the design. Notes: one per place this skill's Rules or Patterns offer alternatives (a decision table, an either/or, a default with a stated exception) where the design took one, naming it and why - none for a rule simply followed. A claim recommendation is: the verdict, the exact wording that may ship, and what must be verified (feature, platform, Unity version) before a broader claim.
 
-**Review mode** - the request supplies something to judge: source, a diff, an asset or setting, or a report of a symptom (a QA ticket, a crash or CI log, a verbal description). Emit, in order: the finding blocks, any `Deferred:` lines, and - only when no block was emitted - the status line. Nothing else precedes the first block. A review requested with nothing to judge is still review mode.
+**Review mode** - the request supplies something to judge: source, a diff, an asset or setting, or a report of a symptom (a QA ticket, a crash or CI log, a verbal description). Emit, in order: the finding blocks, any `Deferred:` lines, any `No finding:` lines, and - only when no block was emitted - the status line. Nothing else precedes the first block. A review requested with nothing to judge is still review mode.
 
 ```
 ### [{Critical | High | Medium | Low}] {anchor}
@@ -155,27 +155,27 @@ Two modes, chosen by what the request supplies.
 - Category: {ColourOnly | TouchTarget | Contrast | TextScaling | ScreenReader | ReducedMotion | InputRemapping | GestureOnly | Timing | FocusOrder}
 - Evidence: {source | inferred (what was not seen)}
 - Affects: {who is blocked - "red-green deficiency, ~8% of male players", "200% text scale", "switch access"}
-- Verified: {Unity version and platform exercised on device | not tested}
+- Verified: {Unity version and platform exercised on device | not tested}   {only on a `ScreenReader` block}
 - Code: {one-line citation | not supplied}
 - Impact: {what the player cannot do - "cannot distinguish red and green gems, game unplayable"}
 - Fix: {concrete change}
 ```
 
-The anchor is the first that applies: `file:line` when the source carries paths (a diff hunk by its new-file line); `Type.Member` when it arrived without paths; the asset path for an asset or setting; a short paraphrase of the reported symptom when nothing was read. `Code` is `not supplied` when nothing was read.
+The anchor is the first that applies: `file:line` when the source carries paths (a diff hunk by its new-file line; a read asset or settings file by its own line); `Type.Member` when it arrived without paths; the asset path for an asset or setting described rather than read, or for a file that should exist and does not; a short paraphrase of the reported symptom when nothing was read. `Code` is `not supplied` when nothing was read.
 
 `GestureOnly` covers an action with no tap or button equivalent. A `ScreenReader` block carries the `Verified` line; other blocks omit it. `Evidence` records whether the source was read; `Verified` records whether the behaviour was exercised on a device.
 
-**One block per defect** - one root cause with one fix. The same defect at several sites is one block: anchor the clearest site and list the others in `Impact`. One line carrying two defects with separate fixes is two blocks. A reported symptom gets one block per cause - among those this skill's Patterns name for it - that the evidence cannot rule out, most likely first, each `Fix` opening with the check that confirms or eliminates it.
+**One block per defect** - one root cause with one fix. The same defect at several sites is one block: anchor the clearest site and list the others in `Impact`. One line carrying two defects with separate fixes is two blocks. A reported symptom gets one block per cause - among those this skill's Patterns name for it - that the evidence cannot rule out, each `Fix` opening with the check that confirms or eliminates it. A reported symptom left with no block and no `Deferred:` line gets one line, `No finding: {symptom} - {what rules it out, or that it lies outside this skill}`.
 
 `Category` takes exactly one value. Where a defect fits two, take the one whose failure is worse and name the other in `Impact`; where it fits none, take the closest and name the real concern in `Impact`. A value in this enum is this skill's finding even where a sibling owns adjacent mechanics.
 
 Severity bands - Critical = a player group cannot play or cannot complete a core loop (colour-only board signalling, flashing above ~3 Hz across a large area, an action with no non-gesture path, progression gated on reaction speed with no relaxed mode). High = a core interaction or core content is unreliable or unreadable for a known group (sub-48dp target on a primary control, body text below 4.5:1, text clipped at 200% scale, feedback that vanishes faster than slow reading speed, unconditional screen shake). Medium = a secondary or cosmetic surface with the same defect, or a missing remap for a non-essential action. Low = focus-order or labelling nit with a working alternative path. A defect no band names takes the band of the listed defect with the closest consequence, and `Impact` names that comparison.
 
-`Evidence: source` means the lines that decide the defect and its band were read; an absence is source when the whole file that would hold it was read, and a diff hunk is source for the lines it shows. `Evidence: inferred` means some were not - a symptom report, a diff summary naming only a path, or a read line whose band turns on something unseen (a declaration, a caller, whether an asset is referenced); state what was not seen. Inferred caps the header at High: a Critical-band defect is written `[High]` and its `Impact` ends with `Uncapped: Critical.` Evidence never raises a band.
+`Evidence: source` means the lines that decide the defect and its band were read - an unseen caller, callee, or file that could change neither leaves it `source`; an absence is source when the whole file that would hold it was read, and a diff hunk is source for the lines it shows. `Evidence: inferred` means some were not - a symptom report, a diff summary naming only a path, or a read line whose band turns on something unseen (a declaration, a caller, whether an asset is referenced); state what was not seen. Inferred caps the header at High: a Critical-band defect is written `[High]` and its `Impact` ends with `Uncapped: Critical.` Evidence never raises a band. A defect on a line a diff leaves unchanged is reported the same way; marking it as predating the change is the consuming workflow's.
 
-Order blocks by band, Critical first; a capped `[High]` block sorts before the other High blocks. Within a band, a root cause comes before the symptoms it produces, then the defect with the wider player impact; where neither separates two blocks, keep the order the input presents them in.
+Order blocks by band, Critical first; a capped `[High]` block sorts before the other High blocks. Within a band, a root cause comes before the symptoms it produces, and the candidate causes of one reported symptom go most likely first; otherwise keep the order the input presents them in.
 
-A defect owned by a sibling skill this file names is not emitted here. Write it after the findings as `Deferred: {defect} -> {owning skill}`, one line per defect. When a finding's fix needs a sibling's decision, emit the finding and add a `Deferred:` line for that part. In authoring mode the same line routes a design decision the sibling owns (`Deferred: settings persistence -> unity-save-persistence`). `Deferred:` lines may precede any status line; omit them when there are none.
+A defect owned by a sibling skill this file names is not emitted here. Write it after the findings as `Deferred: {defect} -> {owning skill}`, one line per defect. When a finding's fix needs a sibling's decision, emit the finding and add a `Deferred:` line for that part. In authoring mode the same line routes a design decision the sibling owns (`Deferred: settings persistence -> unity-save-persistence`). A defect found in the input, rather than reported as a symptom, that is neither this skill's nor a named sibling's gets no line. `Deferred:` lines may precede any status line; omit them when there are none.
 
 When no block was emitted, close with exactly one status line - the first row whose condition holds:
 
@@ -186,15 +186,8 @@ When no block was emitted, close with exactly one status line - the first row wh
 
 ## Avoid
 
-- Hue as the sole distinguishing feature of a game piece, tile, cell, or answer state
 - A colour-blind palette toggle offered as a substitute for shape or symbol redundancy
 - A palette toggle that recolours the HUD but not the gameplay board
-- Hit areas sized to the visual glyph
-- Contrast measured against a design mock rather than the shipped background
 - Fixed-height text containers with `overflow: hidden`
-- Screen-reader support claimed without on-device verification, or without naming the Unity version and platform tested
-- Screen shake, flashing, or particle bursts with no reduced-motion path
-- Reduced motion that removes the feedback along with the motion
 - Flashing faster than ~3 Hz across a large area, toggle or not
-- A gesture with no tap or button equivalent
 - Countdown pressure with no extended or relaxed mode

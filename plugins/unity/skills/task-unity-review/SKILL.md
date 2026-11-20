@@ -79,9 +79,9 @@ Asset diffs are YAML and often large and low-signal. Review what the change *mea
 
 Defaults to the current branch vs its base; `pr-<N>` reviews a locally fetched PR ref. `core-only` suppresses auto-escalation and `deep` forces depth; both are accepted bare or with `--`. `+obs` / `+rel` (forwarded by `task-code-review`'s `full` expansion) have no Unity lens: drop them and resolve the rest - `+perf +sec` is `Full`, and a lone `+obs` or `+rel` leaves the scope flagless. Any other forwarded flag this workflow does not define is ignored and named in Summary Notes. `review-precondition-check` fails fast on a dirty working tree and on a trunk head - review compares committed code only; this workflow's own `review-*.md` checkpoint at the repository root does not count as dirt.
 
-**Never modify the working tree.** Read via `git diff`, `git show`, and `git grep` only. A file's content at the head is read with `git show <head_ref>:<path>` whenever the head is not the checked-out branch.
+**Never modify the working tree.** Git is read-only here: every command this workflow and the skills it loads run reads (`git diff`, `git show`, `git log`, `git grep`, `git rev-parse`, `git ls-tree` among them) and none changes a tracked file, what is staged, or a ref. The only file this workflow writes is its report checkpoint. A file's content at the head is read with `git show <head_ref>:<path>` whenever the head is not the checked-out branch.
 
-**Citations, every mode.** A `file:line` is the line number inside that file at the head - read it from the file (`git show <head_ref>:<path>`), or count from the `+<start>` of the hunk header `@@ -a,b +<start>,c @@` - never a line number of the diff output or of a prompt. An asset finding takes `<asset path>:<line>` of the YAML line that carries the meaning, or the bare asset path for a binary asset reviewed through its `.meta`.
+**Citations, every mode.** A `file:line` is the line number inside that file at the head - read it from the file (`git show <head_ref>:<path>`), or count from the `+<start>` of the hunk header `@@ -a,b +<start>,c @@` - never a line number of the diff output or of a prompt. An asset finding takes `<asset path>:<line>` of the YAML line that carries the meaning, or `<asset path>:1` where no line carries it (a binary asset the name-status lists, a lens Location with no line): every finding heading carries `path:line`, because the next round's reconcile skips one without it. An import-setting finding on an asset whose own path is absent from the name-status is still cited at the asset in its text; its heading alone takes the `.meta` path and the setting's line, so reconcile reads a changed file.
 
 ## Workflow
 
@@ -93,7 +93,7 @@ Use skill: `behavioral-principles`.
 
 Read `ProjectSettings/ProjectVersion.txt`. If it is absent, stop - this workflow reviews Unity projects only. If it is present but unparseable, say so in Summary Notes and review with version-independent findings only.
 
-After Step 3.5 has not stopped the run, record from the head, each from its source: render pipeline (the asset assigned in `GraphicsSettings.asset` / `QualitySettings.asset` and its renderer); input system; UI system; persistence; server presence (the Server Presence table in `task-unity-review-security`); scripting backend (`ProjectSettings/ProjectSettings.asset`); target frame rate (the `Application.targetFrameRate` call site, or `not set`); Addressables presence; platform targets. A field its source cannot settle is `unknown - <what was seen>`. The lens subagents receive these.
+After Step 3.5 has not stopped the run, record from the head, each from its source: engine version (`ProjectVersion.txt` - the value the floor comparison below uses); render pipeline (the asset assigned in `GraphicsSettings.asset` / `QualitySettings.asset` and its renderer); input system; UI system; persistence; server presence (the Server Presence table in `task-unity-review-security`); scripting backend (`ProjectSettings/ProjectSettings.asset`); target frame rate (the `Application.targetFrameRate` call site, or `not set`); Addressables presence; platform targets. A field its source cannot settle is `unknown - <what was seen>`. The lens subagents receive these, server presence excepted - +Sec records its own.
 
 **Engine floor.** The plugin targets Unity 6.3 LTS (`6000.3.x`) and newer. Compare numerically by component, not by string prefix. Below the floor, note in Summary: `Detected <version>; this plugin targets 6000.3.x and newer - version-specific guidance may not apply.` and review rather than stopping; a review that refuses to run helps nobody mid-change. This workflow alone continues below the floor - `task-unity-implement`, `task-unity-test`, and both lens workflows stop. A below-floor run therefore keeps scope at Core, and records `Scope incomplete: <scope> - below engine floor` only for a lens that *would otherwise have run*. A lens the user suppressed with `core-only` was declined, not lost: its signals go to the Summary's Signals line and no `Scope incomplete` line is written. At or above the floor (`6000.3.x`, `6000.4.x`, and later), proceed normally. The Stack Detected marketing name for any `6000.<minor>` is `Unity 6.<minor>`.
 
@@ -108,10 +108,10 @@ Use skill: `review-precondition-check` with the invocation's target argument, an
 Fix `branch` = the handle's `head_short_name` (never `HEAD`, never remote-prefixed); it names the review target in the no-op message and the writer's `branch` field. `head_ref` passes through unchanged to the diff commands and the writer. Capture `current_head_sha = git rev-parse <head_ref>` and `current_base_sha = git rev-parse <base_ref>` - Step 3.5 needs only these. Once Step 3.5 has not stopped the run, read once and reuse:
 
 - `git diff <base_ref>...<head_ref>` for the change body
-- `git diff --name-status <base_ref>...<head_ref>` for the file list
-- `git log --oneline <base_ref>..<head_ref>`
+- `git diff -M --name-status <base_ref>...<head_ref>` for the file list
+- `git log <base_ref>..<head_ref>` - full messages; the +Perf lens's intent test reads them
 
-The name-status list is the changed set; the Reviewable Surface table decides which of it is analysed. A binary asset git reports as `Binary files differ` is not diffed - its `.meta` carries the reviewable import settings. Where the changed and reviewed counts differ, state both once in Summary's `Files:` line.
+The name-status list is the changed set; the Reviewable Surface table decides which of it is analysed. A binary asset - git prints a `Binary files ... differ` line for it - is not diffed - its `.meta` carries the reviewable import settings. Where the changed and reviewed counts differ, state both once in Summary's `Files:` line.
 
 ### Step 3.5 - Decide Round
 
@@ -150,7 +150,7 @@ Assess cross-cutting risk for the change set as a whole, on this scale:
 
 Output the risk level before any findings.
 
-**Low-risk short-circuit:** if Risk is Low **and** the change does not touch an architecture-relevant file (the shared surfaces above) **and** does not touch a localized string, string table, font asset, or asset identity (a deleted or regenerated `.meta`), skip Phases C-E. A prefab is shared when more than one scene or prefab references it: search for its GUID at the head (`git grep <guid> <head_ref> -- Assets`) rather than defaulting - the change set alone never shows it, and defaulting to shared would retire the short-circuit entirely. Where the search cannot run, say so and treat it as shared. Escalated scopes still run (a Step 4 signal fired for a reason); their merged findings join High-Impact Findings. The streamlined report contains Summary, Prior Round Reconciliation (round 2+), High-Impact Findings (Phase B + any subagent findings), Next Steps, and Lens Detail when a lens returned one; Steps 7.5 and 8 still run.
+**Low-risk short-circuit:** if Risk is Low **and** the change does not touch an architecture-relevant file (the shared surfaces above) **and** does not touch a localized string, string table, font asset, or asset identity (a deleted or regenerated `.meta`), skip Phases C-E. A prefab is shared when more than one scene or prefab references it: search for its GUID at the head (`git grep <guid> <head_ref> -- Assets`) rather than defaulting - the change set alone never shows it, and defaulting to shared would retire the short-circuit entirely. Where the search cannot run, say so and treat it as shared. Escalated scopes still run (a Step 4 signal fired for a reason); their merged findings join High-Impact Findings. The streamlined report contains Summary, Prior Round Reconciliation (round 2+), High-Impact Findings (Phase B + any subagent findings), Maintainability Notes when Phase B left a below-the-bar line, Next Steps, and Lens Detail when a lens returned one; Steps 7.5 and 8 still run.
 
 ### Step 5 - Re-evaluate Depth After Phase A
 
@@ -165,14 +165,14 @@ Apply atomic skills; each owns canonical patterns:
 - Use skill: `unity-architecture-patterns` - the engine-free rules boundary, injectability, global lookups
 - Use skill: `unity-serialization-prefabs` if the diff touches serialized fields, prefabs, scenes, or `.meta` files
 - Use skill: `unity-2d-rendering` if the diff touches sprites, atlases, materials, or sorting - Core owns their correctness (atlas membership, sorting, a broken material reference) whether or not `+perf` runs
-- Use skill: `unity-2d-gameplay-patterns` if the diff touches board, turn, or rule logic
+- Use skill: `unity-2d-gameplay-patterns` if the diff touches board, turn, round, or rule logic
 - Use skill: `unity-game-economy-progression` if the diff touches currency, rewards, progression, or offline accrual
 - Use skill: `unity-2d-physics-input` if the diff touches input actions, `.inputactions`, colliders, or rigidbodies
 - Use skill: `unity-ui-patterns` if the diff touches a UI Toolkit screen, UXML, or USS
 - Use skill: `unity-content-data` if the diff touches a content bank, ScriptableObject catalog, or Addressables content
 - Use skill: `unity-save-persistence` if the diff changes the save schema. Check installed-version impact directly: a save written by an older installed build must load in this one (or migrate), a save this build writes that an older build meets (downgrade, backup restore, cloud sync from a newer device) is refused with an explanation rather than loaded as if the fields matched, and the server contract an installed build expects must still hold
 
-**Atomic blocks become findings.** Each atomic emits `### [Critical | High | Medium | Low] anchor` blocks. Each becomes one finding: label `[Must]` for Critical / High, `[Recommend]` for Medium / Low; heading `### [Label] <anchor as file:line>` (per the citation rule); `Issue:` the block's `Category` value plus the first clause of its `Impact`; `Impact:` and `Fix:` from the block. Two blocks are not findings: `unity-ui-patterns`' `OutOfScopeUI` blocks become the Summary's uGUI note, and `unity-i18n`'s single-locale scope header goes to Summary Notes.
+**Atomic blocks become findings.** Each atomic emits `### [Critical | High | Medium | Low] anchor` blocks. Each becomes one finding: label `[Must]` for Critical / High, `[Recommend]` for Medium / Low; heading `### [Label] <anchor as file:line>` (per the citation rule); `Issue:` the block's `Category` value plus the first clause of its `Impact`; `Impact:` and `Fix:` from the block; a block whose `Evidence` is `inferred (...)` keeps that value at the end of `Issue:`. Two blocks are not findings: `unity-ui-patterns`' `OutOfScopeUI` blocks become the Summary's uGUI note, and `unity-i18n`'s single-locale scope header goes to Summary Notes.
 
 **Named checks.** Several overlap the atomics above by design - they are the highest-recurrence Unity defects and must not be lost in a long atomic report. Emit one finding per defect: when an atomic already raised it, keep that finding; never file the same defect twice.
 
@@ -191,7 +191,7 @@ Apply atomic skills; each owns canonical patterns:
 
 **Atomic `Deferred:` lines.** A `Deferred:` line naming another Core atomic resolves at the phase that applies that atomic - and makes that phase apply it for that defect when its trigger above did not fire. One naming a lens-owned skill (`unity-performance`, `unity-security-patterns`) is a scope signal: log it on the Signals line and re-resolve scope with it before Step 6 (a user flag still wins), so escalation - or its logged decline - carries it rather than dropping it. On the low-risk short-circuit, a deferral to a Phase C-E atomic still runs that atomic for that defect.
 
-**Out-of-diff defects.** A defect read in a file the change set does not touch - one a step already opens (the Step 2 settings reads, a ripple read, a GUID search hit); this review does not go hunting outside the change set - is filed only when it would be `[Must]` or when this change makes it newly reachable; its heading carries `_(pre-existing)_`, plus `_(newly reachable via <file:line>)_` as a separate group when that applies. A lesser one is a Maintainability Notes line. Either way it is never dropped.
+**Out-of-diff defects.** A defect read in a file the change set does not touch - one a step already opens (the Step 2 settings reads, a ripple read, a GUID search hit); this review does not go hunting outside the change set - is filed only when it would be `[Must]` or when this change makes it newly reachable; its heading carries `_(pre-existing)_`, plus `_(newly reachable via <file:line>)_` as a separate group when that applies. A lesser one is a Maintainability Notes line. Either way it is never dropped. Only a file absent from the name-status takes the group - an asset whose `.meta` is listed counts as changed - so a defect on an unchanged line of a changed file is an ordinary finding at its label.
 
 ### Phase C - Architecture Guardrails
 
@@ -207,7 +207,7 @@ Check layer violations and coupling: a dependency pointing the wrong way across 
 - **Scene and prefab ownership:** shared prefabs and the bootstrap scene are global surfaces; changes to them affect every consumer
 - **Anemic rules layer:** logic in presenters while the rules layer only holds data. Raise it as a finding only when a second file in this change set, or a prior commit read at `deep`, shows the same shape; otherwise record it in `Architecture Notes` as a watch item. `deep` widens where the evidence may be looked for; it never substitutes for it
 
-**Multi-platform changes:** when a change affects a platform target, confirm the tier caveats were handled - WebGL has no threads by default and no durable `System.IO`; desktop changes input modality and window handling.
+**Multi-platform changes:** when a change affects a platform target, confirm the tier caveats were handled - WebGL has no threads by default and keeps files only under `Application.persistentDataPath` (browser IndexedDB, which the user or the browser can clear); desktop changes input modality and window handling.
 
 ### Phase D - AI-Generated Code Quality
 
@@ -262,7 +262,7 @@ Skip if scope is **Core only**. For each selected scope, spawn one independent s
 
 Merge subagent findings into single Output Format. Do not append raw reports.
 
-**Project each lens finding first.** It becomes a `### [Label] file:line` heading - the first path of its `Location` line (for perf's `<mount site> -> <defect body>`, the path the diff touched), then its `_(pre-existing)_` and `_(carried from round <N>)_` groups as separate groups - followed by `- Issue:`, `- Impact:`, `- System Risk:` (on `[Must]`, written here from Phase A and the lens's stated exposure), `- Fix:`, and the lens's `- Control type:` (+Sec) or `- Evidence:` (+Perf) line. Label: +Perf's `Intent:` value; +Sec's severity, Critical / High -> `[Must]`, Medium / Low -> `[Recommend]` - except that a +Sec finding whose Control type is `accepted exposure` is `[Must]` only when it names a client-side remainder, and `[Recommend]` otherwise, its severity kept in the Impact prefix. Issue: the lens's Issue, with +Sec's `Regression of:` appended when present. Impact opens with the lens band (`+Sec Critical:`, `+Perf High Impact:`), then +Perf's `Player-Visible Impact` and `Owner`, or +Sec's `Attack` and `Impact` joined in one line. Fix: the lens's Fix, with +Perf's `Verify:` appended. An import-setting finding cited at an asset whose own path is absent from the name-status takes the `.meta` path in the heading. `review-prior-findings-reconcile` parses only this shape on the next round, so nothing downstream reads lens headings.
+**Project each lens finding first.** It becomes a `### [Label] file:line` heading - the first path of its `Location` line (for perf's `<mount site> -> <defect body>`, the path the diff touched; for an import-setting finding whose asset the name-status does not list, the `.meta` path, per the citation rule), then its `_(pre-existing)_`, `_(newly reachable via <file:line>)_`, and `_(carried from round <N>)_` groups as separate groups - followed by `- Issue:`, `- Impact:`, `- System Risk:` (on `[Must]`, written here from Phase A and the lens's stated exposure), `- Fix:`, and the lens's `- Control type:` (+Sec) or `- Evidence:` (+Perf) line. Label: +Perf's `Intent:` value; +Sec's severity, Critical / High -> `[Must]`, Medium / Low -> `[Recommend]` - except that a +Sec finding whose Control type is `accepted exposure` is `[Must]` only when it names a client-side remainder, and `[Recommend]` otherwise, its severity kept in the Impact prefix. Issue: the lens's Issue, with +Sec's `Regression of:` appended when present. Impact opens with the lens band (`+Sec Critical:`, `+Perf High Impact:`), then +Perf's `Player-Visible Impact` and `Owner`, or +Sec's `Attack` and `Impact` joined in one line. Fix: the lens's Fix, with +Perf's `Verify:` appended. `review-prior-findings-reconcile` parses only this shape on the next round, so nothing downstream reads lens headings.
 
 - Deduplicate cross-cutting findings (one entry citing all scopes)
 - **Strongest intent wins** when labels differ across subagent reports for the same finding: `Must` > `Recommend`
@@ -310,17 +310,17 @@ The fence below delimits the template for display only - it is not part of the r
 - **Assessment:** {Approve | Request Changes | Discuss} - {open [Must] count, and on Discuss the assumption to settle}
 - **Risk Level:** {Low | Medium | High | Critical}
 - **Stack Detected:** Unity <internal version> (Unity <marketing name>)
-- **Render Pipeline:** {URP 2D Renderer | URP Universal Renderer | HDRP | Built-in | unknown}
-- **Input:** {Input System | legacy | both}
-- **UI:** {UI Toolkit | uGUI | both | none}
-- **Persistence:** {<store> | none}
+- **Render Pipeline:** {URP 2D Renderer | URP Universal Renderer | HDRP | Built-in | unknown - <what was seen>}
+- **Input:** {Input System | legacy | both | unknown - <what was seen>}
+- **UI:** {UI Toolkit | uGUI | both | none | unknown - <what was seen>}
+- **Persistence:** {<store> | none | unknown - <what was seen>}
 - **Scope:** {Core | +Sec | +Perf | Full}{; auto-escalated from Core}   {suffix only when auto-escalated}
 - **Signals:** {each logged line as written in Step 4 - `signal: <category> -> <file:line>`, with ` (improving - not escalated)` where that applies - separated by `; ` | none}
 - **Depth:** {standard | deep}{; auto-promoted from standard; Risk: <level>}   {suffix only when auto-promoted}
 - **Round:** {N}   {round 2+ only}
 - **Files:** {N} changed{; <M> reviewed - <what was excluded>}   {suffix only when the two differ}
 - **Unattributed:** {carried from the +Perf lens's `## Unattributed`}   {only when a lens returned one}
-- **Notes:** {the Step 2 floor and uGUI notes, Step 3.5 round notes, `Scope incomplete: <scope>` lines, `Lenses run inline`, ignored flags, and the handle's `notes`}   {only when any exist}
+- **Notes:** {the Step 2 floor and uGUI notes, the `unity-i18n` single-locale scope header, Step 3.5 round notes, `Scope incomplete: <scope>` lines, `Lenses run inline`, ignored flags, and the handle's `notes`}   {only when any exist}
 
 ## Prior Round Reconciliation   {round 2+ only}
 
@@ -330,18 +330,19 @@ The fence below delimits the template for display only - it is not part of the r
 
 ### [Must] {file:line} {_(pre-existing)_} {_(newly reachable via <file:line>)_} {_(carried from round <N>)_}   {each group only when it applies}
 
-- Issue: {name the Unity or C# pattern}
+- Issue: {name the Unity or C# pattern}{; inferred (<what was not seen>)}   {suffix only from an atomic block with inferred evidence}
 - Impact: {player-visible or operational}
 - System Risk: {why this is system-level}
 - Fix: {concrete C# or asset change}
 - Control type: {carried verbatim from +Sec - server authority (<team>) | client control | cost-raising only | accepted exposure (<reason>) | <primary> + <secondary>}   {+Sec findings only}
-- Evidence: {carried verbatim from +Perf - measured (<device>, <build>) | estimated (no profile) | inferred (<what was not seen>)}   {+Perf findings only}
+- Evidence: {carried verbatim from +Perf - measured (<device>, <build>) | measured (build report) | estimated (no profile) | inferred (<what was not seen>)}   {+Perf findings only}
 
 ### [Recommend] {file:line} {same annotation groups}
 
-- Issue: {pattern}
+- Issue: {pattern}{same inferred suffix}
 - Impact: {impact}
 - Fix: {change}
+- {Control type or Evidence line, as under [Must]}   {+Sec / +Perf findings only}
 
 ## Architecture Notes
 
@@ -392,7 +393,7 @@ Next Steps order: Must > Recommend; within a band, by fix dependency - the item 
 - [ ] Engine version compared numerically against the `6000.3.x` floor; below-floor noted, scope held at Core, and version-specific findings annotated inline
 - [ ] uGUI, where present, surfaced once rather than flagged as a defect
 - [ ] Step 3 - `review-precondition-check` ran with `report_type: review`; `branch` = `head_short_name`; both SHAs captured before the diff, name-status, and log were read once
-- [ ] Step 3.5 - round decided (1 / prior + 1 / no-op) before any surface was read; no-op exits without writing; round notes in Summary
+- [ ] Step 3.5 - round decided (1 / prior + 1 / no-op) before any surface beyond `ProjectVersion.txt` was read; no-op exits without writing; round notes in Summary
 - [ ] Build output excluded from findings and signal scanning; authored assets and `ProjectSettings/` treated as review surface; reviewed count stated in Summary where it differs from the changed count
 - [ ] Step 4 - scope auto-escalation evaluated; every logged signal on the Signals line
 - [ ] Phase A - Risk stated on the scale before any finding; short-circuit decided with a GUID search at the head

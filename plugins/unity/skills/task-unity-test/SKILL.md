@@ -51,13 +51,14 @@ Use skill: `unity-architecture-patterns` for the engine-free boundary and the `I
 
 - Read every `.asmdef`: which assemblies exist, what each references, and whether an engine-free rules assembly exists - one whose `.asmdef` sets `"noEngineReferences": true`. An assembly named for rules without that flag, or whose types use `UnityEngine`, is not engine-free. That answer determines the whole strategy - a project with no engine-free assembly cannot have a fast bulk layer until one exists, and that is the finding to lead with
 - Read the target top-to-bottom: the rules types, the MonoBehaviours wiring them, the save DTO and its migration chain
-- Find test assemblies by content, not name: any `.asmdef` whose `defineConstraints` holds `UNITY_INCLUDE_TESTS` or whose references include `UnityEngine.TestRunner`. Read one existing EditMode test, one PlayMode test, and any shared setup - learn the project's assertion style, fixture construction, and fake conventions
+- Find test assemblies by content, not name: any `.asmdef` whose `defineConstraints` holds `UNITY_INCLUDE_TESTS` or whose references include `UnityEngine.TestRunner`, by name or as `GUID:27619889b8ba8c24980f49ee34dbb44a`. Read one existing EditMode test, one PlayMode test, and any shared setup - learn the project's assertion style, fixture construction, and fake conventions
 - Read CI configuration for how tests are invoked, whether EditMode and PlayMode run in separate jobs, and how results surface
 - Check whether `Library/` is cached between CI runs
+- Note every defect read along the way that no requested deliverable covers, for `Outside this deliverable`
 
 If no existing tests or CI exist: say so, propose conventions explicitly, and give the STEP 8 invocations as the CI starting point rather than designing a whole pipeline.
 
-**When no engine-free assembly exists**, the rules-layer targets are blocked on creating one - and when no asmdef holds the code under test at all, every P1-P4 target is, since a custom asmdef cannot reference `Assembly-CSharp` - and a whole-project re-layering is not the recommendation. Scope the extraction to the P1-P3 targets (the save DTO and its migration chain, the rules the game is graded on, the monetized paths); P4 targets stay blocked and are listed as follow-on extraction; the remaining scripts stay in `Assembly-CSharp`. Say which files move. The DTO types and migration steps move; a `JsonUtility` or other engine call stays in the runtime assembly behind them. State the rejected alternative - testing those rules in PlayMode where they currently sit - and why it loses: a domain reload and scene load per run, forever, and ambient time or randomness still cannot be injected. Write the extraction as the first entry in `Gaps to close`, not as a precondition that stops the deliverable. Scaffolds requested before the extraction exists include the minimal extraction of the types they test - tests cannot compile against code still in `Assembly-CSharp` - and leave the rest of the extraction as the plan. Where the project has no save loader or migration at all, the scaffold defines the first one and says so; it is not presented as extracted code.
+**When no engine-free assembly exists**, the rules-layer targets are blocked on creating one - and when no asmdef holds the code under test at all, every P1-P4 target is, since a custom asmdef cannot reference `Assembly-CSharp` - and a whole-project re-layering is not the recommendation. Scope the extraction to the P1-P3 targets (the save DTO and its migration chain, the rules the game is graded on, the monetized paths); P4 targets, and PlayMode tests of types left in `Assembly-CSharp`, stay blocked and are listed as follow-on extraction; the remaining scripts stay in `Assembly-CSharp`. Say which files move. The DTO types and migration steps move; a `JsonUtility` or other engine call stays in the runtime assembly behind them. State the rejected alternative - testing those rules in PlayMode where they currently sit - and why it loses: a domain reload and scene load per run, forever, and ambient time or randomness still cannot be injected. Write the extraction as the first entry in `Gaps to close` (after adding the Test Framework where STEP 1 recorded it `absent`), not as a precondition that stops the deliverable. Scaffolds requested before the extraction exists include the minimal extraction of the types they test - tests cannot compile against code still in `Assembly-CSharp` - and leave the rest of the extraction as the plan. Where the project has no save loader or migration at all, the scaffold defines the first one and says so; it is not presented as extracted code.
 
 ### STEP 3 - THE UNITY 2D TEST PYRAMID
 
@@ -142,7 +143,7 @@ Unity -batchmode -nographics -runTests \
 
 - `-testPlatform` takes `EditMode`, `PlayMode`, or a build target name (which builds a player and runs the PlayMode suite on it - the route for reproducing STEP 9 row 4); run EditMode and PlayMode as **separate invocations**, so the fast EditMode job gates every pull request and the slower PlayMode job can run on a narrower trigger
 - `-runTests` implies the editor quits after the run - do not add `-quit`, which can terminate before results are written. This overrides the build-job shape in `unity-build-release`, where `-quit` belongs
-- **Gate on the exit code and the `-testResults` XML together.** A failing run exits non-zero, but a run that matched or ran zero tests (a filter mismatch, the wrong platform, a compile skip) exits zero; the XML's test count and result are what catch it. A script that discards the exit code (`Unity ... | tee log` without `set -o pipefail`, `|| true`, a wrapper that never exits non-zero) or never archives the XML is the harness false-green of STEP 9; under `set -e` a failing run already fails the job, so a green job with no results XML points at a run that exited zero without running the tests
+- **Gate on the exit code and the `-testResults` XML together.** A failing run exits non-zero, but a run that matched or ran zero tests (a filter mismatch, the wrong platform, a test assembly its define constraints exclude) exits zero; the XML's test count and result are what catch it. A script that discards the exit code (`Unity ... | tee log` without `set -o pipefail`, `|| true`, a wrapper that never exits non-zero) or never archives the XML is the harness false-green of STEP 9; under `set -e` a failing run already fails the job, so a green job with no results XML points at a run that exited zero without running the tests
 - `-logFile -` streams to stdout so CI captures the failure evidence; a log file nobody uploads hides it
 - **Licence:** for a serial-based seat, activation runs before the tests and `-returnlicense` after, including on the failure path - an unreleased seat blocks the next run. A licensing-server lease follows that server's release mechanism
 - **Coverage**, when `com.unity.testtools.codecoverage` is installed: add `-enableCodeCoverage -coverageResultsPath <dir> -coverageOptions "assemblyFilters:+Game.Rules" -debugCodeOptimization` to the EditMode invocation
@@ -196,7 +197,7 @@ Measure rather than guess: run the coverage invocation from STEP 8 scoped to the
 | P1 - Data integrity | Save migration from each shipped version, corrupt-save recovery, content-bank import validation |
 | P2 - Rules correctness | Move legality, cascade termination, undo/replay, scoring, economy accrual and its clamps |
 | P3 - Monetized and irreversible | IAP grant and restore, prestige reset, currency spend paths |
-| P4 - High-churn | Files with frequent recent commits (`git log --since="3 months ago" --name-only --format= \| sort \| uniq -c \| sort -rn`) or bug-fix history; `n/a - history too short` when the repository's history spans under three months |
+| P4 - High-churn | Files with frequent recent commits (`git log --since="3 months ago" --name-only --format= \| sort \| uniq -c \| sort -rn`) or bug-fix history; `n/a - history too short` when the repository's history spans under three months or the project has no repository |
 | P5 - Presentation glue | Screen wiring and presenters - low risk, low target, can wait |
 
 **Multi-band rule.** When a target qualifies for multiple bands, file it under the highest (lowest number) and note the secondary so the plan covers both axes.
@@ -224,7 +225,7 @@ The first deliverable opens with these two lines, written once per response; a d
 
 A stopped run (below the floor, or the version unknown with no answer possible) emits the engine line and one sentence saying why, and nothing else.
 
-After the last deliverable, defects seen while reading that no deliverable covers - a production bug, a non-deterministic rule outside the question - are listed under `**Outside this deliverable:**`, one line each: `file:line - defect -> owner` (`task-unity-review` for production code). A defect a deliverable already covers is not repeated there; a CI fix is a `Gaps to close` entry, not an Outside line. Omit the line when there are none.
+After the last deliverable, defects seen while reading that no deliverable covers - a production bug, a non-deterministic rule outside the question - are listed under `**Outside this deliverable:**`, one line each: `file:line - defect -> owner` (`task-unity-review` for production code). A production defect a scaffolded or planned test fails on is one of these, and the test stays as written. Any other defect a deliverable already covers is not repeated there; a CI fix goes where the response has a slot for it (`CI harness`, `Gaps to close`, a Flake Diagnosis cause when it is one) and is an Outside line only when it has none. Omit the line when there are none.
 
 Only Test Scaffolds carry the `ran | not run` Verification block; a Flake Diagnosis's Verification line states the proof to run, and the other deliverables carry none.
 
@@ -286,6 +287,7 @@ Every cause found gets its own section.
 - Grouped cases with descriptive names, not copy-pasted bodies
 - Fixture builders with sensible defaults and named overrides, over repeated literals
 - Fixed seeds and a fake clock; no ambient time or randomness
+- A target untestable without a production change (ambient time with no `IClock` seam) is scaffolded with that change; where the request rules the change out, its blocker goes where the response has a slot for it (`Determinism`, `Assembly structure`, `Gaps to close`), an Outside line only when it has none, and the next-priority target is scaffolded instead
 - Statics reset in `[SetUp]`
 - Failure paths alongside the happy path - illegal move, corrupt save, cascade at its bound, clock moved backwards
 - Bounded waits in `[UnityTest]`, with teardown for every instantiated object and additive scene
@@ -322,11 +324,12 @@ Run the suite for the scaffold's platform (`-testPlatform EditMode` or `PlayMode
 
 **Always:**
 
-- [ ] STEP 1: `behavioral-principles` loaded first; engine version compared numerically to `6000.3.x`, below-floor stopped rather than degraded
+- [ ] Step 1: behavioral-principles loaded
+- [ ] STEP 1: engine version compared numerically to `6000.3.x`, below-floor stopped rather than degraded
 - [ ] STEP 1: Test Framework presence, substitution, domain reload (from `EditorSettings.asset`), and project surfaces recorded in the Project shape line; anything unreadable carried as `unknown`
 - [ ] STEP 2: `.asmdef` layout read; presence or absence of a `noEngineReferences` rules assembly stated, and where absent, the extraction scoped to the P1-P3 targets
 - [ ] STEP 2: code under test, existing tests (found by content), and CI configuration read directly
-- [ ] Defects outside every deliverable listed under `Outside this deliverable`, not dropped
+- [ ] STEP 2: defects outside every deliverable listed under `Outside this deliverable`, not dropped
 
 **Strategy / Coverage:**
 

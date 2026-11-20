@@ -41,7 +41,7 @@ Use skill: `behavioral-principles` before anything else in this step.
 
 **Engine floor gate.** Read `ProjectSettings/ProjectVersion.txt` and compare `m_EditorVersion` numerically against the **Unity 6.3 LTS floor (`6000.3.x`)**. Below the floor, emit only `## Engine Gate` with the detected version and `Below floor - stopped`, and **STOP** - this is a detect-and-report boundary, not a degradation path. Do not emit guidance the project cannot compile. At or above the floor (`6000.3.x`, `6000.4.x`, and later) proceeds normally; the gate is a minimum, not an equality check. When `ProjectVersion.txt` is unreadable or absent, say so and ask for the editor version rather than assuming one.
 
-Then confirm from `Packages/manifest.json`, project settings, and the code. UI Toolkit ships in the engine, so the manifest cannot show it: the code (`UIDocument` vs `Canvas`) settles UI; no render-pipeline package means Built-in. A value the files cannot settle (the package is present but the assigned asset or the code path is not visible) is recorded as `unknown` with what was seen:
+Then confirm from `Packages/manifest.json`, project settings, and the code. UI Toolkit is a built-in module a default manifest lists whether or not any screen uses it, so the manifest cannot settle UI: the code (`UIDocument` vs `Canvas`) does; no render-pipeline package means Built-in. A value the files cannot settle (the package is present but the assigned asset or the code path is not visible) is recorded as `unknown` with what was seen:
 
 | Concern | Confirm | If it differs |
 | --- | --- | --- |
@@ -79,7 +79,7 @@ Ask before writing code, grouped so each cluster surfaces its own follow-ups. Sk
 12. Platform tiers shipping this feature (mobile primary; desktop secondary; WebGL tertiary)
 13. Locales, accessibility expectations beyond the defaults, and the declared audience (a children's or families audience changes which ads and analytics SDK modes are legal)
 
-Ask targeted questions for gaps. Do not guess. When the requester has explicitly waived interaction ("just build it", a non-interactive run), a stated default recorded in Open Assumptions replaces each question - the waiver must be explicit; silence is not one.
+Ask targeted questions for gaps - a request naming something the project does not have (a wrapper, an item, a screen) is one. Do not guess. When the requester has explicitly waived interaction ("just build it", a non-interactive run), a stated default recorded in Open Assumptions replaces each question - the waiver must be explicit; silence is not one.
 
 When questions are open, no waiver exists, and no answer can arrive in this run, stop after STEP 1: emit the report with Engine Gate and Project Surfaces filled, the numbered questions under `## Open Questions`, any blocking finding already known under `## Design Findings`, and `skipped - awaiting answers to Open Questions` in every other slot. No design is drafted and no file is written.
 
@@ -99,7 +99,7 @@ Present the plan:
 - **Server exchange** (when the feature calls one): which side is authoritative for each value, the conflict rule when they disagree, the offline behaviour, and how an installed older build survives this contract - the client consumes the contract rather than designing it, so a contract that must change, or an endpoint the backend does not have, is a finding routed to the owning service. Build the client against the contract you assume, and record that assumption in Open Assumptions
 - **Platform tiers and locales** in scope, with each tier's constraints on this feature's persistence, threading, and durability stated here rather than discovered later. A requested locale the composed atomics say not to ship unverified (an RTL script without verified shaping) is built behind a flag and named in Deviations
 
-Where the design deviates from this skill's defaults (a MonoBehaviour holding rule state, a ScriptableObject mutated at runtime, a DI container introduced), call out the deviation with its reason so the approver sees the choice rather than discovering it in review. The blocking assembly finding, the composed atomics' `Precondition:` lines, and the `unity-overengineering-review` result land in `## Design Findings`.
+Where the design deviates from this skill's defaults (a MonoBehaviour holding rule state, a ScriptableObject mutated at runtime, a DI container introduced), call out the deviation with its reason so the approver sees the choice rather than discovering it in review. The blocking assembly finding, a `Precondition:` line per existing defect a composed atomic raises that this build fixes (one the feature routes around is a standing condition), and the `unity-overengineering-review` result land in `## Design Findings`.
 
 Wait for approval. When interaction is explicitly waived, proceed without waiting: the report's design sections (Assemblies through Platform Tiers) are the presented plan, and every choice the approver would have ruled on lands in Open Assumptions.
 
@@ -131,11 +131,11 @@ Skip the UI Toolkit portion when STEP 1 detected uGUI, and say that it was skipp
 
 Run when the feature persists anything, touches a content bank, grants value, accepts external input, integrates a third-party SDK, or calls a server; skip and say so when it does none of these.
 
-Use skill: `unity-security-patterns` when the feature grants currency, an entitlement, or a reward, accepts a deep link, remote-config value, or downloaded content, or integrates an ads, analytics, or attribution SDK. Its authoring mode emits no severity; where no server can make a grant authoritative, the workflow itself writes that exposure, one sentence, into Accepted Exposure. Use skill: `unity-save-persistence` when the feature persists state: atomic write, corruption recovery, `schemaVersion` bump, and a migration step from the previous version where old data cannot load as-is - old saves exist on installed devices and must load in this build. The persisted state includes the generator state of a seeded rules core. An older build that meets a save this build wrote (a downgrade, a backup restore, a cloud sync from a newer device) refuses it with an explanation rather than loading it as if the fields matched. Use skill: `unity-content-data` for content banks: stable identifiers, import-time validation that fails the build, and a loading strategy sized to the bank.
+Use skill: `unity-security-patterns` when the feature grants currency, an entitlement, or a reward, accepts a deep link, remote-config value, or downloaded content, or integrates an ads, analytics, or attribution SDK. Its authoring mode emits no severity; where no server can make a grant authoritative, the workflow itself writes that exposure, one sentence, into Accepted Exposure. Use skill: `unity-save-persistence` when the feature persists state: atomic write, corruption recovery, `schemaVersion` bump, and a migration step from the previous version where old data cannot load as-is - old saves exist on installed devices and must load in this build. The persisted state includes the generator state of a seeded rules core. This build refuses a save whose `schemaVersion` is newer than its own (a downgrade, a backup restore, a cloud sync from a newer device) with an explanation rather than loading it as if the fields matched. Use skill: `unity-content-data` for content banks: stable identifiers, import-time validation that fails the build, and a loading strategy sized to the bank.
 
 Write the save on pause, not on quit - a mobile process is killed without a quit callback. Give every async surface the feature adds a timeout, a cancellation path, and a defined resume behaviour.
 
-**When the feature syncs with a server**, the exchange is built here to the STEP 2 decisions: the authoritative side per value, the merge applied when they disagree, a queue that survives a kill so an offline completion is not lost, and a retry that backs off rather than spinning. Merge logic is a rule - it belongs in the rules assembly with a test per conflict case, not in the networking class. The client never blocks a local grant on the round-trip landing; that is what makes the offline path work. Where an existing client path overwrites the same value from the server (a wallet mirror refreshed after a purchase), the merge says which write wins while a queued local grant is unacknowledged.
+**When the feature syncs with a server**, the exchange is built here to the STEP 2 decisions: the authoritative side per value, the merge applied when they disagree, a queue that survives a kill so an offline completion is not lost, and a retry that backs off rather than spinning. Merge logic is a rule - it belongs in the rules assembly with a test per conflict case, not in the networking class. Where the client is the authoritative side, a local grant never blocks on the round-trip landing; that is what makes the offline path work. Where an existing client path overwrites the same value from the server (a wallet mirror refreshed after a purchase), the merge says which write wins while a queued local grant is unacknowledged.
 
 ### STEP 7 - TESTS
 
@@ -168,7 +168,7 @@ The stop, skip, and caveat paths (below floor, unreadable version, uGUI, Built-i
 
 Every slot below is written. A step that did not run is written as `skipped - {reason}` rather than omitted; a run that stopped at STEP 1 follows the stop rule there, and a below-floor run emits only `## Engine Gate`. `## Open Questions` exists only in a run that stopped at STEP 1.
 
-Design Findings carries, as bullets: the blocking assembly finding; standing project conditions STEP 1 or a later step detected (PlayerPrefs as the primary store with its severity, content shipped via `Resources/`, a test asmdef without `UNITY_INCLUDE_TESTS`, a defect this feature routes around); `Precondition:` lines, written by this workflow in the atomics' authoring-mode form, one per existing defect the design depends on fixing; and the `unity-overengineering-review` result - each block as `[{label}] {anchor} - {Unnecessary or Missing because} - {Recommendation}`, each `Justified as-is:` line verbatim, and its `No <category> findings.` lines collapsed into one `Necessity: no findings in {categories}` line. These standing conditions stay here even when STEP 6 is skipped and the Store and Loading lines read `n/a`.
+Design Findings carries, as bullets: the blocking assembly finding; standing project conditions STEP 1 or a later step detected (PlayerPrefs as the primary store with its severity, content shipped via `Resources/`, a test asmdef without `UNITY_INCLUDE_TESTS`, a defect this feature routes around); `Precondition:` lines, written by this workflow in the atomics' authoring-mode form, one per defect in existing code the design builds on or would inherit that this build fixes (its file marked `(modified)`) - one the feature routes around is a standing condition instead; and the `unity-overengineering-review` result - each block as `[{label}] {anchor} - {Unnecessary or Missing because} - {Recommendation}`, each `Justified as-is:` line verbatim, and its `No <category> findings.` lines collapsed into one `Necessity: no findings in {categories}` line. These standing conditions stay here even when STEP 6 is skipped and the Store and Loading lines read `n/a`.
 
 ```markdown
 ## Engine Gate
@@ -231,7 +231,7 @@ Detected: {m_EditorVersion} | Floor: 6000.3.x | Result: {At or above floor | Bel
 
 ## Save Impact
 
-- Schema version: {old | none - unversioned legacy store} -> {new}
+- Schema version: {<old> -> <new> | none - unversioned legacy store -> <new> | unchanged - no save-shape change}
 
 - Migration: {step | none - bump only: added field with default | none - no save-shape change}
 
@@ -317,10 +317,6 @@ Detected: {m_EditorVersion} | Floor: 6000.3.x | Result: {At or above floor | Bel
 ## Avoid
 
 - Game rules written inside `Update` or any other lifecycle callback
-- A rules assembly without `"noEngineReferences": true`
-- `MonoBehaviour` on a class with no engine callback
-- ScriptableObjects used as mutable runtime state
-- `?.`, `??`, `??=`, `is null`, or `is not null` applied to a `UnityEngine.Object`
 - `GameObject.Find`, `FindAnyObjectByType`, `FindFirstObjectByType`, or `FindObjectsByType` inside logic
 - Mutating board state in place where undo or replay is required
 - Resolution loops with no bound
@@ -328,10 +324,7 @@ Detected: {m_EditorVersion} | Floor: 6000.3.x | Result: {At or above floor | Bel
 - `Q`/`Query` called per frame instead of cached at bind time
 - Colliders, rigidbodies, or trigger overlaps used to model a grid board
 - Colour as the only carrier of a game-relevant distinction
-- Hardcoded user-facing strings
-- A save-shape change with no schema version bump, or an old shape that cannot load with no migration
 - Saving in `OnApplicationQuit` on a mobile target
 - PlayMode tests for logic that the engine-free rules assembly could test in EditMode
-- Writing code before design approval
 - Proceeding with guidance on a below-floor engine version
 - Reporting a clean run without executing the STEP 8 commands

@@ -35,6 +35,8 @@ user-invocable: false
 ### String tables and keys
 
 ```csharp
+using UnityEngine.Localization;
+using UnityEngine.Localization.SmartFormat.PersistentVariables;
 // Bad - unlocalizable, and the string is duplicated across three screens
 scoreLabel.text = "Score: " + score;
 
@@ -47,7 +49,7 @@ scoreLabel.SetBinding("text", hudScore);
 
 Split tables by load unit, not by screen: a UI table, a gameplay table, and one table per content bank slice. Loading a single monolithic table means every locale's worst case is one large resident asset.
 
-Bind UI Toolkit text through the Localization package's data binding (`SetBinding("text", localizedString)`, Localization 1.5 on 2023.2+) rather than manual lookups: the binding waits for the table and re-resolves on every locale change.
+Bind UI Toolkit text through the Localization package's data binding (`SetBinding("text", localizedString)`, Localization 1.5 on Unity 6) rather than manual lookups: the binding waits for the table and re-resolves on every locale change.
 
 Localization tables load asynchronously. A manual lookup made before its table resolves shows the key or a blank, and one made once at startup never follows a locale change.
 
@@ -128,6 +130,7 @@ If RTL cannot be verified to a shippable standard, **do not ship the locale**. A
 ### Locale-aware formatting
 
 ```csharp
+using UnityEngine.Localization.Settings;
 // Bad - invariant or implicit culture; "1,234.5" is wrong in most of Europe
 label.text = avgScore.ToString("N1");          // thread culture, not the player's locale
 dateLabel.text = when.ToString("MM/dd/yyyy");
@@ -168,9 +171,9 @@ Correctness never keys off translated text: grade by answer id, not by comparing
 
 Two modes, chosen by what the request supplies.
 
-**Authoring mode** - the request asks for code or a design. Emit, in order: any `Precondition: {defect in existing code the design depends on fixing}` lines; the code or design; one-line notes after it, one per decision this skill governs; then any `Deferred:` lines. No finding blocks, no severity, no status line.
+**Authoring mode** - the request asks for code or a design. Emit, in order: any `Precondition: {defect in existing code the design depends on fixing}` lines; the code or design; one-line notes after it; then any `Deferred:` lines. No finding blocks, no severity, no status line. A `Precondition:` is a defect this skill's review mode would report, in code the design builds on or would inherit; any other existing defect is a `Deferred:` line when a sibling this file names owns it and no line otherwise, and missing input is stated in the design. Notes: one per place this skill's Rules or Patterns offer alternatives (a decision table, an either/or, a default with a stated exception) where the design took one, naming it and why - none for a rule simply followed.
 
-**Review mode** - the request supplies something to judge: source, a diff, an asset or setting, or a report of a symptom (a QA ticket, a crash or CI log, a verbal description). Emit, in order: the single-locale scope header when it applies, the finding blocks, any `Deferred:` lines, and - only when no block was emitted - the status line. Nothing else precedes the first block. A review requested with nothing to judge is still review mode.
+**Review mode** - the request supplies something to judge: source, a diff, an asset or setting, or a report of a symptom (a QA ticket, a crash or CI log, a verbal description). Emit, in order: the single-locale scope header when it applies, the finding blocks, any `Deferred:` lines, any `No finding:` lines, and - only when no block was emitted - the status line. Nothing else precedes the first block. A review requested with nothing to judge is still review mode.
 
 ```
 ### [{Critical | High | Medium | Low}] {anchor}
@@ -183,23 +186,23 @@ Two modes, chosen by what the request supplies.
 - Fix: {concrete change}
 ```
 
-The anchor is the first that applies: `file:line` when the source carries paths (a diff hunk by its new-file line); `Type.Member` when it arrived without paths; the asset path for an asset or setting; a short paraphrase of the reported symptom when nothing was read. `Code` is `not supplied` when nothing was read.
+The anchor is the first that applies: `file:line` when the source carries paths (a diff hunk by its new-file line; a read asset or settings file by its own line); `Type.Member` when it arrived without paths; the asset path for an asset or setting described rather than read, or for a file that should exist and does not; a short paraphrase of the reported symptom when nothing was read. `Code` is `not supplied` when nothing was read.
 
 `TableResolution` covers an entry missing from a shipped locale's table or text bound before the table resolves (a raw key or blank on screen, High), and a missing locale-change re-bind (stale text, Medium). `Shaping` covers any script rendered unshaped (Arabic, Devanagari, Thai); `RTL` covers direction, bidi, and mirroring.
 
 If the project ships a single locale and has no localization package installed (with the package installed, every category applies), the scope header is exactly `Single-locale project - i18n review limited to hardcoded-string and formatting findings.`, and only those two categories are reported (a concatenated sentence files as `HardcodedString`), at the bands below. Everything else in this format applies unchanged.
 
-**One block per defect** - one root cause with one fix. The same defect at several sites is one block: anchor the clearest site and list the others in `Impact`. One line carrying two defects with separate fixes is two blocks. A reported symptom gets one block per cause - among those this skill's Patterns name for it - that the evidence cannot rule out, most likely first, each `Fix` opening with the check that confirms or eliminates it.
+**One block per defect** - one root cause with one fix. The same defect at several sites is one block: anchor the clearest site and list the others in `Impact`. One line carrying two defects with separate fixes is two blocks. A reported symptom gets one block per cause - among those this skill's Patterns name for it - that the evidence cannot rule out, each `Fix` opening with the check that confirms or eliminates it. A reported symptom left with no block and no `Deferred:` line gets one line, `No finding: {symptom} - {what rules it out, or that it lies outside this skill}`.
 
 `Category` takes exactly one value. Where a defect fits two, take the one whose failure is worse and name the other in `Impact`; where it fits none, take the closest and name the real concern in `Impact`. A value in this enum is this skill's finding even where a sibling owns adjacent mechanics.
 
 Severity bands - Critical = a shipped locale is unusable (missing glyphs render as boxes, unshaped RTL or complex-script text, correctness keyed off translated text, culture-dependent formatting written to a save or wire format). High = a user-facing string untranslatable or wrong in a shipped locale (a hardcoded string on a player-visible surface, a concatenated sentence, a two-form plural in a multi-form language, text clipped by a fixed container). Medium = a locale-correctness gap on a secondary surface (a chrome element left unmirrored, a game board mirrored), an oversized font atlas, or a missing runtime locale-change re-bind. Low = a key naming or table organization nit. A defect no band names takes the band of the listed defect with the closest consequence, and `Impact` names that comparison.
 
-`Evidence: source` means the lines that decide the defect and its band were read; an absence is source when the whole file that would hold it was read, and a diff hunk is source for the lines it shows. `Evidence: inferred` means some were not - a symptom report, a diff summary naming only a path, or a read line whose band turns on something unseen (a declaration, a caller, whether an asset is referenced); state what was not seen. Inferred caps the header at High: a Critical-band defect is written `[High]` and its `Impact` ends with `Uncapped: Critical.` Evidence never raises a band.
+`Evidence: source` means the lines that decide the defect and its band were read - an unseen caller, callee, or file that could change neither leaves it `source`; an absence is source when the whole file that would hold it was read, and a diff hunk is source for the lines it shows. `Evidence: inferred` means some were not - a symptom report, a diff summary naming only a path, or a read line whose band turns on something unseen (a declaration, a caller, whether an asset is referenced); state what was not seen. Inferred caps the header at High: a Critical-band defect is written `[High]` and its `Impact` ends with `Uncapped: Critical.` Evidence never raises a band. A defect on a line a diff leaves unchanged is reported the same way; marking it as predating the change is the consuming workflow's.
 
-Order blocks by band, Critical first; a capped `[High]` block sorts before the other High blocks. Within a band, a root cause comes before the symptoms it produces, then the defect with the wider player impact; where neither separates two blocks, keep the order the input presents them in.
+Order blocks by band, Critical first; a capped `[High]` block sorts before the other High blocks. Within a band, a root cause comes before the symptoms it produces, and the candidate causes of one reported symptom go most likely first; otherwise keep the order the input presents them in.
 
-A defect owned by a sibling skill this file names is not emitted here. Write it after the findings as `Deferred: {defect} -> {owning skill}`, one line per defect. When a finding's fix needs a sibling's decision, emit the finding and add a `Deferred:` line for that part. In authoring mode the same line routes a design decision the sibling owns (`Deferred: font atlas memory budget -> unity-performance`). `Deferred:` lines may precede any status line; omit them when there are none.
+A defect owned by a sibling skill this file names is not emitted here. Write it after the findings as `Deferred: {defect} -> {owning skill}`, one line per defect. When a finding's fix needs a sibling's decision, emit the finding and add a `Deferred:` line for that part. In authoring mode the same line routes a design decision the sibling owns (`Deferred: font atlas memory budget -> unity-performance`). A defect found in the input, rather than reported as a symptom, that is neither this skill's nor a named sibling's gets no line. `Deferred:` lines may precede any status line; omit them when there are none.
 
 When no block was emitted, close with exactly one status line - the first row whose condition holds:
 
@@ -211,10 +214,6 @@ When no block was emitted, close with exactly one status line - the first row wh
 ## Avoid
 
 - User-facing strings literal in C#, UXML, prefabs, or ScriptableObjects
-- Keys that are the English text, or derived from screen position or array index
-- Sentences assembled from concatenated translated fragments
-- `count == 1` plural branching in C#
-- Format calls with no `CultureInfo`, or a hardcoded date/number pattern
 - Culture-dependent formatting written to save files, wire formats, or dictionary keys
 - One static atlas covering a full CJK font, shipped to every locale
 - Long font fallback chains resolving misses on a hot path

@@ -26,7 +26,7 @@ Client-side perf review naming the Unity idiom: managed allocation in the steady
 
 **Not for:** general review (`task-unity-review`), security (`task-unity-review-security`), pre-implementation design (`task-unity-implement`).
 
-**Out-of-lens defects are routed, never dropped.** Perceived slowness that is actually a missing loading state, an unhandled offline path, or a permanent spinner is not a perf finding, and neither is a correctness, security, or build-configuration defect the review reads along the way. Each becomes one `## Routed` line naming the workflow that owns it: `task-unity-review` for correctness (a `?.` on a `UnityEngine.Object`), build configuration, and over-engineering (a pool around a single instance, an unmotivated ECS proposal); `task-unity-review-security` for security (a committed keystore password, a client-side grant). A Routed line for code outside the change set ends with `(pre-existing)`. Standalone, each Routed line also becomes a `[Delegate]` Next Step.
+**Out-of-lens defects are routed, never dropped.** Perceived slowness that is actually a missing loading state, an unhandled offline path, or a permanent spinner is not a perf finding, and neither is a correctness, security, or build-configuration defect the review reads along the way. Each becomes one `## Routed` line naming the workflow that owns it: `task-unity-review` for correctness (a `?.` on a `UnityEngine.Object`), build configuration, and over-engineering (a pool around a single instance, an unmotivated ECS proposal); `task-unity-review-security` for security (a committed keystore password, a client-side grant). A Routed line for a path absent from the name-status (an asset whose `.meta` is listed counts as present) ends with `(pre-existing)`; one on an unchanged line of a changed file does not. Standalone, each Routed line also becomes a `[Delegate]` Next Step.
 
 ## Depth
 
@@ -55,7 +55,7 @@ Not review surface: `Library/`, `Temp/`, `obj/`, `Build/`, `Logs/`, generated `*
 
 Defaults to the current branch vs its base; `pr-<N>` reviews a locally fetched PR ref. `review-precondition-check` fails fast on a dirty working tree and on a trunk head - review compares committed code only; this workflow's own `review-perf-*.md` checkpoint at the repository root does not count as dirt.
 
-**Never modify the working tree.** Read-only git only: `git diff`, `git show`, `git grep`, `git log`, `git rev-parse`, `git ls-tree`. A file's content at the head is read with `git show <head_ref>:<path>` whenever the head is not the checked-out branch.
+**Never modify the working tree.** Git is read-only here: every command this workflow and the skills it loads run reads (`git diff`, `git show`, `git log`, `git grep`, `git rev-parse`, `git ls-tree` among them) and none changes a tracked file, what is staged, or a ref. The only file this workflow writes is its report checkpoint. A file's content at the head is read with `git show <head_ref>:<path>` whenever the head is not the checked-out branch.
 
 **Citations, every mode.** A `file:line` is the line number inside that file at the head - read it from the file (`git show <head_ref>:<path>`), or count from the `+<start>` of the hunk header `@@ -a,b +<start>,c @@` - never a line number of the diff output or of a prompt.
 
@@ -81,15 +81,15 @@ Record a uGUI project as out of scope for the UI step rather than reviewing it u
 
 Use skill: `review-precondition-check` with the invocation's target argument, any `--base`, and `report_type: review-perf`, so the handle's `report_path` is this lens's checkpoint and its `prior_checkpoint` that file's frontmatter (or `legacy`). Surface any fail-fast verbatim and stop.
 
-**Round gate.** Capture `base_sha` / `head_sha` via `git rev-parse` on the handle's refs and decide the round before reading any surface beyond `ProjectVersion.txt`: a valid `prior_checkpoint` whose `head_sha` and `base_sha` both equal the captured ones and whose `depth` covers the requested one (`deep` covers `standard`) -> print `No new commits since prior perf review.` and stop - no review, no report. Otherwise `round` = its `round` + 1 and `prior_head_sha` = its `head_sha`; no `prior_checkpoint`, or `legacy` (Step 11 overwrites the file) -> `round: 1`, no `prior_head_sha`. On round 2+, the Summary's Round line adds `base advanced since round <N>` when `base_sha` differs, or `same head; re-review at deeper depth` when only the depth changed.
+**Round gate.** Capture `base_sha` / `head_sha` via `git rev-parse` on the handle's refs and decide the round before reading any surface beyond `ProjectVersion.txt`: a valid `prior_checkpoint` whose `head_sha` and `base_sha` both equal the captured ones and whose `depth` covers the requested one (`deep` covers `standard`) -> print `No new commits since prior perf review.` and stop - no review, no report. Otherwise `round` = its `round` + 1 and `prior_head_sha` = its `head_sha`; no `prior_checkpoint`, or `legacy` (Step 11 overwrites the file) -> `round: 1`, no `prior_head_sha`. On round 2+, the Summary's Round line adds `base advanced since round <N-1>` when `base_sha` differs, or `same head; re-review at deeper depth` when only the depth changed.
 
 Then read once and reuse:
 
 - `git diff <base_ref>...<head_ref>` for the change body
-- `git diff --name-status <base_ref>...<head_ref>` for the file list
+- `git diff -M --name-status <base_ref>...<head_ref>` for the file list
 - `git log <base_ref>..<head_ref>` for the commit messages Step 10's intent test reads
 
-Restrict findings to the changed paths outside Excluded Surfaces, plus the unchanged code Step 4 follows them into. A binary asset git reports as `Binary files differ` is not diffed - its `.meta` carries the reviewable import settings.
+Restrict findings to the changed paths outside Excluded Surfaces, plus the unchanged code Step 4 follows them into. A binary asset - git prints a `Binary files ... differ` line for it - is not diffed - its `.meta` carries the reviewable import settings.
 
 **Skip entirely** when invoked as a subagent and the parent passed the refs plus the pre-read diff.
 
@@ -109,9 +109,9 @@ Cite real `file:line` or asset path. Open:
 - Scene-load and Addressables call sites, plus the entry scene
 - `Packages/manifest.json` for added packages, Build Profile assets, and build settings changed in `ProjectSettings/`
 
-If the diff is small but ripples into unchanged code - a new prefab mounting an existing `Update`-heavy component, or a new spawner calling an existing unpooled factory - read the unchanged file. The regression lives there.
+If the diff is small but ripples into unchanged code - a new prefab mounting an existing `Update`-heavy component, a new spawner calling an existing unpooled factory, or a sprite added to an atlas whose unchanged settings now cover it - read the unchanged file. The regression lives there.
 
-A perf defect found only in unchanged code that this change does not mount or call is not this review's finding: it goes to `## Unattributed` with what would attribute it.
+A perf defect found only in unchanged code - an unchanged line of a changed file included - that this change does not mount or call is not this review's finding: it goes to `## Unattributed` with what would attribute it.
 
 ### Step 5 - Allocation in the Frame Loop
 
@@ -142,7 +142,7 @@ void Update() { if (score != _shown) { _shown = score; label.text = $"Score: {sc
 - [ ] **Pooling on any repeated spawn path.** `Instantiate`/`Destroy` in a spawn loop or per-frame path hitches on wave start and produces destroy garbage. `UnityEngine.Pool.ObjectPool<T>` ships with the engine, so a hand-rolled pool needs a reason
 - [ ] **Pooled objects fully reset on get or release** - partial reset leaks state across reuse and is a correctness bug, not just a perf one
 - [ ] **Pool pre-warmed at load** rather than paying the first `Instantiate` mid-gameplay
-- [ ] **No pool around a single instance or a rarely-spawned object** - that is indirection for no measured gain; route it to `unity-overengineering-review`
+- [ ] **No pool around a single instance or a rarely-spawned object** - that is indirection for no measured gain; route it to `task-unity-review` (over-engineering)
 
 ### Step 7 - Draw Calls, Batching, and Overdraw
 
@@ -175,9 +175,9 @@ Use skill: `unity-build-release` when the diff touches build configuration, Buil
 - [ ] **`Resources` contents are eagerly indexed** in ways Addressables content is not; new content added to `Resources` is a load-time and memory finding
 - [ ] **Cold start measured on a real device from process start**, not from the editor's first frame
 - [ ] **Build-size delta attributed** to what this change added - a new package, an uncompressed asset set, or a texture import change
-- [ ] **ECS / DOTS / Jobs / Burst proposed only with a device profile naming that system as the bottleneck.** For casual 2D it is almost never warranted: the measured bottlenecks in these genres are GC, overdraw, and draw calls, none of which ECS fixes. Burst-compiling one profiled hot job is bounded and reversible; rearchitecting is not. An unmotivated ECS proposal in the diff routes to `unity-overengineering-review`
+- [ ] **ECS / DOTS / Jobs / Burst proposed only with a device profile naming that system as the bottleneck.** For casual 2D it is almost never warranted: the measured bottlenecks in these genres are GC, overdraw, and draw calls, none of which ECS fixes. Burst-compiling one profiled hot job is bounded and reversible; rearchitecting is not. An unmotivated ECS proposal in the diff routes to `task-unity-review` (over-engineering)
 
-The composed atomics end with `Deferred: {defect} -> {skill}` lines. One naming a skill this workflow loads resolves at that step; any other becomes a `## Routed` line naming the workflow that loads that skill (`task-unity-review` for `unity-ui-patterns`, `unity-architecture-patterns`, and `unity-overengineering-review`).
+The composed atomics emit `Deferred: {defect} -> {skill}` lines after their finding blocks. One naming a skill this workflow loads is assessed at the step that loads it, like any defect found there; any other becomes a `## Routed` line naming the workflow that loads that skill (`task-unity-review` for `unity-ui-patterns`, `unity-architecture-patterns`, and `unity-overengineering-review`).
 
 ### Step 10 - Evidence, Impact, and Intent
 
@@ -198,7 +198,7 @@ Label every finding's evidence. Never present an estimate as a measurement, and 
 | `unity-performance` | all | `Evidence`, `Owner`, `Verify` pass through; `Cost` becomes `Player-Visible Impact`, stated as the player experiences it with the figure kept | none |
 | `csharp-unity-patterns` | `HotPathAllocation`, `Boxing`, `StringAllocation`, `ClosureCapture`, `CollectionReuse`, `MaterialInstance` | `source` -> `estimated (no profile)`; `Impact` -> `Player-Visible Impact`; this workflow supplies `Owner` and `Verify` | `DestroyedObjectNullCheck`, `AsyncLifetime`, `NullableAnnotation`, `LanguageLevel` |
 | `unity-2d-rendering` | `Batching`, `AtlasLayout`, `ImportSettings`, `Overdraw`, `MaterialVariant`, `Tilemap` | same as above | `SortingOrder`, `SortingGroup`, `Lighting2D`, `CameraFit` |
-| `unity-build-release` | `BuildSize`, `Addressables` | same as above | every other category |
+| `unity-build-release` | `BuildSize`, `Addressables` | same as above, except that a size figure read from a build report is `measured (build report)` | every other category |
 
 The same defect raised by several atomics is one finding at the highest band among them. The `Uncapped: Critical.` marker is carried from whichever line the atomic put it on (`Cost` or `Impact`) into `Player-Visible Impact`.
 
@@ -217,7 +217,7 @@ The same defect raised by several atomics is one finding at the highest band amo
 
 **Subagent return.** A subagent run returns `## Findings` (with `No performance issues found.` and a `Frame budget:` line when empty), `## Routed` and `## Unattributed` when they have entries, and at `deep` the `## Device & Measurement Plan` - nothing else. No frontmatter, no Summary block, no Recommendations, no Next Steps: the parent owns those and cannot merge two of them. Project-shape values the parent already supplied are not echoed back; the frame budget the findings were graded against goes in the first finding's impact line.
 
-**Round 2+ reconcile (standalone).** Project the prior report (the body of the file at the handle's `report_path`, frontmatter excluded, every impact tier) into reconcile's parse shape: one `## High-Impact Findings` section with one `### [Label] file:line` heading per finding - the label from its `Intent:` line, the path of its `Location` line (for `<mount site> -> <defect body>`, the path the diff touched), then its `_(pre-existing)_` and `_(carried from round <N>)_` groups, each re-emitted on the heading as its own group, never merged - followed by its `Issue` line written as `Issue:`. Where the Location is an asset whose own path is absent from the name-status but whose `.meta` is present, the heading uses the `.meta` path, so reconcile sees the file as touched. Then Use skill: `review-prior-findings-reconcile` with that projection, the diff, the name-status, `head_sha`, `base_ref`, and `git ls-tree -r --name-only <head_sha>` as `head_files` when the name-status has a `D` entry. Its table, note line, and tally render as `## Prior Round Reconciliation`. A `Still open` or `Needs re-check` row this run did not re-derive publishes in its prior impact tier at its prior intent, keeping its `_(pre-existing)_` group, with `_(carried from round <N>)_` (`<N>` = the prior report's `round`) after the `Intent:` value; one this run re-derived publishes once, at this run's intent. Both get a Next Steps entry. A prior label outside `[Must]` / `[Recommend]` stays verbatim in the table and maps before publication: `[Blocker]`, `[High]`, `[Critical]` -> `[Must]`; anything else -> `[Recommend]`; `[Praise]` rows are never carried.
+**Round 2+ reconcile (standalone).** Project the prior report (the body of the file at the handle's `report_path`, frontmatter excluded, every impact tier) into reconcile's parse shape: one `## High-Impact Findings` section with one `### [Label] file:line` heading per finding - the label from its `Intent:` line, the path of its `Location` line (for `<mount site> -> <defect body>`, the path the diff touched), then its `_(pre-existing)_` and `_(carried from round <N>)_` groups, each re-emitted on the heading as its own group, never merged - followed by its `Issue` line written as `Issue:`. Where the Location is an asset whose own path is absent from the name-status but whose `.meta` is present, the heading uses the `.meta` path, so reconcile sees the file as touched. A path with no line takes `:1`: reconcile skips a heading without a `path:line` token. Then Use skill: `review-prior-findings-reconcile` with that projection, the diff, the name-status, `head_sha`, `base_ref`, and `git ls-tree -r --name-only <head_sha>` as `head_files` when the name-status has a `D` entry. Its table, note line, and tally render as `## Prior Round Reconciliation`. A `Still open` or `Needs re-check` row this run did not re-derive publishes in its prior impact tier at its prior intent, keeping its `_(pre-existing)_` group, with `_(carried from round <N>)_` (`<N>` = the prior report's `round`) after the `Intent:` value; one this run re-derived publishes once, at this run's intent. A row is re-derived when the same defect is among the findings this run's own review steps filed, whether or not its file changed; reconcile's smell check alone does not count, so a `Still open` row they did not file is carried. Both get a Next Steps entry. A prior label outside `[Must]` / `[Recommend]` stays verbatim in the table and maps before publication: `[Blocker]`, `[High]`, `[Critical]` -> `[Must]`; anything else -> `[Recommend]`; `[Praise]` rows are never carried.
 
 Use skill: `review-report-writer` with `report_type: review-perf`, `report_body` (the assembled body), `branch` (the handle's `head_short_name`), `base_ref` / `head_ref` as the handle emitted them, `base_sha` / `head_sha` from the Step 3 round gate, `mode: full`, `round` and (round 2+) `prior_head_sha` from the round gate, `scope: +perf`, `depth` as resolved from the Depth table, `stack: unity`, and `pr_url` when the request carried a PR/MR URL, else copied from `prior_checkpoint.pr_url` when present. Emit the report body in chat, then the writer's confirmation line.
 
@@ -235,7 +235,7 @@ A Summary field whose observed state matches no listed value is written as the c
 - **Measurement Basis:** {Profiler capture on <device>, development build | baseline capture before this change on <device> - <figure against budget> | partial capture - <which tools ran> | estimated from code (no capture supplied)}
 - **Platform Targets:** {list}
 - **Scope:** Client (Unity)
-- **Round:** {N}{; base advanced since round <N-1>}   {round 2+ only}
+- **Round:** {N}{; base advanced since round <N-1> | ; same head; re-review at deeper depth}   {round 2+ only}
 - **Overall:** {Clean | Issues Found - <count by impact>}
 - **Unattributed:** {see `## Unattributed` | none}
 
@@ -249,7 +249,7 @@ A Summary field whose observed state matches no listed value is written as the c
 - **Issue:** {name the Unity idiom: string interpolation per frame, 500 `Update` calls across the tile grid, `Instantiate` per shot with no pool, material cloned per tile, 3 stacked full-screen transparent layers, 2048 import for a 96px sprite, synchronous `LoadScene` on the level transition}
 - **Player-Visible Impact:** {what the player experiences: "a hitch every few seconds on the board", "wave start drops ~8 frames", "unplayable on a 3GB-RAM device", "3.2s freeze on level load"}
 - **Owner:** {CPU | GPU | GC | Memory | Load}
-- **Evidence:** {measured (<device>, <build type>) | estimated (no profile) | inferred (<what was not seen>)}
+- **Evidence:** {measured (<device>, <build type>) | measured (build report) | estimated (no profile) | inferred (<what was not seen>)}
 - **Intent:** {[Must] | [Recommend]} {_(carried from round <N>)_}
 - **Fix:** {concrete C#, import-setting, or asset change with code}
 - **Verify:** {what to re-measure: GC Alloc column, Frame Debugger batch count, Memory Profiler texture total, cold-start seconds}
@@ -291,7 +291,7 @@ A Summary field whose observed state matches no listed value is written as the c
 Rules for the template:
 
 - Omit an empty impact section; if all are omitted, write `No performance issues found.` under `## Findings`. Omit `## Routed` and `## Unattributed` when empty, with the Summary's Unattributed line reading `none`.
-- A finding's Location is a path. A symptom with no attributable path is an `## Unattributed` entry, never a finding. `<mount site> -> <defect body>` is used when the defect body and the change that mounts it are different files; the impact line says which one the diff touched. `_(pre-existing)_` follows a path absent from the name-status, and `_(carried from round <N>)_` a carried finding.
+- A finding's Location is a path. A symptom with no attributable path is an `## Unattributed` entry, never a finding. `<mount site> -> <defect body>` is used when the defect body and the change that mounts it are different files; the impact line says which one the diff touched. `_(pre-existing)_` follows a path absent from the name-status (an asset whose `.meta` is listed counts as present), and `_(carried from round <N>)_` a carried finding.
 - Owner is the dominant one; a second owner is named in `Player-Visible Impact`.
 - Next Steps are tagged `[Implement]` or `[Delegate]` and ordered Must > Recommend; within a band, the finding whose fix others depend on, or which subsumes another, goes first. The label restates the finding's `Intent:`. Every Next Steps entry carries exactly one label, `[Must]` or `[Recommend]`. Each `## Routed` line, and each Unattributed entry with a named next action, is a `[Delegate]` entry labelled `[Recommend]`. Omit Next Steps when there is nothing to act on.
 - Cite an asset finding at its asset path where it has no meaningful line; `file:line` is for source.
@@ -320,14 +320,6 @@ Rules for the template:
 - State-changing git from this workflow (checkout/merge/pull/rebase/fetch/stash) - the review reads history only
 - Writing a report when invoked as a subagent - the parent owns it
 - Writing a report at all when the change set touches only excluded surfaces
-- Citing an editor Play-mode timing, or a development-build number presented as the shipped number
-- Reporting cost without player-visible impact ("this allocates a lot" vs "1.4 KB/frame steady garbage, a visible hitch every few seconds")
 - Generic advice where a Unity idiom exists ("tick from an update manager", not "reduce work")
 - Raising findings against excluded surfaces, or on a `.meta` file rather than the asset it describes
-- Relying on incremental GC while the per-frame allocation stays in place
-- Recommending a pool for a single instance or a rarely-spawned object
-- Recommending `SetPropertyBlock` as the batch-safe tint fix on URP
-- Asserting a batching or compression behaviour without the Frame Debugger or the import settings to back it
-- Proposing ECS, DOTS, Jobs, or Burst with no device profile naming that system as the bottleneck
-- Filing a missing loading state, a permanent spinner, or an unhandled offline path as a perf finding
 - Optimizing without a measurement plan that would show the fix worked

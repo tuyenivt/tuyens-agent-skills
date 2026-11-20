@@ -168,9 +168,9 @@ Use development builds to locate cost and to reproduce logic bugs; confirm both 
 
 Two modes, chosen by what the request supplies.
 
-**Authoring mode** - the request asks for code or a design. Emit, in order: any `Precondition: {defect in existing code the design depends on fixing}` lines; the code or design; one-line notes after it, one per decision this skill governs; then any `Deferred:` lines. No finding blocks, no severity, no status line.
+**Authoring mode** - the request asks for code or a design. Emit, in order: any `Precondition: {defect in existing code the design depends on fixing}` lines; the code or design; one-line notes after it; then any `Deferred:` lines. No finding blocks, no severity, no status line. A `Precondition:` is a defect this skill's review mode would report, in code the design builds on or would inherit; any other existing defect is a `Deferred:` line when a sibling this file names owns it and no line otherwise, and missing input is stated in the design. Notes: one per place this skill's Rules or Patterns offer alternatives (a decision table, an either/or, a default with a stated exception) where the design took one, naming it and why - none for a rule simply followed.
 
-**Review mode** - the request supplies something to judge: source, a diff, a setting or build profile, a CI script, or a report of a symptom (a CI log, a device crash, a verbal description). Emit, in order: the finding blocks, any `Deferred:` lines, and - only when no block was emitted - the status line. Nothing else precedes the first block. A review requested with nothing to judge is still review mode.
+**Review mode** - the request supplies something to judge: source, a diff, a setting or build profile, a CI script, or a report of a symptom (a CI log, a device crash, a verbal description). Emit, in order: the finding blocks, any `Deferred:` lines, any `No finding:` lines, and - only when no block was emitted - the status line. Nothing else precedes the first block. A review requested with nothing to judge is still review mode.
 
 ```
 ### [{Critical | High | Medium | Low}] {anchor}
@@ -184,17 +184,17 @@ Two modes, chosen by what the request supplies.
 
 The anchor is the first that applies: `file:line` when the source carries paths (a diff hunk by its new-file line); `Type.Member` when it arrived without paths; the setting path or asset path for a setting or asset; the job and step for a CI finding; a short paraphrase of the reported symptom when nothing was read. A setting that lives in two files is anchored where the fix goes, with the other named in `Impact`.
 
-**One block per defect** - one root cause with one fix. The same defect at several sites is one block: anchor the clearest site and list the others in `Impact`. One line carrying two defects with separate fixes is two blocks. A reported symptom gets one block per cause - among those this skill's Patterns name for it - that the evidence cannot rule out, most likely first, each `Fix` opening with the check that confirms or eliminates it.
+**One block per defect** - one root cause with one fix. The same defect at several sites is one block: anchor the clearest site and list the others in `Impact`. One line carrying two defects with separate fixes is two blocks. A reported symptom gets one block per cause - among those this skill's Patterns name for it - that the evidence cannot rule out, each `Fix` opening with the check that confirms or eliminates it. A reported symptom left with no block and no `Deferred:` line gets one line, `No finding: {symptom} - {what rules it out, or that it lies outside this skill}`.
 
 `Category` takes exactly one value. Where a defect fits two, take the one whose failure is worse and name the other in `Impact`; where it fits none, take the closest and name the real concern in `Impact`. A value in this enum is this skill's finding even where a sibling owns adjacent mechanics.
 
 Severity bands - Critical = the shipped artifact is broken, or a change breaks already-installed players (a stripped reflection target, discarded addressables build state, a signing credential in the repo). High = a store rejection, a build CI cannot reproduce, a pipeline that can report success on a failed build, or a size or configuration defect on the primary target. Medium = a maintainability or size gap with a known workaround, or a CI licence seat not returned on failure. Low = a hygiene issue with no shipped consequence. A defect no band names takes the band of the listed defect with the closest consequence, and `Impact` names that comparison.
 
-`Evidence: source` means the lines that decide the defect and its band were read; a CI log is source for what it records (the flags passed, the result line) and inferred for the code behind it, and a diff hunk is source for the lines it shows. `Evidence: inferred` means some were not - a symptom report, a file named but not supplied, or a read line whose band turns on something unseen (the stripping level, which assets ship); state what was not seen. Inferred caps the header at High: a Critical-band defect is written `[High]` and its `Impact` ends with `Uncapped: Critical.` Evidence never raises a band.
+`Evidence: source` means the lines that decide the defect and its band were read - an unseen caller, callee, or file that could change neither leaves it `source`; a CI log is source for what it records (the flags passed, the result line) and inferred for the code behind it, and a diff hunk is source for the lines it shows. `Evidence: inferred` means some were not - a symptom report, a file named but not supplied, or a read line whose band turns on something unseen (the stripping level, which assets ship); state what was not seen. Inferred caps the header at High: a Critical-band defect is written `[High]` and its `Impact` ends with `Uncapped: Critical.` Evidence never raises a band. A defect on a line a diff leaves unchanged is reported the same way; marking it as predating the change is the consuming workflow's.
 
-Order blocks by band, Critical first; a capped `[High]` block sorts before the other High blocks. Within a band, a root cause comes before the symptoms it produces, then the defect with the wider player impact; where neither separates two blocks, keep the order the input presents them in.
+Order blocks by band, Critical first; a capped `[High]` block sorts before the other High blocks. Within a band, a root cause comes before the symptoms it produces, and the candidate causes of one reported symptom go most likely first; otherwise keep the order the input presents them in.
 
-A defect owned by a sibling skill this file names is not emitted here. Write it after the findings as `Deferred: {defect} -> {owning skill}`, one line per defect. When a finding's fix needs a sibling's decision, emit the finding and add a `Deferred:` line for that part. In authoring mode the same line routes a design decision the sibling owns (`Deferred: memory budget of remote content -> unity-performance`). `Deferred:` lines may precede any status line; omit them when there are none.
+A defect owned by a sibling skill this file names is not emitted here. Write it after the findings as `Deferred: {defect} -> {owning skill}`, one line per defect. When a finding's fix needs a sibling's decision, emit the finding and add a `Deferred:` line for that part. In authoring mode the same line routes a design decision the sibling owns (`Deferred: memory budget of remote content -> unity-performance`). A defect found in the input, rather than reported as a symptom, that is neither this skill's nor a named sibling's gets no line. `Deferred:` lines may precede any status line; omit them when there are none.
 
 When no block was emitted, close with exactly one status line - the first row whose condition holds:
 
@@ -205,18 +205,11 @@ When no block was emitted, close with exactly one status line - the first row wh
 
 ## Avoid
 
-- Reflection-based serialization with no `[Preserve]` or `link.xml` coverage
 - Raising the stripping level without re-smoke-testing save, IAP, ads, and analytics on a device build
-- Testing only in the editor or only in a development build before submission
-- Reporting a frame time from a development build as the shipped number
-- A universal APK where an app bundle is available
 - Manual Xcode project edits that the next build regenerates away
 - Serving Brotli or gzip WebGL builds without the matching server `Content-Encoding` header
 - Discarding the addressables build state from a shipped build
-- Shipping a remote catalog update that the installed build cannot load
 - `-batchmode` without `-quit`, or a build method that never checks `report.summary.result`
 - Licence activation with no matching return on the failure path
-- Keystores, certificates, or store API keys committed to the repo
-- Hand-incremented version codes
 - Guessing which asset is large instead of reading the build report
 - Asserting a store API level requirement or an Addressables API from memory instead of checking the current policy and package version

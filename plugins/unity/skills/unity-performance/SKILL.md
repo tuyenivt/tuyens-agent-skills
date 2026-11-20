@@ -64,6 +64,7 @@ Common per-frame allocation sources: string building and interpolation, LINQ, ca
 `Update` on a MonoBehaviour is invoked through native-to-managed interop per object per frame. That per-call overhead is small individually and material at hundreds or thousands of objects, before the body does any work.
 
 ```csharp
+using System.Collections.Generic;
 // Bad - 500 tiles each with an empty-most-frames Update
 public class Tile : MonoBehaviour { void Update() { if (_dirty) Refresh(); } }
 
@@ -81,6 +82,7 @@ An empty `Update`, `FixedUpdate`, or `LateUpdate` method still costs the interop
 ### Object pooling
 
 ```csharp
+using UnityEngine.Pool;
 // Bad - per-shot allocation plus Destroy garbage; hitches on wave start
 var b = Instantiate(bulletPrefab, pos, rot);
 Destroy(b.gameObject, 2f);
@@ -176,11 +178,11 @@ Element lifetime, UXML structure, and panel scaling belong to `unity-ui-patterns
 
 Two modes and one budget form, chosen by what the request supplies.
 
-**Authoring mode** - the request asks for code or a design. Emit, in order: any `Precondition: {defect in existing code the design depends on fixing}` lines; the code or design; one-line notes after it, one per decision this skill governs; then any `Deferred:` lines. No finding blocks, no severity, no status line.
+**Authoring mode** - the request asks for code or a design. Emit, in order: any `Precondition: {defect in existing code the design depends on fixing}` lines; the code or design; one-line notes after it; then any `Deferred:` lines. No finding blocks, no severity, no status line. A `Precondition:` is a defect this skill's review mode would report, in code the design builds on or would inherit; any other existing defect is a `Deferred:` line when a sibling this file names owns it and no line otherwise, and missing input is stated in the design. Notes: one per place this skill's Rules or Patterns offer alternatives (a decision table, an either/or, a default with a stated exception) where the design took one, naming it and why - none for a rule simply followed.
 
 **Budget form** - an implementation workflow asks for budgets before code exists. Emit the budget table at the end of this section, then any `Deferred:` lines.
 
-**Review mode** - the request supplies something to diagnose: source, a diff, a profile, an asset or setting, or a report of a symptom (a QA ticket, a stated measurement, a verbal description). Emit, in order: the finding blocks, any `Deferred:` lines, and - only when no block was emitted - the status line. Nothing else precedes the first block. A review requested with nothing to judge is still review mode.
+**Review mode** - the request supplies something to diagnose: source, a diff, a profile, an asset or setting, or a report of a symptom (a QA ticket, a stated measurement, a verbal description). Emit, in order: the finding blocks, any `Deferred:` lines, any `No finding:` lines, and - only when no block was emitted - the status line. Nothing else precedes the first block. A review requested with nothing to judge is still review mode.
 
 ```
 ### [{Critical | High | Medium | Low}] {anchor}
@@ -194,19 +196,19 @@ Two modes and one budget form, chosen by what the request supplies.
 - Verify: {what to re-measure - GC Alloc column, Frame Debugger batch count, Memory Profiler texture total, cold-start seconds}
 ```
 
-The anchor is the first that applies: `file:line` when the source carries paths (a diff hunk by its new-file line); `Type.Member` when it arrived without paths; the asset path for an asset or setting; a short paraphrase of the reported symptom when nothing was read. `Code` is `not supplied` when nothing was read.
+The anchor is the first that applies: `file:line` when the source carries paths (a diff hunk by its new-file line; a read asset or settings file by its own line); `Type.Member` when it arrived without paths; the asset path for an asset or setting described rather than read, or for a file that should exist and does not; a short paraphrase of the reported symptom when nothing was read. `Code` is `not supplied` when nothing was read.
 
-**One block per defect** - one root cause with one fix. The same defect at several sites is one block: anchor the clearest site and list the others in `Cost`. One line carrying two defects with separate fixes is two blocks. A reported symptom gets one block per cause - among those this skill's Patterns name for it - that the evidence cannot rule out, most likely first, each `Fix` opening with the check that confirms or eliminates it.
+**One block per defect** - one root cause with one fix. The same defect at several sites is one block: anchor the clearest site and list the others in `Cost`. One line carrying two defects with separate fixes is two blocks. A reported symptom gets one block per cause - among those this skill's Patterns name for it - that the evidence cannot rule out, most likely first, each `Fix` opening with the check that confirms or eliminates it. A reported symptom left with no block and no `Deferred:` line gets one line, `No finding: {symptom} - {what rules it out, or that it lies outside this skill}`.
 
 `Category` takes exactly one value. Where a defect fits two, take the one whose cost is larger and name the other in `Cost`; where it fits none, take the closest and name the real concern in `Cost`. A value in this enum is this skill's finding even where a sibling owns the mechanics behind it.
 
 Severity bands - Critical = sustained missed frame budget, unbounded memory growth, or an OOM-risk load on the target device tier. High = a measurable regression on a primary gameplay path. Medium = cost on a rare path or only at unlikely content sizes. Low = a cheap win with no observed symptom. A defect no band names takes the band of the listed defect with the closest consequence, and `Cost` names that comparison.
 
-**Evidence.** `measured (device, build)` requires a capture on a physical target device - a development-build Profiler capture to locate cost, or a release-build figure (frame time, memory total, cold start) to confirm it; name the device and build type. An editor capture, or a figure someone states without device and build, is `estimated (no profile)` even when no source was supplied, and `Cost` cites it as stated ("2.1 KB/frame per the reporter's editor capture"). `inferred` applies when the block rests on a symptom report or a stated fact rather than source, and wins when neither a profile nor source was supplied; state what was not seen. Quantities computed from source or asset settings (object counts, call sites, stacked layers, texture dimensions x format) are citable under any evidence level, stated as computed; a runtime timing or total nobody measured is never written, and with no quantity at all `Cost` names the unit that would be measured. `estimated` and `inferred` both cap the header at High: a Critical-band defect is written `[High]` and its `Cost` ends with `Uncapped: Critical.` Evidence never raises a band.
+**Evidence.** `measured (device, build)` requires a capture on a physical target device - a development-build Profiler capture to locate cost, or a release-build figure (frame time, memory total, cold start) to confirm it; name the device and build type. An editor capture, or a figure someone states without device and build, is `estimated (no profile)` even when no source was supplied, and `Cost` cites it as stated ("2.1 KB/frame per the reporter's editor capture"). `inferred` applies when the block rests on a symptom report or a stated fact rather than source, and wins when neither a profile nor source was supplied; state what was not seen. Quantities computed from source or asset settings (object counts, call sites, stacked layers, texture dimensions x format) are citable under any evidence level, stated as computed; a runtime timing or total nobody measured is never written, and with no quantity at all `Cost` names the unit that would be measured. `estimated` and `inferred` both cap the header at High: a Critical-band defect is written `[High]` and its `Cost` ends with `Uncapped: Critical.` Evidence never raises a band. A defect on a line a diff leaves unchanged is reported the same way; marking it as predating the change is the consuming workflow's.
 
 Order blocks by band, Critical first; a capped `[High]` block sorts before the other High blocks. Within a band, a root cause comes before the symptoms it produces, then the defect with the larger cost; where neither separates two blocks, keep the order the input presents them in.
 
-A defect owned by a sibling skill this file names is not emitted here. Write it after the findings as `Deferred: {defect} -> {owning skill}`, one line per defect. When a finding's fix needs a sibling's decision, emit the finding and add a `Deferred:` line for that part. In authoring mode and the budget form the same line routes a design decision the sibling owns (`Deferred: atlas grouping for the batching fix -> unity-2d-rendering`). `Deferred:` lines may precede any status line; omit them when there are none.
+A defect owned by a sibling skill this file names is not emitted here. Write it after the findings as `Deferred: {defect} -> {owning skill}`, one line per defect. When a finding's fix needs a sibling's decision, emit the finding and add a `Deferred:` line for that part. In authoring mode and the budget form the same line routes a design decision the sibling owns (`Deferred: atlas grouping for the batching fix -> unity-2d-rendering`). A defect found in the input, rather than reported as a symptom, that is neither this skill's nor a named sibling's gets no line. `Deferred:` lines may precede any status line; omit them when there are none.
 
 When no block was emitted, close with exactly one status line - the first row whose condition holds:
 
@@ -230,9 +232,6 @@ The budget table has one row per surface the feature adds, and covers every `Own
 
 ## Avoid
 
-- Timing in the editor, or on a non-target device, and calling it a measurement
-- Reporting a number from a development build as the shipped number
-- "Optimizing" without naming which of CPU, GPU, GC, Memory, or Load was over budget
 - Relying on incremental GC while the per-frame allocation stays
 - Empty `Update`/`FixedUpdate`/`LateUpdate` bodies left on many objects
 - `Instantiate`/`Destroy` in a spawn loop, or a pool whose objects are not fully reset on reuse

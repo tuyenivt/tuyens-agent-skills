@@ -81,7 +81,7 @@ Not review surface: `Library/`, `Temp/`, `obj/`, `Build/`, `Logs/`, generated `*
 
 Defaults to the current branch vs its base; `pr-<N>` reviews a locally fetched PR ref. `review-precondition-check` fails fast on a dirty working tree and on a trunk head - review compares committed code only; this workflow's own `review-security-*.md` checkpoint at the repository root does not count as dirt.
 
-**Never modify the working tree.** Read via `git diff`, `git show`, and `git log -p` only. A file's content at the head is read with `git show <head_ref>:<path>` whenever the head is not the checked-out branch.
+**Never modify the working tree.** Git is read-only here: every command this workflow and the skills it loads run reads (`git diff`, `git show`, `git log`, `git grep`, `git rev-parse`, `git ls-tree` among them) and none changes a tracked file, what is staged, or a ref. The only file this workflow writes is its report checkpoint. A file's content at the head is read with `git show <head_ref>:<path>` whenever the head is not the checked-out branch.
 
 **Citations, every mode.** A `file:line` is the line number inside that file at the head - read it from the file (`git show <head_ref>:<path>`), or count from the `+<start>` of the hunk header `@@ -a,b +<start>,c @@` - never a line number of the diff output or of a prompt.
 
@@ -99,7 +99,7 @@ Accept the engine and project shape from the parent when invoked as a subagent. 
 
 **Engine floor is Unity 6.3 LTS (`6000.3.x`).** Compare numerically. Below the floor, state the mismatch and stop; at or above it (`6000.3.x`, `6000.4.x`, and later) proceed. If `ProjectVersion.txt` is unreadable, say so and proceed with version-independent findings only.
 
-Then, after Step 3's round gate has passed and in every invocation mode, record the security shape from the head (a parent supplies scripting backend, persistence, and platform targets; it does not gather the rest): scripting backend (`ProjectSettings/ProjectSettings.asset`, or `unknown`), **server presence and kind** (Server Presence table), **the declared audience** (general 13+ / children under 13 / mixed, from the store listing, README, or a families or Kids Category declaration), monetization surfaces present (IAP, rewarded ads, mediation), save store and format, third-party SDKs and their versions (`Packages/manifest.json`, `Packages/packages-lock.json`, vendor folders, and the External Dependency Manager `*Dependencies.xml` files that pin native SDK versions), deep-link and remote-config mechanisms, and platform targets.
+Then - standalone, once Step 3's round gate has passed; as a subagent, at once, since Step 3 is skipped - record the security shape from the head (a parent supplies scripting backend, persistence, and platform targets; it does not gather the rest): scripting backend (`ProjectSettings/ProjectSettings.asset`, or `unknown`), **server presence and kind** (Server Presence table), **the declared audience** (general 13+ / children under 13 / mixed, from the store listing, README, or a families or Kids Category declaration), monetization surfaces present (IAP, rewarded ads, mediation), save store and format, third-party SDKs and their versions (`Packages/manifest.json`, `Packages/packages-lock.json`, vendor folders, and the External Dependency Manager `*Dependencies.xml` files that pin native SDK versions), deep-link and remote-config mechanisms, and platform targets.
 
 **Audience is recorded before any finding is graded.** A children's-audience declaration changes what is legal: COPPA requires verifiable parental consent before personal information is collected, Google Play Families forbids personalized ads and transmitting device identifiers from children, and Apple's Kids Category bars third-party advertising and analytics outside narrow exceptions. A finding graded before the audience is known is graded wrong.
 
@@ -114,9 +114,9 @@ Use skill: `review-precondition-check` with the invocation's target argument, an
 Then read once and reuse:
 
 - `git diff <base_ref>...<head_ref>` for the change body
-- `git diff --name-status <base_ref>...<head_ref>` for the file list
+- `git diff -M --name-status <base_ref>...<head_ref>` for the file list
 
-The changed paths outside Excluded Surfaces are the review surface; Step 4's reads beyond them follow the out-of-diff rule there. A binary asset git reports as `Binary files differ` is not diffed - its `.meta` carries the reviewable settings.
+The changed paths outside Excluded Surfaces are the review surface; Step 4's reads beyond them follow the out-of-diff rule there. A binary asset - git prints a `Binary files ... differ` line for it - is not diffed - its `.meta` carries the reviewable settings.
 
 **Skip entirely** when invoked as a subagent and the parent passed the refs plus the pre-read diff.
 
@@ -136,10 +136,11 @@ Cite real `file:line` or asset path. Open:
 - The Android manifest under `Assets/Plugins/Android` - permissions, exported components, registered schemes - and, for iOS, the Player Settings usage descriptions any `[PostProcessBuild]` / `IPostprocessBuildWithReport` script that edits `Info.plist` (the ATT usage string), and the app's `PrivacyInfo.xcprivacy` (placed under `Assets/Plugins` or added by such a script)
 - CI configuration for signing credentials and store API keys
 - ScriptableObject `.asset` files added or changed, for embedded keys and endpoints
+- With a build available, the merged Android manifest (permissions and components SDK plugins contribute) and the release build configuration; without one, each is a `## Limitations` line
 
 **Removed controls are findings.** When the diff drops a validation call, an integrity check, a consent gate, or a server round-trip, read the prior revision (`git log -p`) - the blame trail is authoritative. A removal is evidence of insecure design even when each line looks small, and the stated rationale ("we will add it back", "it broke the test build") is not a compensating control.
 
-**Out-of-diff defects.** A defect read in a file the change set does not touch is filed only when it is Critical or High, or when this change makes it newly reachable; its Location carries `_(pre-existing)_`, plus `_(newly reachable via <file:line>)_` as its own group when that is the filing reason. Only a path absent from the name-status takes the annotation - an unchanged line inside a changed file takes none. A lesser one is a line in `## Reviewed, Not Filed` with the reason. Either way it is never dropped.
+**Out-of-diff defects.** A defect read in a file the change set does not touch is filed only when it is Critical or High, or when this change makes it newly reachable; its Location carries `_(pre-existing)_`, plus `_(newly reachable via <file:line>)_` as its own group when that is the filing reason. Only a path absent from the name-status takes the annotation - an unchanged line inside a changed file takes none and is filed like any other finding. A lesser one is a line in `## Reviewed, Not Filed` with the reason. Either way it is never dropped.
 
 ### Step 5 - Asset Triage
 
@@ -164,7 +165,7 @@ Use skill: `unity-security-patterns` for the canonical grant-boundary patterns.
 
 **The rewarded-ad grant is the casual-game exploit.** The client tells itself the ad finished, and the reward lands.
 
-- [ ] **A rewarded-ad reward is granted by the network's server-side verification callback**, not by the client's ad-closed event. The client event is a UI hint that triggers a refresh of state it does not compute. A client-side timer or duration check is not verification. The server verifies the callback's signature, refuses a repeated callback `transaction_id`, and credits the user id bound in the verification's custom data
+- [ ] **A rewarded-ad reward is granted by the network's server-side verification callback**, not by the client's ad-closed event. The client event is a UI hint that triggers a refresh of state it does not compute. A client-side timer or duration check is not verification. The server verifies the callback's signature, refuses a repeated callback `transaction_id`, and credits the user id the callback carries (AdMob's `user_id`, set through the SDK's server-side verification options)
 - [ ] **IAP entitlements are granted on a transaction the server verified with the store** - the App Store Server API or the signed transaction (StoreKit 2, which Unity IAP 5.x uses), the Google Play Developer API purchase token. Local validation raises the bar against casual tampering, but the validating code and its keys ship inside the binary the attacker controls
 - [ ] **Each transaction id is recorded server-side and a duplicate grant is refused** - a replayed receipt or purchase token grants nothing twice
 - [ ] **A transaction is not acknowledged or consumed until the entitlement is durably recorded** - acknowledging first is how a player pays and receives nothing. The purchase stays pending until the server records the grant: in Unity IAP 4.x `ProcessPurchase` returns `Pending` and `ConfirmPendingPurchase` runs after; in 5.x the order arrives in `OnPurchasePending` and `ConfirmPurchase` runs after. Read the installed version from `Packages/manifest.json`
@@ -192,6 +193,8 @@ Use skill: `unity-save-persistence` when the finding touches save format or stor
 - [ ] **IL2CPP is cost, not protection.** It makes decompilation meaningfully harder than Mono's near-source IL; strings, resources, and asset bundles stay readable and IL2CPP metadata tooling exists. A finding whose proposed fix is "we use IL2CPP" is not fixed
 - [ ] **Tokens that must exist on-device sit behind a platform keychain plugin**, with the rooted-device caveat stated; the durable fix is a short-lived server-issued token, not a long-lived embedded key
 - [ ] **Signing credentials, keystores, and store API keys live in CI secrets** - never in the repo, never in `ProjectSettings`
+
+The composed atomics emit `Deferred: {defect} -> {skill}` lines after their finding blocks. One naming a skill this workflow loads is assessed at the step that loads it, like any defect found there (a committed signing or store credential, here, through `unity-build-release`); any other is a `## Reviewed, Not Filed` line naming the workflow that loads that skill.
 
 ### Step 8 - Untrusted External Input
 
@@ -230,9 +233,9 @@ This step owns whether the collection is legal and whether the SDK respects the 
 
 ### Step 10 - Write Report
 
-**Subagent return.** A subagent run returns `## Asset Triage`, `## Findings`, `## Reviewed, Not Filed`, `## Limitations`, and `## Lens Context` (two bullets, `- **Server:** {Summary value}` and `- **Audience:** {Summary value}`) - nothing else. No frontmatter, no Summary block, no Recommendations, no Next Steps: the parent owns those and derives the `[Delegate]` entries from each finding's Control type. Where the no-server boundary applies, each affected finding's Control type reads `accepted exposure (no server or managed backend)`.
+**Subagent return.** A subagent run returns `## Asset Triage`, `## Findings`, `## Reviewed, Not Filed` and `## Limitations` (each under the template's omission rule), and `## Lens Context` (two bullets, `- **Server:** {Summary value}` and `- **Audience:** {Summary value}`) - nothing else. No frontmatter, no Summary block, no Recommendations, no Next Steps: the parent owns those and derives the `[Delegate]` entries from each finding's Control type. Where the no-server boundary applies, each affected finding's Control type reads `accepted exposure (no server or managed backend)`.
 
-**Round 2+ reconcile (standalone).** Project the prior report (the body of the file at the handle's `report_path`, frontmatter excluded, every severity section) into reconcile's parse shape: one `## High-Impact Findings` section with one `### [Label] file:line` heading per finding - the label its severity section maps to (Critical / High -> `[Must]`, Medium / Low -> `[Recommend]`), the first `file:line` or asset path of its `Location` line, then its `_(pre-existing)_` and `_(carried from round <N>)_` groups, each re-emitted on the heading as its own group, never merged - followed by its `Issue` line written as `Issue:`. Then Use skill: `review-prior-findings-reconcile` with that projection, the diff, the name-status, `head_sha`, `base_ref`, and `git ls-tree -r --name-only <head_sha>` as `head_files` when the name-status has a `D` entry. Its table, note line, and tally render as `## Prior Round Reconciliation`. A `Still open` or `Needs re-check` row this run did not re-derive publishes in its prior severity section with `_(carried from round <N>)_` (`<N>` = the prior report's `round`) on its `Location` line, replacing any earlier carried group and keeping its `_(pre-existing)_` group; one this run re-derived publishes once, at this run's severity. Both get a Next Steps entry. `[Praise]` rows are never carried.
+**Round 2+ reconcile (standalone).** Project the prior report (the body of the file at the handle's `report_path`, frontmatter excluded, every severity section) into reconcile's parse shape: one `## High-Impact Findings` section with one `### [Label] file:line` heading per finding - the label its severity section maps to (Critical / High -> `[Must]`, Medium / Low -> `[Recommend]`), the first `file:line` or asset path of its `Location` line (a path with no line takes `:1`: reconcile skips a heading without a `path:line` token), then its `_(pre-existing)_` and `_(carried from round <N>)_` groups, each re-emitted on the heading as its own group, never merged - followed by its `Issue` line written as `Issue:`. Then Use skill: `review-prior-findings-reconcile` with that projection, the diff, the name-status, `head_sha`, `base_ref`, and `git ls-tree -r --name-only <head_sha>` as `head_files` when the name-status has a `D` entry. Its table, note line, and tally render as `## Prior Round Reconciliation`. A `Still open` or `Needs re-check` row this run did not re-derive publishes in its prior severity section with `_(carried from round <N>)_` (`<N>` = the prior report's `round`) on its `Location` line, replacing any earlier carried group and keeping its `_(pre-existing)_` group; one this run re-derived publishes once, at this run's severity. A row is re-derived when the same defect is among the findings this run's own review steps filed, whether or not its file changed; reconcile's smell check alone does not count, so a `Still open` row they did not file is carried. Both get a Next Steps entry. `[Praise]` rows are never carried.
 
 Use skill: `review-report-writer` with `report_type: review-security`, `report_body` (the assembled body), `branch` (the handle's `head_short_name`), `base_ref` / `head_ref` as the handle emitted them, `base_sha` / `head_sha` from the Step 3 round gate, `mode: full`, `round` and (round 2+) `prior_head_sha` from the round gate, `scope: +sec`, `depth: deep`, `stack: unity`, and `pr_url` when the request carried a PR/MR URL, else copied from `prior_checkpoint.pr_url` when present. Emit the report body in chat, then the writer's confirmation line.
 
@@ -302,7 +305,7 @@ A Summary field whose observed state matches no listed value is written as the c
 
 ## Reviewed, Not Filed
 
-- {path - why it produced no finding, or the out-of-diff defect below the filing bar}
+- {path - why it produced no finding, the out-of-diff defect below the filing bar, or a defect routed `-> <owning workflow>`}
 
 ## Limitations
 
@@ -346,10 +349,10 @@ Rules for the template:
 - [ ] Step 4: security surface read directly (grant paths, save call sites, SDK init order, edges, `ProjectSettings/`, Android manifest, iOS post-process scripts, CI, changed `.asset` files); prior revision consulted wherever a control was removed; out-of-diff defects filed with `_(pre-existing)_` or listed under Reviewed, Not Filed
 - [ ] Step 5: asset triage produced one verdict per row; triage verdicts not duplicated as standalone findings
 - [ ] Step 6: `unity-security-patterns` consulted; ad-grant boundary, IAP server verification, transaction-id replay refusal, acknowledgement ordering, leaderboard authority, and shipped debug grant paths checked
-- [ ] Step 7: `unity-save-persistence` and `unity-build-release` consulted where relevant; save authority, integrity-check limits stated, `PlayerPrefs` misuse, no shipped secret, IL2CPP framed as cost, CI credential placement
+- [ ] Step 7: `unity-save-persistence` and `unity-build-release` consulted where relevant; save authority, integrity-check limits stated, `PlayerPrefs` misuse, no shipped secret, IL2CPP framed as cost, CI credential placement; atomic `Deferred:` lines resolved or listed under Reviewed, Not Filed
 - [ ] Step 8: every edge in the diff triaged as untrusted input - deep links, remote config (rejected for the default, not clamped), downloaded content, server responses, transport and pinning, device-clock conflict resolution, exported components and permissions
 - [ ] Step 9: SDK collection profile, consent gating init and withdrawal, ATT, privacy manifests, consent regions and TCF, children's-audience rules, store declaration match, and PII checked
-- [ ] Step 10: standalone: on round 2+, prior findings projected with their annotation groups and reconciled, unresolved rows carried; report written via `review-report-writer` with every required field (`report_type`, `branch`, both refs, both SHAs, `mode: full`, `round`, `prior_head_sha` on round 2+, `scope: +sec`, `depth: deep`, `stack: unity`); confirmation line printed; subagent: the five sections returned, citations are head-file lines, no file written
+- [ ] Step 10: standalone: on round 2+, prior findings projected with their annotation groups and reconciled, unresolved rows carried; report written via `review-report-writer` with every required field (`report_type`, `branch`, both refs, both SHAs, `mode: full`, `round`, `prior_head_sha` on round 2+, `scope: +sec`, `depth: deep`, `stack: unity`); confirmation line printed; subagent: the subagent sections returned, citations are head-file lines, no file written
 - [ ] Excluded surfaces (including vendor SDK folders) raised no findings; SDK *integration, version, and init order* still reviewed; `.meta` defects cited at the asset; scenes, prefabs, and `.asset` files treated as reviewable
 - [ ] Severity rubric (extending `unity-security-patterns`' bands) applied consistently, with the secret test for keys; combined-finding rule applied where two defects compose on one path
 - [ ] Every finding carries a concrete attack (or the compliance form), an impact, and a Control type; a removed control also carries `Regression of:`
@@ -372,14 +375,5 @@ Rules for the template:
 - Skipping an asset-triage row - state `no signal in diff` rather than leaving it blank
 - Raising findings against `Library/`, `Temp/`, `obj/`, `Build/`, generated `*.csproj` / `*.sln`, or third-party SDK sources - while still reviewing their integration and init order
 - Raising a finding on a `.meta` file rather than the asset it describes
-- Granting currency, items, or entitlements on a client-side callback
-- Treating a client-side rewarded-ad completion event, or a timer around it, as proof of a view
-- Local-only IAP validation for anything of value
-- Any secret, API key, keystore, or signing key shipped inside a build or committed to the repo
-- `PlayerPrefs` for tokens, entitlements, or currency
-- Presenting IL2CPP, stripping, obfuscation, or a hash check as protection rather than cost
-- Deep-link, remote-config, or downloaded values used without validation
-- An ads or analytics SDK initialized before consent is resolved
-- Personalized ads in a children's-audience game, or third-party ads or analytics in a Kids Category app
 - Filing a tamperable cosmetic single-player value at the same tier as a monetized one
 - Reviewing the server's authentication or API contract here - it belongs to the owning service

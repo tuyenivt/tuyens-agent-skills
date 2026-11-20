@@ -9,7 +9,7 @@ user-invocable: false
 
 # Unity Security Patterns
 
-> This skill owns **what an attacker or a hostile client can do**. Save file format and migration belong to `unity-save-persistence`; stripping and signing mechanics belong to `unity-build-release`.
+> This skill owns **what an attacker or a hostile client can do**. Save file format and migration belong to `unity-save-persistence`; stripping, signing mechanics, and signing or store credentials committed to the repo or `ProjectSettings` belong to `unity-build-release`.
 
 ## When to Use
 
@@ -40,7 +40,7 @@ user-invocable: false
 | Currency / progress | Save-file edit, memory edit | Server authority when monetized; integrity check when not |
 | Leaderboard score | Forged submission | Server validation or server-side simulation |
 | Cosmetic-only progress | Low - the player cheats themselves | Integrity check at most; do not over-engineer |
-| API keys / secrets | Extraction from the binary | Do not ship them; proxy through a server |
+| Secrets (keys that authorize server-side actions) | Extraction from the binary | Do not ship them; proxy through a server |
 
 The right control depends on who is harmed. A single-player 2048 high score does not need what a rewarded-ad grant needs.
 
@@ -61,6 +61,7 @@ Ad networks provide a **server-side verification callback** (server-to-server) f
 ### IAP receipt validation
 
 ```csharp
+using UnityEngine.Purchasing;
 // Bad - grants the item because the client-side purchase handler ran
 public void OnPurchaseComplete(Product p) { inventory.Grant(p.definition.id); }
 
@@ -124,9 +125,9 @@ Store and legal requirements that touch the build: the ATT prompt before trackin
 
 Two modes, chosen by what the request supplies.
 
-**Authoring mode** - the request asks for code or a design. Emit, in order: any `Precondition: {defect in existing code the design depends on fixing}` lines; the code or design; one-line notes after it, one per decision this skill governs; then any `Deferred:` lines. No finding blocks, no severity, no status line.
+**Authoring mode** - the request asks for code or a design. Emit, in order: any `Precondition: {defect in existing code the design depends on fixing}` lines; the code or design; one-line notes after it; then any `Deferred:` lines. No finding blocks, no severity, no status line. A `Precondition:` is a defect this skill's review mode would report, in code the design builds on or would inherit; any other existing defect is a `Deferred:` line when a sibling this file names owns it and no line otherwise, and missing input is stated in the design. Notes: one per place this skill's Rules or Patterns offer alternatives (a decision table, an either/or, a default with a stated exception) where the design took one, naming it and why - none for a rule simply followed.
 
-**Review mode** - the request supplies something to judge: source, a diff, an asset or setting, or a report of a symptom (a QA ticket, a crash or CI log, a verbal description). Emit, in order: the no-server line when it applies, the finding blocks, any `Deferred:` lines, and - only when no block was emitted - the status line. Nothing else precedes the first block. A review requested with nothing to judge is still review mode.
+**Review mode** - the request supplies something to judge: source, a diff, an asset or setting, or a report of a symptom (a QA ticket, a crash or CI log, a verbal description). Emit, in order: the no-server line when it applies, the finding blocks, any `Deferred:` lines, any `No finding:` lines, and - only when no block was emitted - the status line. Nothing else precedes the first block. A review requested with nothing to judge is still review mode.
 
 ```
 ### [{Critical | High | Medium | Low}] {anchor}
@@ -139,21 +140,23 @@ Two modes, chosen by what the request supplies.
 - Fix: {concrete change, naming whether it is server authority or cost-raising}
 ```
 
-The anchor is the first that applies: `file:line` when the source carries paths (a diff hunk by its new-file line); `Type.Member` when it arrived without paths; the asset path for an asset or setting; a short paraphrase of the reported symptom when nothing was read. `Code` is `not supplied` when nothing was read.
+The anchor is the first that applies: `file:line` when the source carries paths (a diff hunk by its new-file line; a read asset or settings file by its own line); `Type.Member` when it arrived without paths; the asset path for an asset or setting described rather than read, or for a file that should exist and does not; a short paraphrase of the reported symptom when nothing was read. `Code` is `not supplied` when nothing was read.
 
-**One block per defect** - one root cause with one fix. The same defect at several sites is one block: anchor the clearest site and list the others in `Impact`. One line carrying two defects with separate fixes is two blocks. A reported symptom gets one block per cause - among those this skill's Patterns name for it - that the evidence cannot rule out, most likely first, each `Fix` opening with the check that confirms or eliminates it.
+`SDKDataFlow` covers what an SDK collects and when it starts (initialized before consent resolves, an undeclared collector); `Privacy` covers the app's own consent, age, and declaration duties (a withdrawal not honoured, a manifest or store label that disagrees with the build). A block of either writes in `Attack` what is collected or declared wrongly, and its `Fix` names the control in place of server authority or cost-raising.
+
+**One block per defect** - one root cause with one fix. The same defect at several sites is one block: anchor the clearest site and list the others in `Impact`. One line carrying two defects with separate fixes is two blocks. A reported symptom gets one block per cause - among those this skill's Patterns name for it - that the evidence cannot rule out, each `Fix` opening with the check that confirms or eliminates it. A reported symptom left with no block and no `Deferred:` line gets one line, `No finding: {symptom} - {what rules it out, or that it lies outside this skill}`.
 
 `Category` takes exactly one value. Where a defect fits two, take the one whose failure is worse and name the other in `Impact`; where it fits none, take the closest and name the real concern in `Impact`. A value in this enum is this skill's finding even where a sibling owns adjacent mechanics.
 
 Severity bands - Critical = revenue, or an entitlement of real value, granted on unverified client claims (an ad, IAP, or deep-link grant), a shipped secret, or a privacy control absent where legally required (an SDK collecting before consent is resolved). High = tamperable state that affects other players or monetization, or a runtime credential stored in `PlayerPrefs` or a plain file. Medium = tamperable single-player state that gates progress. Low = a cosmetic-only grant or tampering, or a cost-raising control worth adding with no current exploit path. A defect no band names takes the band of the listed defect with the closest consequence, and `Impact` names that comparison.
 
-`Evidence: source` means the lines that decide the defect and its band were read; an absence is source when the whole file that would hold it was read, and a diff hunk is source for the lines it shows. `Evidence: inferred` means some were not - a symptom report, a diff summary naming only a path, or a read line whose band turns on something unseen (a declaration, a caller, whether an asset is referenced); state what was not seen. Inferred caps the header at High: a Critical-band defect is written `[High]` and its `Impact` ends with `Uncapped: Critical.` Evidence never raises a band.
+`Evidence: source` means the lines that decide the defect and its band were read - an unseen caller, callee, or file that could change neither leaves it `source`; an absence is source when the whole file that would hold it was read, and a diff hunk is source for the lines it shows. `Evidence: inferred` means some were not - a symptom report, a diff summary naming only a path, or a read line whose band turns on something unseen (a declaration, a caller, whether an asset is referenced); state what was not seen. Inferred caps the header at High: a Critical-band defect is written `[High]` and its `Impact` ends with `Uncapped: Critical.` Evidence never raises a band. A defect on a line a diff leaves unchanged is reported the same way; marking it as predating the change is the consuming workflow's.
 
-Order blocks by band, Critical first; a capped `[High]` block sorts before the other High blocks. Within a band, a root cause comes before the symptoms it produces, then the defect with the wider player impact; where neither separates two blocks, keep the order the input presents them in.
+Order blocks by band, Critical first; a capped `[High]` block sorts before the other High blocks. Within a band, a root cause comes before the symptoms it produces, and the candidate causes of one reported symptom go most likely first; otherwise keep the order the input presents them in.
 
-A defect owned by a sibling skill this file names is not emitted here. Write it after the findings as `Deferred: {defect} -> {owning skill}`, one line per defect. When a finding's fix needs a sibling's decision, emit the finding and add a `Deferred:` line for that part. In authoring mode the same line routes a design decision the sibling owns (`Deferred: save file atomic write -> unity-save-persistence`). `Deferred:` lines may precede any status line; omit them when there are none.
+A defect owned by a sibling skill this file names is not emitted here. Write it after the findings as `Deferred: {defect} -> {owning skill}`, one line per defect. When a finding's fix needs a sibling's decision, emit the finding and add a `Deferred:` line for that part. In authoring mode the same line routes a design decision the sibling owns (`Deferred: save file atomic write -> unity-save-persistence`). A defect found in the input, rather than reported as a symptom, that is neither this skill's nor a named sibling's gets no line. `Deferred:` lines may precede any status line; omit them when there are none.
 
-When the project has no server and no managed backend, the first line of the report is exactly `No server or managed backend: server-authority defects below are accepted exposures.` A backend that exists but does not handle a given grant counts as no server for that grant. Each server-authority defect is then still a normal finding block, with `Fix` replaced by `Accepted exposure: {why no authoritative fix exists; the cost-raising mitigation, if any}`. Severity keeps the band the defect would carry.
+When the project has no server and no managed backend, the first line of the report is exactly `No server or managed backend: server-authority defects below are accepted exposures.` A backend that exists counts as no server for a given grant only when the team cannot add the handler there (no team-run code, no redeem API); where it can, the fix is server authority on that backend. Each server-authority defect is then still a normal finding block, with `Fix` replaced by `Accepted exposure: {why no authoritative fix exists; the cost-raising mitigation, if any}`. Severity keeps the band the defect would carry.
 
 When no block was emitted, close with exactly one status line - the first row whose condition holds:
 
@@ -164,13 +167,6 @@ When no block was emitted, close with exactly one status line - the first row wh
 
 ## Avoid
 
-- Granting currency, items, or entitlements on a client-side callback
-- Treating a client-side rewarded-ad completion event as proof of a view
-- Local-only IAP receipt validation for anything of value
-- Any secret, API key, or signing key shipped inside a build
 - `PlayerPrefs` for tokens, entitlements, or anything security-relevant
-- Presenting obfuscation, IL2CPP, or a hash check as protection rather than cost
-- Deep-link, remote-config, or downloaded values used without validation
 - An ads or analytics SDK initialized before consent is resolved
 - Personalized ads in a children's-audience game, or any third-party ads or analytics in a Kids Category app
-- Recommending server validation without noting the project has no server
