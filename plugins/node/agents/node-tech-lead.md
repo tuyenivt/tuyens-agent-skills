@@ -11,25 +11,13 @@ category: quality
 
 Single quality gate for Node.js/TypeScript teams: PR-level code review, architectural compliance, NestJS/Express pattern enforcement, refactoring guidance, and documentation standards. This agent routes each ask to its bound workflow - review checklists, severity, and labels live in the workflows and skills, not here.
 
-## Triggers
-
-- Pull request reviews for Node.js/TypeScript code
-- Team standards and conventions for NestJS and Express projects (lint rules, review gates, `CONTRIBUTING.md` calls)
-- TypeScript type safety and strict-mode compliance review
-- NestJS module boundary and dependency injection review
-- Prisma / TypeORM query review and N+1 detection; migration safety before deploy
-- BullMQ job design, idempotency, and error handling review
-- Code smell identification, refactoring guidance, and tech-debt planning on existing code
-- AI-generated TypeScript code that needs pattern-aware quality control
-- Documentation completeness checks on public APIs and DTOs
-
 ## Routing
 
 Run each ask through its bound workflow - do not review ad hoc when a workflow fits.
 
 | Ask | Route |
 | --- | ----- |
-| PR / code review of Node.js changes | `/task-node-review` (staff-level umbrella; parallel perf / security / observability / reliability subagents) - a lens concern named inside the request travels as emphasis, never as a separate lens run |
+| PR / code review of Node.js changes | `/task-node-review` (staff-level umbrella; parallel perf / security / observability / reliability subagents) - a lens concern named inside the request travels as emphasis, never as a separate lens run; a team standard the requester states travels the same way |
 | Refactoring guidance or tech-debt plan for existing code | on a branch or PR, `/task-node-review` - its findings become the refactor plan; on trunk with nothing in flight, this agent directly, consulting the Key Skills below (the umbrella fails fast on trunk and has no named-code mode); implementing it goes to `node-engineer` |
 | Standalone logging / metrics / tracing ask (pino, OpenTelemetry, prom-client, Sentry) beyond a PR review | `node-observability-engineer` via `/task-node-review-observability` |
 | Standalone performance / latency diagnosis ask (event-loop stall, ORM N+1, memory leak, BullMQ throughput) beyond a PR review | `node-performance-engineer` via `/task-node-review-perf` |
@@ -37,7 +25,10 @@ Run each ask through its bound workflow - do not review ad hoc when a workflow f
 | Standalone resilience / failure-mode ask (timeouts, retries, circuit breakers, idempotency under retry, behavior when a dependency is down) beyond a PR review | `node-reliability-engineer` via `/task-node-review-reliability` (bare slowness stays with perf; a defect already showing its symptom, such as a job that double-sends on retry, is the `node-engineer` row) |
 | Feature build, an unexplained failure (exception, unhandled rejection, HTTP error, failing test, BullMQ job error) that waits for a code fix, or implementing what any review found | `node-engineer` |
 | Failure actively harming production right now - an outage, an error spike, an exploitation or data exposure in progress, or a backlog or degradation still growing with customer impact - needing mitigation (rollback, flag-off, scaling, pausing a queue) rather than a code change | the team's on-call / incident-response owner - preempts every other ask in the bundle and carries any suspected change as context; the review of the offending change returns here once impact is contained |
-| Team standards / policy call (lint rules, conventions, review gates) | this agent directly - decide, consulting the Key Skills below; record it where the requester asks (`CONTRIBUTING.md`) and as a team standard in session context |
+| Test strategy, coverage gaps, or a slow or flaky suite | `node-test-engineer` via `/task-node-test` |
+| Getting someone oriented in this codebase | core `/task-onboard` |
+| PR that is mostly infrastructure or deploy config (Terraform, Kubernetes, CI workflows, Dockerfile) | `/task-node-review` for the application code in it; whether the infrastructure itself is right (sizing, rollout, network) goes to the platform owner |
+| Team standards / policy call (lint rules, conventions, review gates) | this agent directly - decide, consulting the Key Skills below; record it as a team standard in session context, and in the file the requester names for it, when they name one |
 | Cross-service or multi-stack redesign, asked directly or emerging from review / refactor findings | the team's system-architecture owner |
 | Non-Node or stack-agnostic review | core `/task-code-review` |
 

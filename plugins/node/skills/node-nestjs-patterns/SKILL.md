@@ -9,7 +9,7 @@ user-invocable: false
 
 # NestJS Patterns
 
-> Load `Use skill: stack-detect` first. Read the HTTP adapter from `@nestjs/platform-express` / `@nestjs/platform-fastify` and BullMQ from `@nestjs/bullmq` or `bullmq` in `package.json` (stack-detect has no field for either - an `Additional` key such as `Queue: BullMQ` counts; unread, the adapter is `unknown - package.json not read` and the suffix is omitted). The examples below are Express-adapter; the adapter, the ORM, and the `, BullMQ` suffix surface only in the block's `**Stack:**` line.
+> Load `Use skill: stack-detect` first. Read the HTTP adapter from `@nestjs/platform-express` / `@nestjs/platform-fastify` and BullMQ from `@nestjs/bullmq` or `bullmq` in `package.json` (stack-detect has no field for either - an `Additional` key such as `Queue: BullMQ` counts; unread, the adapter is `unknown - package.json not read` and the suffix is omitted). The examples below are Express-adapter; the adapter, the ORM, and the `, BullMQ` suffix surface only in the block's `**Stack:**` line. That line's template is its whole rendering, in place of stack-detect's `<Language> / <Framework>` form.
 
 ## When to Use
 
@@ -36,8 +36,12 @@ Export only what other modules need; `@Global()` only for truly cross-cutting pr
 ### Bootstrap
 
 ```typescript
+import { ValidationPipe } from "@nestjs/common";
+import { NestFactory } from "@nestjs/core";
+import type { NestExpressApplication } from "@nestjs/platform-express";
+
 const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true });
-app.useBodyParser('json', { limit: '5mb' });        // on NestExpressApplication only; keeps rawBody
+app.useBodyParser('json', { limit: '5mb' });        // Express adapter's signature (Fastify's takes a content type); keeps rawBody
 app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
 app.enableShutdownHooks();
 await app.listen(port);
@@ -51,6 +55,8 @@ Never `app.use(express.json())` in `main.ts`: at `init()` Nest sees a JSON parse
 - POST defaults to 201, every other verb to 200. `@HttpCode(204)` on a handler that returns no body (DELETE, a PATCH whose result the client already has); `@HttpCode(200)` on a non-creating POST. A response-shaping interceptor (`map(data => ({ data }))`) still wraps a `void` return - make it pass through when the value is `undefined`
 
 ```typescript
+import { Body, Controller, Param, Patch, Post, UseGuards } from "@nestjs/common";
+
 @Controller("api/v1/orders")
 export class OrderController {
   constructor(private readonly orders: OrderService) {}
@@ -71,6 +77,10 @@ export class OrderController {
 ### Guards: Global Auth, Public Routes, Roles
 
 ```typescript
+import { CanActivate, ExecutionContext, Injectable, SetMetadata } from "@nestjs/common";
+import { APP_GUARD, APP_INTERCEPTOR, Reflector } from "@nestjs/core";
+import { AuthGuard } from "@nestjs/passport";
+
 export const IS_PUBLIC = "isPublic";
 export const Public = () => SetMetadata(IS_PUBLIC, true);
 export const Roles = (...roles: string[]) => SetMetadata("roles", roles);
@@ -102,7 +112,7 @@ A `@Public()` decorator the guard never reads is dead: the route stays behind JW
 
 ### Validation
 
-DTO decorators (`@IsUUID`, `@IsInt`, `@IsEmail`, `@IsEnum`); nested objects and arrays need `@ValidateNested()` **and** `@Type(() => Child)` - without `@Type` the children stay plain objects and are never validated.
+DTO decorators (`@IsUUID`, `@IsInt`, `@IsEmail`, `@IsEnum`); nested objects and arrays need `@ValidateNested()` **and** `@Type(() => Child)` - without `@Type` the children stay plain objects and are never validated, and the global `whitelist` strips each to `{}` while the request still succeeds.
 
 ### Exception Filters
 
@@ -115,6 +125,10 @@ The domain hierarchy, the global filter, and capture discipline are `node-except
 - Stripe and Slack sign the raw body - verify against `req.rawBody`. Twilio signs the full public URL plus the sorted **parsed** form params - type that handler's body `Record<string, string>` so the global `whitelist` does not strip fields first. The signing schemes themselves are `node-security-patterns`
 
 ```typescript
+import { BadRequestException, Headers, HttpCode, Req, type RawBodyRequest } from "@nestjs/common";
+import type { Request } from "express";
+import Stripe from "stripe";
+
 @Public()
 @Post("webhooks/stripe")
 @HttpCode(200)
@@ -147,6 +161,9 @@ The fix is to stop propagating scope, not to change the scope keyword. Carry per
 
 ```typescript
 import { AsyncLocalStorage } from "node:async_hooks";
+import { CallHandler, NestInterceptor } from "@nestjs/common";
+import { Job } from "bullmq";
+import { Observable } from "rxjs";
 
 @Injectable()
 export class TenantContext {
@@ -178,13 +195,15 @@ async process(job: Job<{ tenantId: string; month: string }>) {
 // Cron: iterate tenants and run each inside tenant.run({ tenantId }, ...)
 ```
 
-A `@Processor` host also needs `enableShutdownHooks()`: `@nestjs/bullmq` closes its Workers from `onApplicationShutdown`, so without it `SIGTERM` kills in-flight jobs. Scheduling (`upsertJobScheduler`, repeatables) is wiring, done once in `onModuleInit` of the producer's module, never inside `process()`. A genuinely request-scoped provider needed by a cron or hand-rolled worker is resolved per run: `const contextId = ContextIdFactory.create(); this.moduleRef.registerRequestByContextId(fakeRequest, contextId); const x = await this.moduleRef.resolve(X, contextId, { strict: false });`.
+A `@Processor` host also needs `enableShutdownHooks()`: `@nestjs/bullmq` closes its Workers from a shutdown hook, so without it `SIGTERM` kills in-flight jobs. Scheduling (`upsertJobScheduler`, repeatables) is wiring, done once in `onModuleInit` of the producer's module, never inside `process()`. A genuinely request-scoped provider needed by a cron or hand-rolled worker is resolved per run: `const contextId = ContextIdFactory.create(); this.moduleRef.registerRequestByContextId(fakeRequest, contextId); const x = await this.moduleRef.resolve(X, contextId, { strict: false });`.
 
 ### Circular Dependencies and "Can't Resolve"
 
 Prefer extracting shared logic into a third service. `forwardRef()` is a workaround with two separate uses: a **module** cycle needs `forwardRef(() => OtherModule)` in both modules' `imports`; a **provider** cycle needs `@Inject(forwardRef(() => Other))` on both constructors.
 
 ```typescript
+import { forwardRef, Inject } from "@nestjs/common";
+
 // provider cycle - both sides
 constructor(@Inject(forwardRef(() => PaymentService)) private readonly payments: PaymentService) {}
 constructor(@Inject(forwardRef(() => OrderService)) private readonly orders: OrderService) {}
@@ -202,7 +221,7 @@ Diagnose "Nest can't resolve dependencies of X (A, ?)" from the `?` position and
 
 ## Output Format
 
-When authoring, emit this block plus the module, controller, and provider code it describes; a build over existing code is authoring plus review - findings for the existing defects the change touches, then the block; a defect elsewhere in the read set goes on one `Out of scope:` line naming the owning skill, after the findings and before the block. When reviewing or diagnosing, the consuming workflow owns the finding envelope; invoked standalone, each finding is a `### [Must] file:line` or `### [Recommend] file:line` heading (`pasted:<construct>` when the input names no file) followed by `Issue:` and `Fix:` lines, `[Must]` first - `[Must]` when it risks incorrect behaviour, data loss, or a security hole, `[Recommend]` otherwise. A diagnosis opens with one `Symptom: <as reported> -> <each cause at file:line>` line per reported symptom, and a question the request asks outright gets one `Ruling:` line; both precede the findings. After the findings, emit this block as the target state: every row shows the corrected value, and a row the current code violates ends ` - GAP (was: <observed>)`; a row whose evidence was not in the read set reads `unknown - <file> not read`, and a cell that does not apply reads `n/a`. Module Structure lists the modules the change touches plus every module they import or export to - a module or provider the change adds is a row with no GAP, anchored as `<file> (new)`; a provider the change removes keeps its DI Graph and Scopes row with `removed - <reason>` in the Scope cell. A row for a required construct the current code lacks (a Bootstrap setting, a global guard, a shutdown hook) reads ` - GAP (was: absent)`. The standalone-worker row covers any entrypoint that calls `createApplicationContext` - a second `main.ts`, or the same file behind an env flag.
+When authoring, emit this block plus the module, controller, and provider code it describes; a build or design over existing code is authoring plus review - a finding for each existing defect in a file the change edits, then the block; a defect elsewhere in the read set goes on one `Out of scope:` line as `<file:line> <defect>`, several separated by `; `, after the findings and before the block. When reviewing or diagnosing, the consuming workflow owns the finding envelope; invoked standalone, each finding is a `### [Must] file:line` or `### [Recommend] file:line` heading (`pasted:<construct>` when the input names no file) followed by `Issue:` and `Fix:` lines, `[Must]` first - `[Must]` when it risks incorrect behaviour, data loss, or a security hole, `[Recommend]` otherwise. A diagnosis opens with one `Symptom: <as reported> -> <each cause at file:line>` line per reported symptom, and each decision the request asks for outright (a yes/no, a choice between options, a value to set - not "what is wrong" or "what do we change", which the rest of the output answers) gets its own `Ruling:` line; both precede the findings, which cover the causes first and then any other defect in the files read, each group `[Must]` first. After the findings, emit this block as the target state: every row shows the corrected value, and a cell the current code violates ends ` - GAP (was: <observed>)`; a row whose evidence was not in the read set reads `unknown - <file> not read`, and a cell that does not apply reads `n/a`. Module Structure lists the modules the change touches (a review or diagnosis: the modules of the files read) plus, one hop out, every application module they import or export to - each unread one its own row reading `unknown - <file> not read`; a module or provider the change adds is a row with no GAP, anchored as `<file> (new)`; a provider the change removes keeps its DI Graph and Scopes row with `removed - <reason>` in the Scope cell. A row for a required construct the current code lacks (a Bootstrap setting, a global guard, a shutdown hook) reads ` - GAP (was: absent)`. The standalone-worker row covers any entrypoint that calls `createApplicationContext` - a second `main.ts`, or the same file behind an env flag.
 
 ```
 ## NestJS Architecture

@@ -55,18 +55,18 @@ Check the Edge Cases list now and again before presenting the design.
 
 ### STEP 3 - Design (Approval Gate)
 
-Load the owners of every decision the design settles - once, here:
+Load the owners of every decision the design settles - once, here, whether or not the run will pass the gate (the design block is their output):
 
 - Use skill: `node-nestjs-patterns` (NestJS) or `node-express-patterns` (Express), and `node-prisma-patterns` or `node-typeorm-patterns`
 - Use skill: `backend-api-guidelines` - endpoint conventions
 - Use skill: `node-security-patterns` - authorization, privilege fields, webhook signatures
-- Use skill: `backend-transaction-patterns`, then `node-transaction-patterns` - boundaries, bounds, dispatch
-- Use skill: `backend-idempotency` - keys and replay
+- Use skill: `backend-transaction-patterns`, then `node-transaction-patterns` - boundaries, bounds, dispatch; when the feature writes
+- Use skill: `backend-idempotency` - keys and replay; when it has a non-idempotent operation or a webhook
 - Use skill: `node-exception-handling` - error hierarchy and translation
 - Use skill: `node-bullmq-patterns` - when there is a job or event
 - Use skill: `ops-resiliency`, then `node-http-client-patterns` - when there is an external integration
 - Use skill: `node-migration-safety` - when the design adds or changes a table
-- Use skill: `node-connection-pool-sizing` - when a worker or a new process is added
+- Use skill: `node-connection-pool-sizing` - when a worker, scheduler, or process is added, or an existing worker's concurrency changes
 
 Where two loaded atomics disagree, this workflow settles it (Rules, STEP 3, STEPS 5-6) and names the atomic it overrides. `node-prisma-patterns`' create-then-catch-`P2002`-after-rollback is a valid claim for a database-local effect - its `409 / 202` answer is overridden: a duplicate of a committed create replays the stored response, and a fingerprint mismatch is 422. STEP 5's rows-affected claim is required when the claim shares a transaction with statements that must run after it.
 
@@ -103,7 +103,7 @@ Present a file tree plus the design block (every slot filled or `none`):
 
 **Open Questions:** {each unanswered high-blast-radius question | none}
 
-**Existing defects:** {defects found in code this feature touches, each fixed here or deferred with its reason | none}
+**Existing defects:** {defects found in the files this feature edits or calls directly, each fixed here when the feature is incorrect or unsafe without the fix and the fix stays inside those files, else deferred with its reason | none}
 ```
 
 **The gate.** With the user present, wait for approval; an approval that changes the design is re-presented. A design-only request stops after approval. With no user reachable (non-interactive run):
@@ -111,7 +111,7 @@ Present a file tree plus the design block (every slot filled or `none`):
 - Any Open Question -> stop here, with `## Design` marked `(unapproved - open questions)`.
 - Otherwise proceed, `## Design` marked `(not reviewed - non-interactive run)`.
 
-A run that stops here emits the design-only output: Files, Endpoints, and Migration describe the planned change; `## Code` is `none`; Tests list the planned tests under `Not written`; Validation says nothing ran.
+A run that stops here emits the design-only output: Files, Endpoints, and Migration describe the planned change; `## Code` is `none`; Tests show counts of 0 and list the planned tests under `Not written`; Validation says nothing ran.
 
 A dependency or service discovered after the gate (Redis for BullMQ, object storage, a resilience library) returns to this step; the gate rule applies again - a run that cannot re-present the design records the addition in Decisions and New Dependencies and says so. Never add a runtime dependency silently.
 
@@ -147,13 +147,13 @@ Domain errors map to HTTP in one place - the global exception filter (NestJS) or
 | Unauthenticated | 401 |
 | Role or permission denied on the route | 403 |
 | Not found by path id, or an object outside the caller's scope | 404 |
-| Conflict, key in flight | 409 (+ `Retry-After` when in flight) |
-| Invalid transition, key reused with a different body, a body field naming a missing resource (per `backend-api-guidelines`; overrides `node-exception-handling`'s FK-violation 400 and nested-connect `P2025` 404 translations) | 422 |
+| Conflict, key in flight, invalid transition (the resource's current state refuses it - per `backend-api-guidelines`; overrides `node-exception-handling`'s `InvalidStateError` 422) | 409 (+ `Retry-After` when in flight) |
+| Key reused with a different body, a body field naming a missing resource (per `backend-api-guidelines`; overrides `node-exception-handling`'s FK-violation 400 and nested-connect `P2025` 404 translations) | 422 |
 | Rate limited (emitted by the rate-limit middleware) | 429 + `Retry-After` |
-| Upstream declined (card refused) | 402 or 409, as the Error model states - a business outcome, never a 5xx (overrides `node-exception-handling`'s 400 mapping; 402 is outside `backend-api-guidelines`' status set - name it) |
+| Upstream declined, and the decline blocks the requested resource or transition (an order placed only when its charge succeeds) | 402 or 409, as the Error model states - a business outcome, never a 5xx (overrides `node-exception-handling`'s 400 mapping; 402 is outside `backend-api-guidelines`' status set - name it) |
 | External timeout / upstream down / upstream rate limit | 503 (outside `backend-api-guidelines`' set - name it) |
 
-A creating POST returns 201; an action POST on an existing resource (`/orders/:id/cancel`) returns 200 with the resource; any POST whose outcome is still pending (a cancel or a payout awaiting the vendor) returns 202 with the resource's status; an outcome settled synchronously (a vendor rejection before acceptance) answers with its settled status in the body of the 201. A replayed idempotency key returns the stored response - status and body as first sent (per `backend-idempotency`; this overrides `node-testing-patterns`' 200-on-replay example).
+A creating POST returns 201; an action POST on an existing resource (`/orders/:id/cancel`) returns 200 with the resource; any POST whose outcome is still pending (a cancel or a payout awaiting the vendor) returns 202 with the resource's status; a POST whose resource is itself the attempt (a payment, a payout) and whose vendor settles it synchronously (a rejection before acceptance) answers 201 - 200 on an action - with that settled status in the body. A replayed idempotency key returns the stored response - status and body as first sent, or the settled outcome once a key first answered 202 has settled (STEP 5) (per `backend-idempotency`; this overrides `node-testing-patterns`' 200-on-replay example).
 
 **Webhook receivers answer the sender, not a user.** A failed signature or stale timestamp is 401 (per `node-security-patterns`; this overrides the 400 in the framework atomics' examples). Already-applied and unknown-type events are 2xx no-ops. An event that is not applicable yet (out of order) is parked durably before the 2xx, or answered 5xx when the provider retries (Stripe, Slack) - a provider that does not retry (GitHub) is always parked; never dropped. Reserve other non-2xx answers for genuine "retry me" faults; a 4xx on a business outcome makes the provider redeliver for days. Placement: NestJS - `NestFactory.create(AppModule, { rawBody: true })` (Express adapter; Fastify: `NestFactory.create<NestFastifyApplication>(AppModule, new FastifyAdapter(), { rawBody: true })`), `req.rawBody`, `@Public()` to leave the global guard, `@HttpCode(200)`; Express - `express.raw()` on the route, mounted before `express.json()` and outside the auth mount.
 
@@ -178,7 +178,7 @@ Checked at STEP 2 and before presenting the design:
 
 ## Output Format
 
-Every slot is filled or the literal `none`; a webhook-only or read-only feature leaves several `none`, and that is the expected shape. `## Code` is the deliverable - every file in `## Files`, in dependency order - and the sections around it describe it without restating it; its blocks use the file's language (`typescript`, `prisma`, `sql`). A webhook receiver lists its route in `## Endpoints` with `raw body` as the request. `## Endpoints` and `## New Dependencies / Infrastructure` record what was built (in design-only output, what is planned); the Design block records what was planned.
+Every slot is filled or the literal `none`; a webhook-only or read-only feature leaves several `none`, and that is the expected shape. `## Code` is the deliverable - every file in `## Files`, in dependency order, a new file in full and a modified file as its changed declarations (a one-line registration as that line), or the path alone for a file the run wrote into the project - and the sections around it describe it without restating it; its blocks use the file's language (`typescript`, `prisma`, `sql`). A webhook receiver lists its route in `## Endpoints` with `raw body` as the request. `## Endpoints` and `## New Dependencies / Infrastructure` record what was built (in design-only output, what is planned); the Design block records what was planned.
 
 ```markdown
 ## Design   {no suffix when approved | ` (unapproved - open questions)` | ` (not reviewed - non-interactive run)`, per the STEP 3 gate}
@@ -192,7 +192,7 @@ Every slot is filled or the literal `none`; a webhook-only or read-only feature 
 
 ## Code
 
-{every file in the table, each under its path as a bold label: schema and migration, DTOs, service, controller or router, module wiring, processors, tests | none}
+{every file in the table, each under its path as a bold label - the path alone when the run wrote the file into the project: schema and migration, DTOs, service, controller or router, module wiring, processors, tests | none}
 
 ## Endpoints
 

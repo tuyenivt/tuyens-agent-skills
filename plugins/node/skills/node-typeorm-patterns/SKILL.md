@@ -9,7 +9,7 @@ user-invocable: false
 
 # TypeORM Patterns
 
-> Load `Use skill: stack-detect` first; its `Database` field picks the engine notes below and surfaces in the design block's `**Engine:**` line (a request that plans a move to another engine designs against the target: `MySQL -> PostgreSQL (planned)`). The TypeORM version comes from `typeorm` in `package.json` (`unknown` when absent). The notes are PostgreSQL's (node-`pg`), with the MySQL deltas inline. MySQL (`mysql2`) returns `DECIMAL` as a string too; TypeORM interpolates its parameters client-side, so a batch is bounded by `max_allowed_packet`, not a placeholder count. SQLite needs `simple-enum` instead of `type: "enum"`, caps bind parameters at 32,766 (999 before 3.32), and reads `decimal` back as a JS `number` - store money as integer minor units or `text` with a `decimal.js` `ValueTransformer`.
+> Load `Use skill: stack-detect` first; its `Database` field picks the engine notes below and surfaces in the design block's `**Engine:**` line (a request that plans a move to another engine designs against the target: `MySQL 8.0 -> PostgreSQL (planned)`). The TypeORM version comes from `typeorm` in `package.json` (`unknown` when absent). The notes are PostgreSQL's (node-`pg`), with the MySQL deltas inline. MySQL (`mysql2`) returns `DECIMAL` as a string too; TypeORM interpolates its parameters client-side, so a batch is bounded by `max_allowed_packet`, not a placeholder count. SQLite needs `simple-enum` instead of `type: "enum"`, caps bind parameters at 32,766 (999 before 3.32), and reads `decimal` back as a JS `number` - store money as integer minor units or `text` with a `decimal.js` `ValueTransformer`.
 
 ## When to Use
 
@@ -36,6 +36,8 @@ user-invocable: false
 UUID PK, enum column, decimal money, indexed FK, bidirectional relation with `cascade`, timestamps.
 
 ```typescript
+import { Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, OneToMany, PrimaryGeneratedColumn, UpdateDateColumn } from "typeorm";
+
 export enum OrderStatus { PENDING = "PENDING", CONFIRMED = "CONFIRMED", CANCELLED = "CANCELLED", EXPIRED = "EXPIRED" }
 
 @Entity()
@@ -63,6 +65,9 @@ export class Order {
 ### Repository Pattern
 
 ```typescript
+import { Injectable } from "@nestjs/common";
+import { DataSource } from "typeorm";
+
 @Injectable()
 export class OrderRepository {
   constructor(private readonly dataSource: DataSource) {}
@@ -193,12 +198,12 @@ See `node-migration-safety` for commands, deploy ordering, and zero-downtime DDL
 
 ## Output Format
 
-When authoring, emit this block plus the entity and query code it describes; a build over existing code is authoring plus review - findings for the existing defects the change touches, then the block. When reviewing or diagnosing, the consuming workflow owns the finding envelope; invoked standalone, each finding is a `### [Must] file:line` or `### [Recommend] file:line` heading (`pasted:<construct>` when the input names no file) followed by `Issue:` and `Fix:` lines, `[Must]` first - `[Must]` when it risks incorrect behaviour, data loss, or a security hole (a page holding fewer rows than `pageSize`, money through a `number`, an enqueue before commit, an unlocked read-then-write), `[Recommend]` otherwise (a missing index, an over-fetch). A diagnosis opens with one `Symptom: <as reported> -> <each cause at file:line>` line per reported symptom, and a question the request asks outright gets one `Ruling:` line; both precede the findings, which cover the causes first and then any other defect in the files read. After the findings, emit this block as the target state: every row shows the corrected value, and a row the current code violates ends ` - GAP (was: <observed>)` - an entity lacking a column the code needs is such a row (the Columns cell lists the column), and under a planned engine the GAP compares the current code with the target engine's form. Name any entity referenced but not visible in the input rather than inventing its columns. A defect outside this skill's lens (`save(req.body)`, an entity-vs-migration drift, worker concurrency against the pool) goes on one `Out of scope: <defect> -> <owning skill>` line after the findings and before the block. A multi-value cell marks the GAP per value; a query site with no repository (router code) is a row reading `n/a - no repository` in Method and naming the file. Repository Methods cells: Query Type `{find | locked find | save | insert/upsert | QueryBuilder | raw}`, Pagination `{none | skip/take | limit/offset (no collection join) | two-phase | relationLoadStrategy query | keyset | stream}`, Transaction `{none | callback | QueryRunner}`, Returns `{DTO | plain}`.
+When authoring, emit this block plus the entity and query code it describes; a build or design over existing code is authoring plus review - a finding for each existing defect in a file the change edits, then the block. When reviewing or diagnosing, the consuming workflow owns the finding envelope; invoked standalone, each finding is a `### [Must] file:line` or `### [Recommend] file:line` heading (`pasted:<construct>` when the input names no file) followed by `Issue:` and `Fix:` lines, `[Must]` first - `[Must]` when it risks incorrect behaviour, data loss, or a security hole (a page holding fewer rows than `pageSize`, money through a `number`, an enqueue before commit, an unlocked read-then-write), `[Recommend]` otherwise (a missing index, an over-fetch). A diagnosis opens with one `Symptom: <as reported> -> <each cause at file:line>` line per reported symptom, and each decision the request asks for outright (a yes/no, a choice between options, a value to set - not "what is wrong" or "what do we change", which the rest of the output answers) gets its own `Ruling:` line; both precede the findings, which cover the causes first and then any other defect in the files read, each group `[Must]` first. After the findings, emit this block as the target state: every row shows the corrected value, and a cell the current code violates ends ` - GAP (was: <observed>)` - an entity lacking a column the code needs is such a cell (its Columns cell lists the column), and under a planned engine the GAP compares the current code with the target engine's form. Name any entity referenced but not visible in the input rather than inventing its columns. A defect outside this skill's lens (`save(req.body)`, an entity-vs-migration drift, worker concurrency against the pool) goes on one `Out of scope:` line as `<file:line> <defect>`, several separated by `; `, after the findings and before the block. A multi-value cell marks the GAP per value; each query site outside a repository class (a service, a router, a worker) is its own row, whose Method cell reads `<file>:<function> (no repository)`, its other cells filled as for a repository method. Repository Methods cells: Query Type `{find | locked find | save | insert/upsert | QueryBuilder | raw}`, Pagination `{none | skip/take | limit/offset (no collection join) | two-phase | relationLoadStrategy query | keyset | stream}`, Transaction `{none | callback | QueryRunner}`, Returns `{DTO | plain}`.
 
 ```
 ## TypeORM Design
 
-**Engine:** {PostgreSQL | MySQL | SQLite | other | unknown}{ -> <target> (planned)} - TypeORM {version from package.json | unknown}
+**Engine:** {Database as stack-detect reports it | unknown}{ -> <target> (planned)} - TypeORM {version range as package.json declares it | unknown}
 
 ### Entities
 | Entity | Columns | Relations (load strategy) | Indexes |
@@ -222,6 +227,3 @@ When authoring, emit this block plus the entity and query code it describes; a b
 ## Avoid
 
 - Raw SQL for simple CRUD
-- Pool `max` not sized against `max_connections / processes`
-- `limit`/`offset` on a query that joins a collection, and `getManyAndCount()` over a `GROUP BY`
-- Interpolating a user-supplied sort column into `orderBy()`

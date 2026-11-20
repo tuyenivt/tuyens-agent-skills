@@ -9,7 +9,7 @@ user-invocable: false
 
 # Express Patterns
 
-> Load `Use skill: stack-detect` first. It does not carry the Express major - read `dependencies.express` in `package.json`; that major decides the async-error and routing rules below and surfaces only in the block's `Express major version:` line.
+> Load `Use skill: stack-detect` first. It carries the Express major only when the instruction file declares one - otherwise read `dependencies.express` in `package.json`; that major decides the async-error and routing rules below and surfaces only in the block's `Express major version:` line.
 
 ## When to Use
 
@@ -35,6 +35,8 @@ user-invocable: false
 One router per resource (`orders.router.ts`), controllers separate from routing, mounted with its auth at the mount point.
 
 ```typescript
+import { Router } from "express";
+
 const router = Router();
 router.get("/:id", asyncHandler(orderController.getById));          // Express 4; drop asyncHandler on 5
 router.post("/", validate(createOrderSchema), asyncHandler(orderController.create));
@@ -49,6 +51,8 @@ app.use("/api/v1/orders", requireAuth, ordersRouter);
 Express 5 forwards rejected promises to error middleware natively. Express 4 does not: an unwrapped rejection becomes an unhandled rejection - the request hangs and, with no `unhandledRejection` listener, Node 15+ crashes the process.
 
 ```typescript
+import type { RequestHandler } from "express";
+
 // Express 4 only
 const asyncHandler =
   (fn: RequestHandler): RequestHandler =>
@@ -61,9 +65,11 @@ A synchronous `throw` is forwarded on both majors; only async code needs the wra
 ### Validation with Zod
 
 ```typescript
+import { z } from "zod";
+
 const createOrderSchema = z.object({
   body: z.object({
-    customerId: z.uuid(),                     // Zod 4, RFC 9562 strict; z.guid() accepts any 8-4-4-4-12 hex, as Zod 3's z.string().uuid() did
+    customerId: z.uuid(),                     // Zod 4, RFC 9562 strict (z.guid() accepts any 8-4-4-4-12 hex); on Zod 3 write z.string().uuid()
     items: z.array(z.object({ productId: z.uuid(), quantity: z.number().int().positive() })).min(1),
   }),
   query: z.object({ limit: z.coerce.number().int().min(1).max(100).default(20) }),
@@ -87,6 +93,8 @@ Parse `headers` and `query` in the same schema, and read `req.valid`, never `req
 The `AppError` hierarchy (`ValidationError`, `NotFoundError`, ..., each `new X(message, cause?)`), its status mapping, ORM translation, and Sentry capture are owned by `node-exception-handling`; this skill wires its terminal middleware (`req.log` comes from `pino-http`).
 
 ```typescript
+import type { ErrorRequestHandler } from "express";
+
 const errorHandler: ErrorRequestHandler = (err, req, res, next) => {
   if (res.headersSent) return next(err);       // mid-stream: Express's default handler destroys the socket
   if (err instanceof AppError) return void res.status(err.status).json({ error: err.code, message: err.message });
@@ -106,6 +114,9 @@ Register `process.on('unhandledRejection')` as a backstop that logs and then exi
 External webhooks (Stripe, GitHub) need the raw body for signature validation, and are signature-authenticated, not JWT. Mount them before `express.json()` and outside the auth mount:
 
 ```typescript
+import express from "express";
+import Stripe from "stripe";
+
 app.post(
   "/api/v1/webhooks/stripe",
   express.raw({ type: "application/json" }),
@@ -199,7 +210,7 @@ Upgrade `@types/express` to 5 in the same change; middleware packages (helmet, c
 
 ## Output Format
 
-When authoring, emit this block plus the wiring code it describes; a build over existing code is authoring plus review - findings for the existing defects the change touches, then the block. When reviewing or diagnosing, the consuming workflow owns the finding envelope; invoked standalone, each finding is a `### [Must] file:line` or `### [Recommend] file:line` heading (`pasted:<construct>` when the input names no file) followed by `Issue:` and `Fix:` lines, `[Must]` first - `[Must]` when it risks incorrect behaviour, data loss, or a security hole, `[Recommend]` otherwise. A diagnosis opens with one `Symptom: <as reported> -> <each cause at file:line>` line per reported symptom, and a question the request asks outright gets one `Ruling:` line; both precede the findings. After the findings, emit this block as the target state: every line and row shows the corrected value, and one the current code violates ends ` - GAP (was: <observed>)`; one whose evidence was not in the read set reads `unknown - <file> not read`, and an entry the code lacks (a router, an error mapping) is a row with the target value and ` - GAP (was: absent)`. Health and readiness routes mount before auth and get no Middleware Stack row. An upgrade plan is a review: findings, then the Upgrade table rows that apply (one per change) ordered as the steps to take, the Guard test column naming the test that guards each change before the switch, then the block with the version line `4 -> 5`. Defects another skill owns (authorization, mass assignment, open redirect, signature schemes: `node-security-patterns`) go on one closing `Out of scope:` line as `<file:line> <defect>`, separated by `; `.
+When authoring, emit this block plus the wiring code it describes; a build or design over existing code is authoring plus review - a finding for each existing defect in a file the change edits, then the block. When reviewing or diagnosing, the consuming workflow owns the finding envelope; invoked standalone, each finding is a `### [Must] file:line` or `### [Recommend] file:line` heading (`pasted:<construct>` when the input names no file) followed by `Issue:` and `Fix:` lines, `[Must]` first - `[Must]` when it risks incorrect behaviour, data loss, or a security hole, `[Recommend]` otherwise. A diagnosis opens with one `Symptom: <as reported> -> <each cause at file:line>` line per reported symptom, and each decision the request asks for outright (a yes/no, a choice between options, a value to set - not "what is wrong" or "what do we change", which the rest of the output answers) gets its own `Ruling:` line; both precede the findings. After the findings, emit this block as the target state: every line and row shows the corrected value, and one the current code violates ends ` - GAP (was: <observed>)`; one whose evidence was not in the read set reads `unknown - <file> not read`, and an entry the code lacks (a router, an error mapping) is a row with the target value and ` - GAP (was: absent)`. Health and readiness routes mount before auth and get no Middleware Stack row. An upgrade plan is a review: findings, then the Upgrade table rows that apply (one per change) ordered as the steps to take, the Guard test column naming the test that guards each change before the switch, then the block with the version line `4 -> 5`. Defects another skill owns (authorization, mass assignment, open redirect, signature schemes: `node-security-patterns`) go on one closing `Out of scope:` line as `<file:line> <defect>`, separated by `; `.
 
 ```
 ## Express Architecture
@@ -250,5 +261,4 @@ Grace period: {terminationGracePeriodSeconds | stopTimeout | ECS_CONTAINER_STOP_
 ## Avoid
 
 - `any` for request types
-- `cors()` with no origin in production
 - `express-async-errors` - patches Express 4's router and fails to load on Express 5

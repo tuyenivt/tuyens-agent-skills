@@ -78,7 +78,7 @@ Capture the SHAs first - the Step 3.5 gate needs only these and the prior report
 Then, once Step 3.5 has not stopped the run, read **once** (skip when a parent passed pre-read artifacts):
 
 - `git diff <base_ref>...<head_ref>`
-- `git diff --name-status <base_ref>...<head_ref>`
+- `git diff -M --name-status <base_ref>...<head_ref>`
 - `git log <base_ref>..<head_ref>` (full messages - Step 3.7 reads criteria from commit bodies)
 
 Every file read outside the diff uses `git show <head_ref>:<path>`, so a review of a branch you are not standing on reads that branch. Repository-root `review-*.md` files in the name-status are checkpoints: never reviewed, never a changed file for attribution, and read only through the handle (a lens's checkpoint is read by that lens's standalone run, not here).
@@ -118,7 +118,7 @@ Its `## Change Brief` block goes into the report verbatim, its `Requirement Sour
 
 Use skills: `review-pr-risk`, `review-blast-radius`. State **Risk Level** and **Blast Radius** before any finding, each as the atomic's line value as emitted (a `(contract break: ...)` parenthetical or a two-state `<level> (unmitigated) -> <level> (with ...)` form stays whole). The promote and short-circuit tests read the unmitigated level unless the `Mitigation:` tag is `in-place:`. Only those two lines reach the report; the atomics' `Signals:`, `Action:`, dimension, and `Mitigation:` lines inform the review and are not emitted; the `Short-circuit not taken:` note quotes the `Signals:` value or one dimension line's rationale.
 
-**Resolve scope:** union of user flags and signals firing on the Step 3 diff; `core-only` suppresses signal escalation. Log each fire as `<category> -> <file:line>`. The Summary `Scope:` line carries the resolved value plus one annotation:
+**Resolve scope:** union of user flags and signals firing on the Step 3 diff; `core-only` suppresses signal escalation. Log each fire in Notes as `<category> -> <file:line>`. The Summary `Scope:` line carries the resolved value plus one annotation, its `<list>` the categories its row counts (on the user-flag row, the further ones only), each once (`+Sec, +Perf`):
 
 | Observed | Annotation |
 | -------- | ---------- |
@@ -127,9 +127,9 @@ Use skills: `review-pr-risk`, `review-blast-radius`. State **Risk Level** and **
 | `core-only`, signals fired | `core-only; suppressed signals: <list>` |
 | Otherwise | none |
 
-Every suppressed signal also emits a `[Delegate]` Next Step tagged `[+<Lens>]` naming the matching `/task-node-review-*` command.
+Every suppressed category also emits one `[Delegate]` Next Step tagged `[+<Lens>]` naming the matching `/task-node-review-*` command.
 
-**Low-risk short-circuit:** Risk Level Low, no Blast Radius dimension other than User Scope above Narrow, and no architecture-relevant file touched (auth strategies / guards, middleware, API contracts, shared base classes, `app.module.ts` / `app.ts` / `main.ts`, migrations) -> skip Steps 6-8. Step 5 runs; Step 9 runs the resolved scope as usual, so the checkpoint's `scope` is what actually ran; Steps 9.3-10 run as usual. Note `Low-risk short-circuit: Steps 6-8 skipped`; when Risk Level or Blast Radius alone blocked it, note `Short-circuit not taken: Risk Level <level> (<its signals>)` or `Short-circuit not taken: Blast Radius <Code | Data> <level> (<that line's rationale>)`, one per blocking dimension, `<level>` the value the test read.
+**Low-risk short-circuit:** Risk Level Low, no Blast Radius dimension other than User Scope above Narrow, and no architecture-relevant file touched (auth strategies / guards, middleware, API contracts, shared base classes, `app.module.ts` / `app.ts` / `main.ts`, migrations) -> skip Steps 6-8. Step 5 runs; Step 9 runs the resolved scope as usual, so the checkpoint's `scope` is what actually ran; Steps 9.3-10 run as usual. Note `Low-risk short-circuit: Steps 6-8 skipped`; when Risk Level or Blast Radius blocked it and no architecture-relevant file was touched, note `Short-circuit not taken: Risk Level <level> (<its signals>)` or `Short-circuit not taken: Blast Radius <Code | Data> <level> (<that line's rationale>)`, one per blocking dimension, `<level>` the value the test read.
 
 ### Step 5 - Node Correctness and Safety
 
@@ -179,7 +179,7 @@ Use skill: `architecture-guardrail`.
 ### Step 7 - AI-Generated Code Quality
 
 - Use skill: `complexity-review`
-- Use skill: `node-nestjs-overengineering-review` (NestJS) or `node-express-overengineering-review` (Express); `mixed` runs each on its own app's files, passing that app's framework as `Framework` over the stack-detect value. The necessity skill owns request-scope misuse, single-implementation interfaces, and `Result` wrappers - Step 6 does not re-raise them.
+- Use skill: `node-nestjs-overengineering-review` (NestJS) or `node-express-overengineering-review` (Express); `mixed` runs each on its own app's files, each atomic gating on that app's own `package.json`. The necessity skill owns request-scope misuse, single-implementation interfaces, and `Result` wrappers - Step 6 does not re-raise them.
 - Redundant mapping layers (`Entity -> DomainObject -> ServiceDTO -> ResponseDto` when one would do)
 - Test verbosity (`beforeEach` over ~30 lines for one assertion; a full deep-equal where two field assertions would do) - a Maintainability Notes line, never a finding
 - Comment cruft (JSDoc restating a private helper's signature, generated TODOs)
@@ -207,7 +207,7 @@ Skip on Core. For each selected scope, spawn one subagent in parallel with the *
 
 `Full` = four subagents. Each scope's skill is loaded with `Use skill:`; the table names it rather than repeating the directive per row.
 
-**Prompt contract** - each spawn carries: the statement that it runs as a subagent of `task-node-review` (every lens branches on it: no precondition check, no round gate, no verify, no reconcile, no report file) and loads `behavioral-principles` as its Step 1 unless the prompt inlines its Rules section; the handle's `base_ref`, `head_ref`, `head_short_name`, `current_base_sha`, `current_head_sha`, and the pre-read diff, `--name-status`, and log; the resolved depth; every Step 2 fact; authorization to read any path at `<head_ref>` via `git show` and to run read-only `git log -p` / `git show <base_ref>:<path>` on changed paths; and the instruction to return exactly what its own subagent clause names - never "its Output Format".
+**Prompt contract** - each spawn carries: the statement that it runs as a subagent of `task-node-review` (every lens branches on it: no precondition check, no round gate, no verify, no reconcile, no report file) and loads `behavioral-principles` as its Step 1 unless the prompt inlines its Rules section; the handle's `base_ref`, `head_ref`, and `head_short_name`, Step 3's `current_base_sha` and `current_head_sha`, and the pre-read diff, `--name-status`, and log; the resolved depth; every Step 2 fact; authorization to read any path at `<head_ref>` via `git show` and to run read-only `git log -p` / `git show <base_ref>:<path>` on changed paths; and the instruction to return exactly what its own subagent clause names - never "its Output Format".
 
 Every lens returns `## Findings` with its tier sections (each finding a numbered block carrying its label, Location, and the lens's fields) plus any `out of lens` lines; reliability ends it with a `Resilience Libraries:` line. Additionally: perf at `deep` returns `## Capacity Guidance` and `## Load Plan`; reliability at `deep` returns `## Failure-Mode and Blast-Radius Map`; security returns `## Not verifiable` when a control could not be read.
 
@@ -220,15 +220,15 @@ Every lens returns `## Findings` with its tier sections (each finding a numbered
 Runs once Step 9 has returned (on Core, over core findings alone). Verify, reconcile, and the report all read this set:
 
 1. **Project each lens's findings.** Tier by the severity word in the section heading: perf and security `Critical` / `High` / `Medium` / `Low`, observability and reliability `High` / `Medium` / `Low` (`Low Impact / Quick Wins` is Low). The label is the block's `[Must]` / `[Recommend]` token, kept as returned. Re-file each as this report's finding block: heading from the label and the `file:line` prefix of its Location, `Severity:` the tier, `Scope:` the lens, `Issue:` its Issue, `Impact:` its Impact (security: Attack scenario; reliability: Failure Mode, plus `(assumes: <Assumption>)` when it carried one), and `Fix:`. `System Risk:` on a lens `[Must]` states its reach - reliability's Blast Radius when it has one; otherwise written here from what the defect shares (a pool, the event loop, a tenant boundary, the diagnosis of an incident).
-2. **Merge.** Core (Steps 5-8), Step 3.7, and lens findings making the same claim about the same defect collapse to one entry: strongest label and highest Severity win, one `file:line`, and `Scope:` lists every source (Step 3.7 counts as Core). Distinct claims at one `file:line` stay separate. The merged entry takes the prose that states the mechanism most specifically; when sources disagree on a fact, Step 9.4's evidence settles it. A requirement finding and a defect finding on the same gap merge, the Issue line naming the criterion.
+2. **Merge.** Core (Steps 5-8), Step 3.7, and lens findings making the same claim about the same defect collapse to one entry: strongest label and highest Severity win, one `file:line`, and `Scope:` lists every source (Step 3.7 counts as Core). Distinct claims at one `file:line` stay separate. The merged entry takes the prose that states the mechanism most specifically; when sources disagree on a fact, Step 9.4's evidence settles it. A requirement finding and a defect finding on the same gap merge at the defect's `file:line`, the Issue line naming the criterion.
 3. **Non-finding lines.** A lens `out of lens` line is drafted here as a finding (label per Feedback Labels, Fix written here). `## Architecture Notes` carries each `architecture-guardrail` finding's `Drift:` line by `file:line` (or its `No Violations Found` sentence) and the Step 6 anemic-domain observation; `## Maintainability Notes` carries Step 7's unlabelled bullets (mapping layers, test verbosity, comment cruft); the labelled findings those atomics raise join the set in item 2. A lens's non-finding sections (Capacity Guidance, Load Plan, the Failure-Mode map, Not verifiable) render verbatim after Next Steps; reliability's `Resilience Libraries:` line goes into Summary Notes.
-4. **Next Steps.** One entry per published finding: `[Implement]` when the fix is local to the PR, `[Delegate]` with a `[scope: <owner>]` token when it leaves the PR; plus one `[Delegate]` `[Recommend]` `[scope: verify]` per security Not verifiable entry.
+4. **Next Steps.** One entry per published finding: `[Implement]` when the fix is in this repository's code, a file the diff does not touch included, `[Delegate]` with a `[scope: <owner>]` token when another owner (dependencies, schema, platform, infra, another team) must act; plus one `[Delegate]` `[Recommend]` `[scope: verify]` per security Not verifiable entry.
 
 ### Step 9.4 - Verify Findings
 
 Use skill: `review-finding-verify` with the Step 9.3 set, the diff already read, and `base_ref` / `head_ref` - one row per assembled entry, so the tally counts each defect once.
 
-Runs before reconciliation so prior-round matching sees the corrected set. Publish only rows whose Verdict is not `Dropped`, carrying the `Label` and `Annotation` columns. A published finding on a file the name-status does not list carries `_(pre-existing)_`, written first, when verify gave it no group opening `pre-existing` (an `Unverified` row gets none) - added at publish time, never in a projection. The annotation sits on the finding heading, each its own `_(...)_` group: the combined `_(pre-existing; newly reachable via ...)_` is written `_(pre-existing)_ _(newly reachable via ...)_`, because `review-prior-findings-reconcile` matches `_(pre-existing)_` exactly. Fill Summary's `Findings verified:` in the atomic's Summary form.
+Runs before reconciliation so prior-round matching sees the corrected set. Publish only rows whose Verdict is not `Dropped`, carrying the `Label` and `Annotation` columns; a `no cite` row (its `file:line` cell a bare path or a construct name) publishes its heading at `<path>:1` of that file, else of the changed file whose hunk raised it, keeping `_(unverified: no cite)_` - this `path:line` form replaces verify's bare-path heading, because reconcile parses only `path:line`. A published finding on a file the name-status does not list carries `_(pre-existing)_`, written first, when verify gave it no group opening `pre-existing` (an `Unverified` row gets none) - added at publish time, never in a projection. The annotation sits on the finding heading, each its own `_(...)_` group: the combined `_(pre-existing; newly reachable via ...)_` is written `_(pre-existing)_ _(newly reachable via ...)_`, because `review-prior-findings-reconcile` matches `_(pre-existing)_` exactly. Fill Summary's `Findings verified:` in the atomic's Summary form; the verify table stays internal.
 
 ### Step 9.5 - Reconcile Prior Findings (round 2+ only)
 
@@ -272,7 +272,7 @@ Emit `report_body` as raw Markdown; the fence below delimits the template for di
 - **Assessment:** Approve | Request Changes | Discuss - <open [Must] count; on Discuss, the assumption to settle>
 - **Risk Level:** Low | Medium | High | Critical   {the atomic's line as emitted}
 - **Blast Radius:** Narrow | Moderate | Wide | Critical   {the atomic's line as emitted - parenthetical or two-state form included}
-- **Stack:** Node.js <version>{ (<file>: <value>)} / <TypeScript <version> | JavaScript> / <NestJS | Express | mixed> <version> / <Prisma | TypeORM | Prisma + TypeORM | other> <version>   {Node from `engines.node`, else `.nvmrc`, else `.node-version` - a later file whose version the first does not admit (`engines.node` as a range, `.nvmrc` as a version prefix - `22` admits `22.11.0`; an alias such as `lts/*` is never admitted) appended as ` (<file>: <value>)`; the rest from package.json; omit one it does not pin}
+- **Stack:** Node.js <version>{ (<file>: <value>)} / <TypeScript <version> | JavaScript> / <NestJS | Express | mixed> <version> / <Prisma | TypeORM | Prisma + TypeORM | other> <version>   {Node from `engines.node`, else `.nvmrc`, else `.node-version` - a later file whose version the first does not admit (`engines.node` as a range, `.nvmrc` as a version prefix - `22` admits `22.11.0`; an alias such as `lts/*` is never admitted) appended as ` (<file>: <value>)`; the rest as `package.json` declares them, written as declared (`^5.9.3`); omit one it does not list; this template is the line's whole rendering, in place of stack-detect's `<Language> / <Framework>` form}
 - **Scope:** Core | +Perf | +Sec | +Obs | +Rel | Full   {plus the Step 4 annotation when one applies}
 - **Depth:** standard | deep   {append `auto-promoted from standard; Blast Radius: <level>` when promoted}
 - **Round:** <N>   {round 2+ only}
@@ -352,8 +352,8 @@ Fix: ...
 
 1. **[Implement]** [Must] file:line - <one-line action>
 2. **[Implement]** [Recommend] file:line - <action> (open since round 1)
-3. **[Delegate]** [Recommend] [+Sec] - run `/task-node-review-security` (suppressed signal: <signal>)
-4. **[Delegate]** [Recommend] [scope: platform] - <action for a fix leaving the PR>
+3. **[Delegate]** [Recommend] [+Sec] - run `/task-node-review-security` (suppressed signals: <signals>)
+4. **[Delegate]** [Recommend] [scope: platform] - <action another owner must take>
 
 ## <Lens section title>   {each non-finding section a lens returned, verbatim - Step 9.3}
 ```
@@ -365,7 +365,7 @@ Fix: ...
 - [ ] Step 3: `review-precondition-check` ran with the argument, `--base`, and `report_type: review` (or handle received); `branch` = `head_short_name`; SHAs captured before the diff, name-status, and log were read once
 - [ ] Step 3.5: round decided from the handle and the prior report's Summary `Scope:` line before the diff, name-status, and log reads; no-op exits without writing
 - [ ] Step 3.7: `review-change-intent` ran; Change Brief rendered; requirement lines and traceability present together or omitted together; its findings joined the set
-- [ ] Step 4: Risk and Blast Radius stated as emitted; depth promoted on the right value; scope resolved with its annotation; a `[Delegate]` per suppressed signal; short-circuit noted when taken
+- [ ] Step 4: Risk and Blast Radius stated as emitted; depth promoted on the right value; scope resolved with its annotation; a `[Delegate]` per suppressed category; short-circuit noted when taken
 - [ ] Step 5: touched-area atomics loaded (called-into areas too at `deep`); API contract gate ran on a contract-change signal; the non-atomic checks applied
 - [ ] Steps 6-8: guardrails, AI-quality, and maintainability applied - or skipped by the short-circuit
 - [ ] Step 9: lenses spawned in parallel with the prompt contract (or run inline, noted); each subagent loaded behavioral-principles, or rules inlined; failed scopes noted

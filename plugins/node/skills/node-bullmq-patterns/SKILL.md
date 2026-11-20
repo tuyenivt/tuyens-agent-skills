@@ -9,7 +9,7 @@ user-invocable: false
 
 # BullMQ Patterns
 
-> Load `Use skill: stack-detect` first. The detected framework picks the form below - NestJS: `@nestjs/bullmq` (`@Processor` / `WorkerHost`); any other framework or unknown: plain `Queue` / `Worker` - and surfaces only in the design block's `Stack:` line.
+> Load `Use skill: stack-detect` first. The detected framework picks the form below - NestJS: `@nestjs/bullmq` (`@Processor` / `WorkerHost`); any other framework or unknown: plain `Queue` / `Worker` - and surfaces only in the design block's `Stack:` line. That line's template is its whole rendering, in place of stack-detect's `<Language> / <Framework>` form.
 
 ## When to Use
 
@@ -33,6 +33,7 @@ user-invocable: false
 ### Queue + Enqueue (NestJS)
 
 ```typescript
+import { Injectable } from "@nestjs/common";
 import { InjectQueue } from "@nestjs/bullmq";
 import { Queue } from "bullmq";
 
@@ -62,6 +63,9 @@ export class OrderService {
 ### Worker (NestJS Processor)
 
 ```typescript
+import { Processor, WorkerHost } from "@nestjs/bullmq";
+import { Job } from "bullmq";
+
 @Processor(ORDER_QUEUE)
 export class OrderProcessor extends WorkerHost {
   constructor(private readonly prisma: PrismaService, private readonly fulfillment: FulfillmentService) {
@@ -85,6 +89,8 @@ export class OrderProcessor extends WorkerHost {
 Route by `job.name` through one queue when the job types share both a latency class and a rate budget; split them into separate queues when either differs (a shared per-key budget stays one Redis bucket across the queues). A job added to a queue whose processor has no case for its name reaches the `default` branch - that is the signal of a producer enqueuing to the wrong queue.
 
 ```typescript
+import { UnrecoverableError } from "bullmq";
+
 async process(job: Job): Promise<void> {
   switch (job.name) {
     case "send-confirmation-email": return this.email.send(job.data.orderId);
@@ -155,7 +161,7 @@ for (const t of tenants) {
 }
 ```
 
-Always set `tz`. Without it the next run is computed in the local zone of whichever process computes it - the producer that upserts first, the worker afterwards - so the first fire and the rest can disagree.
+Always set `tz`. Without it the next run is computed in the local zone of whichever process computes it - the producer that upserts first, the worker afterwards - so the first fire and the rest can disagree. A schedule has one owner: a `@Cron` or `setInterval` in the API fires once per replica, and beside a job scheduler for the same work it runs that work twice - keep the scheduler and delete the in-process timer (a finding; the Scheduled table lists the scheduler only).
 
 ### Delayed, Cancellable One-Shot
 
@@ -254,7 +260,7 @@ expect(mockQueue.add).toHaveBeenCalledWith(
 
 ## Output Format
 
-When authoring, emit this design block plus the queue, worker, and scheduler code it describes; a build over existing code is authoring plus review - findings for the existing defects the change touches, then the block. When reviewing or diagnosing, the consuming workflow owns the finding envelope; invoked standalone, each finding is a `### [Must] file:line` or `### [Recommend] file:line` heading (`pasted:<construct>` when the input names no file) followed by `Issue:` and `Fix:` lines, `[Must]` first - `[Must]` when it risks incorrect behaviour, data loss, or a security hole, `[Recommend]` otherwise. A diagnosis opens with one `Symptom: <as reported> -> <each cause at file:line>` line per reported symptom, and a question the request asks outright gets one `Ruling:` line; both precede the findings. After the findings, emit this block as the target state: every row shows the corrected value, and a row the current code violates ends ` - GAP (was: <observed>)`; a value the read set cannot establish (a Redis policy, a vendor budget) is `unknown - <source> not read`, never a GAP.
+When authoring, emit this design block plus the queue, worker, and scheduler code it describes; a build or design over existing code is authoring plus review - a finding for each existing defect in a file the change edits, then the block. When reviewing or diagnosing, the consuming workflow owns the finding envelope; invoked standalone, each finding is a `### [Must] file:line` or `### [Recommend] file:line` heading (`pasted:<construct>` when the input names no file) followed by `Issue:` and `Fix:` lines, `[Must]` first - `[Must]` when it risks incorrect behaviour, data loss, or a security hole, `[Recommend]` otherwise. A diagnosis opens with one `Symptom: <as reported> -> <each cause at file:line>` line per reported symptom, and each decision the request asks for outright (a yes/no, a choice between options, a value to set - not "what is wrong" or "what do we change", which the rest of the output answers) gets its own `Ruling:` line; both precede the findings. After the findings, emit this block as the target state: every row shows the corrected value, and a cell the current code violates ends ` - GAP (was: <observed>)`; a value the read set cannot establish (a Redis policy, a vendor budget, the longest job's duration) is `unknown - <source> not read`, never a GAP or a proposed number.
 
 ```
 ## BullMQ Design

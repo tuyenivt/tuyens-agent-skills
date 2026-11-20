@@ -7,7 +7,7 @@ metadata:
 user-invocable: false
 ---
 
-> Load `Use skill: stack-detect` first; the detected framework picks the NestJS or the Express variant of each pattern (both only when stack-detect reports `unknown`; a named framework that is neither - Fastify, Koa, plain `http` - takes the Express form as middleware-shaped guidance) and surfaces only in the `**Stack:**` line above the blocks; the Express major comes from the `express` version in `package.json` - unreadable, the line says `Express` and both the 4 and 5 forms apply.
+> Load `Use skill: stack-detect` first; the detected framework picks the NestJS or the Express variant of each pattern (both only when stack-detect reports `unknown`; a named framework that is neither - Fastify, Koa - takes the Express form as middleware-shaped guidance) and surfaces only in the `**Stack:**` line above the blocks; the Express major comes from the `express` version in `package.json` - unreadable, the line says `Express` and both the 4 and 5 forms apply. That line's template is its whole rendering, in place of stack-detect's `<Language> / <Framework>` form.
 
 Canonical "build it right" security patterns for NestJS / Express. `task-node-review-security` delegates here and only flags deviations.
 
@@ -45,6 +45,10 @@ Canonical "build it right" security patterns for NestJS / Express. `task-node-re
 Pick the algorithm from the topology first: HS256 only when one service both signs and verifies; **RS256 whenever any other service verifies**, so the verifier holds only the public key.
 
 ```typescript
+import { ConfigService } from '@nestjs/config';
+import { JwtModule } from '@nestjs/jwt';
+import { ExtractJwt } from 'passport-jwt';
+
 // auth.module.ts - RS256 (cross-service). For single-service HS256, swap the key pair for `secret:`.
 JwtModule.registerAsync({
   useFactory: (config: ConfigService<Env, true>) => ({
@@ -96,6 +100,9 @@ The same applies to writes (`updateMany({ where: { id, ownerId } })` and check t
 **NestJS - `ValidationPipe` global + DTO classes:**
 
 ```typescript
+import { ValidationPipe } from '@nestjs/common';
+import { IsInt, IsNumber, IsString, Min } from 'class-validator';
+
 app.useGlobalPipes(new ValidationPipe({
   whitelist: true,             // strip unknown fields
   forbidNonWhitelisted: true,  // 400 on unknown
@@ -205,6 +212,8 @@ Sign what you send so customers can verify it: `HMAC-SHA256(endpointSecret, `${t
 ### File Upload and Import
 
 ```typescript
+import { BadRequestException, Post, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { fileTypeFromBuffer } from 'file-type';     // ESM-only since v17 - a CommonJS build needs Node 20.19+ / 22.12+ require(esm) or file-type@16 (FileType.fromBuffer); file-type 21 on Node 20.19 (22 needs 22+)
 import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
@@ -239,6 +248,12 @@ Express: `multer({ storage: memoryStorage(), limits: { fileSize: 10 * 1024 * 102
 Prefer the SDK's helper: Stripe `stripe.webhooks.constructEvent`, Slack `verifySlackRequest` (`@slack/bolt`), GitHub `verify` (`@octokit/webhooks-methods`), Twilio `twilio.validateRequest` / `validateRequestWithBody`, Plaid `/webhook_verification_key/get` + `jose`. Hand-rolled:
 
 ```typescript
+import { Headers, HttpCode, Req, SetMetadata, UnauthorizedException, type RawBodyRequest } from '@nestjs/common';
+import express, { type Request } from 'express';
+import { createHmac, timingSafeEqual } from 'node:crypto';
+
+export const Public = () => SetMetadata('isPublic', true);   // the global guard reads it
+
 @Public()
 @Post('webhooks/stripe')
 @HttpCode(200)
@@ -270,6 +285,9 @@ A signed download link (`/statements/:id?exp=..&sig=..`) is the same shape: `HMA
 ### Secrets and Typed Config
 
 ```typescript
+import { ConfigModule } from '@nestjs/config';
+import { z } from 'zod';
+
 // config.schema.ts
 export const ConfigSchema = z.object({
   DATABASE_URL: z.url(),                              // Zod 4; Zod 3 spells it z.string().url()
@@ -341,6 +359,8 @@ const agent = new https.Agent({ rejectUnauthorized: false });
 ### Password Storage
 
 ```typescript
+import * as argon2 from 'argon2';
+
 const DUMMY = await argon2.hash('dummy-password', { type: argon2.argon2id });   // once, at boot
 const user = await users.findByEmail(email);
 const ok = await argon2.verify(user?.passwordHash ?? DUMMY, password);         // same work either way
@@ -357,7 +377,7 @@ Cookie-authenticated routes that change state need CSRF protection: `SameSite=La
 
 ## Output Format
 
-When authoring, emit the `**Stack:**` line, then one block per pattern applied (every slot repeated per block) plus the code; a build over existing code is authoring plus review - findings for the existing defects the change touches, then the blocks. When reviewing or diagnosing, the consuming workflow owns the finding envelope; invoked standalone, the output opens with the `**Stack:**` line, then each finding is a `### [Must] file:line` or `### [Recommend] file:line` heading (`pasted:<construct>` when the input names no file) followed by `Issue:` and `Fix:` lines and then `Pattern:` and `Risk Mitigated:` only - the heading is the surface and `Fix:` is the change. `[Must]` first; `[Must]` when it risks incorrect behaviour, data loss, or a security hole, `[Recommend]` otherwise. One finding per defect at one site; related sub-defects at the same site (a webhook's scheme, freshness, and dedupe) are one finding, and a site with defects under two Patterns (a `main.ts` missing both the body limit and `whitelist`) is one finding per Pattern. A diagnosis opens with one `Symptom: <as reported> -> <each cause at file:line>` line per reported symptom, and a question the request asks outright gets one `Ruling:` line; both precede the findings.
+When authoring, emit the `**Stack:**` line, then one block per pattern applied (every slot repeated per block) plus the code; a build or design over existing code is authoring plus review - a finding for each existing defect in a file the change edits, then the blocks. When reviewing or diagnosing, the consuming workflow owns the finding envelope; invoked standalone, the output opens with the `**Stack:**` line, then each finding is a `### [Must] file:line` or `### [Recommend] file:line` heading (`pasted:<construct>` when the input names no file) followed by `Issue:` and `Fix:` lines and then `Pattern:` and `Risk Mitigated:` only - the heading is the surface and `Fix:` is the change. `[Must]` first; `[Must]` when it risks incorrect behaviour, data loss, or a security hole, `[Recommend]` otherwise. One finding per defect at one site; related sub-defects at the same site (a webhook's scheme, freshness, and dedupe) are one finding, and a site with defects under two Patterns (a `main.ts` missing both the body limit and `whitelist`) is one finding per Pattern. A finding that holds only if a file outside the read set is as assumed keeps the label its risk earns and opens `Issue:` with `Assumes <what> - <file> not read:`. A diagnosis opens with one `Symptom: <as reported> -> <each cause at file:line>` line per reported symptom, and each decision the request asks for outright (a yes/no, a choice between options, a value to set - not "what is wrong" or "what do we change", which the rest of the output answers) gets its own `Ruling:` line; both precede the findings.
 
 ```
 **Stack:** {NestJS | Express 4 | Express 5 | Express (major unreadable - 4 and 5 forms shown) | <other> (Express form, middleware-shaped) | unknown (NestJS and Express shown)} + {Passport JWT | jose | jsonwebtoken | none - no JWT surface}
@@ -374,6 +394,4 @@ Risk Mitigated: {auth bypass | broken object-level authorization | mass assignme
 ## Avoid
 
 - `z.looseObject` / `.loose()` (Zod 3 `.passthrough()`) schemas on persisted input
-- `===` on signatures / tokens - use `crypto.timingSafeEqual` on equal-length buffers
 - `NODE_TLS_REJECT_UNAUTHORIZED=0` anywhere outside a test fixture
-- `csurf` (deprecated)

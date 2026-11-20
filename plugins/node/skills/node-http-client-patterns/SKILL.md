@@ -26,7 +26,7 @@ user-invocable: false
 - In-process retry budget is small (2-3 attempts, exponential with jitter, capped under the caller's own deadline) - longer waits go to BullMQ where the queue owns scheduling, and the processor then calls with 1 attempt
 - One client wrapper per third party (`StripeClient`, `ShipFastClient`) - base URL, auth, timeout, retry, breaker, error translation in one place; no scattered `fetch('https://api.x.com/...')` in business code. Retry policy is per **call site**: the same vendor called from a sync handler and from a worker gets two named policy profiles on one client, not two clients
 - Non-2xx, transport, and parsing failures translate to a domain `UpstreamError` / `ValidationError` / `InternalError` (`node-exception-handling`; a project with no such hierarchy gets it in the same change) at the wrapper boundary - `fetch` never throws on a status, so the wrapper checks `res.ok` itself, and `TypeError: fetch failed` never leaks to controllers
-- The connection pool lives in the **agent**: build one `undici.Agent` / `http.Agent` (or rely on the global agent, keep-alive since Node 19) at module load, never per request. `axios.create` / `got.extend` only merge config - construct them once for the interceptors and hooks, not for pooling
+- The connection pool lives in the **agent**: build one `undici.Agent` / `http.Agent` (or rely on the global agent, keep-alive since Node 19) at module load, never per request - a per-request agent defeats keep-alive and surges TCP / TLS handshakes. `axios.create` / `got.extend` only merge config - construct them once for the interceptors and hooks, not for pooling
 - Tests use MSW to intercept HTTP at the network layer - never patch `global.fetch` or `axios.get` directly
 - A user-influenced URL (a customer webhook endpoint, a "send test" button) goes through the SSRF guard in `node-security-patterns`, not a vendor wrapper
 
@@ -55,13 +55,13 @@ export class HttpStatusError extends Error {
   constructor(readonly status: number, readonly headers: Headers) { super(`HTTP ${status}`); }
 }
 
-const RETRYABLE_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);   // + 409 carrying Retry-After
+const RETRYABLE_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);   // + 409 on a keyed request, in callWithRetry
 const PRE_ACCEPTANCE = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT']);
 const TRANSPORT = new Set([...PRE_ACCEPTANCE, 'ECONNRESET', 'ETIMEDOUT', 'UND_ERR_SOCKET', 'UND_ERR_HEADERS_TIMEOUT']);
 
 export type Profile = { attempts: number; baseMs: number; perAttemptMs: number; totalMs: number };
-// retryAfterSend: true only for GET/HEAD/PUT/DELETE, or a POST carrying an idempotency key
-export type Policy = Profile & { retryAfterSend: boolean };
+// retryAfterSend: true only for GET/HEAD/PUT/DELETE, or a POST carrying an idempotency key (keyed: true)
+export type Policy = Profile & { retryAfterSend: boolean; keyed?: boolean };
 
 // Seconds or an HTTP-date; null when absent or invalid; a past date clamps to 0
 export function parseRetryAfter(h: string | null): number | null {
@@ -75,9 +75,8 @@ export function parseRetryAfter(h: string | null): number | null {
 export function classify(e: unknown): { status?: number; preAcceptance: boolean; retryable: boolean } {
   const status = e instanceof HttpStatusError ? e.status : undefined;
   if (status !== undefined) {
-    const retryAfter409 = status === 409 && e instanceof HttpStatusError && e.headers.has('retry-after');
     // 408 / 425 / 429 are refusals - the request was not processed; a 5xx stays ambiguous
-    return { status, preAcceptance: [408, 425, 429].includes(status), retryable: RETRYABLE_STATUS.has(status) || retryAfter409 };
+    return { status, preAcceptance: [408, 425, 429].includes(status), retryable: RETRYABLE_STATUS.has(status) };
   }
   // our own AbortSignal.timeout rejects with a DOMException named TimeoutError - no .cause, numeric .code
   if ((e as Error)?.name === 'TimeoutError') return { preAcceptance: false, retryable: true };
@@ -96,8 +95,9 @@ export async function callWithRetry<T>(
       return await call(outer ? AbortSignal.any([outer, attemptSignal]) : attemptSignal);
     } catch (e) {
       const c = classify(e);
+      const retryable = c.retryable || (c.status === 409 && p.keyed === true);   // the in-flight duplicate of a keyed request
       // a timeout or 5xx after the body was flushed is AMBIGUOUS - the server may have accepted it
-      if (!c.retryable || !(p.retryAfterSend || c.preAcceptance) || attempt >= p.attempts) throw e;
+      if (!retryable || !(p.retryAfterSend || c.preAcceptance) || attempt >= p.attempts) throw e;
       const retryAfter = parseRetryAfter(e instanceof HttpStatusError ? e.headers.get('retry-after') : null);
       const backoff = Math.min(p.baseMs * 2 ** (attempt - 1), 1_000) * (0.5 + Math.random() * 0.5);
       const wait = retryAfter ?? backoff;                       // never undercut Retry-After
@@ -116,6 +116,8 @@ export const queued: Profile = { attempts: 1, baseMs: 0, perAttemptMs: 10_000, t
 The helper is `fetch`-shaped. For axios, normalise the `AxiosError` before `classify()` sees it:
 
 ```typescript
+import axios from 'axios';
+
 const toRetryError = (e: unknown): unknown => {
   if (!axios.isAxiosError(e)) return e;
   if (e.response) return new HttpStatusError(e.response.status, new Headers(e.response.headers as Record<string, string>));
@@ -124,7 +126,7 @@ const toRetryError = (e: unknown): unknown => {
 };
 ```
 
-Wrap the call as `callWithRetry((signal) => client.get(url, { signal }).catch((e) => { throw toRetryError(e); }), p)`. Size `interactive` under the caller's deadline: `attempts x perAttemptMs + waits <= caller deadline - the caller's own work`. An 800 ms request budget with ~200 ms of its own work leaves ~600 ms: `{ attempts: 2, perAttemptMs: 250, baseMs: 50, totalMs: 600 }`, or one attempt when even that does not fit; two sequential calls under one caller deadline share it, so the second's `totalMs` and `perAttemptMs` are both capped at the deadline minus the elapsed time. `queued` makes one attempt because the queue owns retry - and the queue's own `attempts` is subject to the same idempotency rule. If `Retry-After` exceeds the budget, throw and let the caller decide: surface a domain error, or enqueue a BullMQ job that retries with the queue's `attempts` + `backoff`.
+Wrap the call as `callWithRetry((signal) => client.get(url, { signal }).catch((e) => { throw toRetryError(e); }), p)`. Size `interactive` under the caller's deadline: `attempts x perAttemptMs + waits <= caller deadline - the caller's own work`. An 800 ms request budget with ~200 ms of its own work leaves ~600 ms: `{ attempts: 2, perAttemptMs: 250, baseMs: 50, totalMs: 600 }`, or one attempt when even that does not fit; two sequential calls under one caller deadline share it, so the second's `totalMs` and `perAttemptMs` are both capped at the deadline minus the elapsed time. Parallel calls each take the whole remaining deadline - they overlap, not add - under `Promise.allSettled`, so one vendor's failure leaves the others' results. `queued` makes one attempt because the queue owns retry - and the queue's own `attempts` is subject to the same idempotency rule. If `Retry-After` exceeds the budget, throw and let the caller decide: surface a domain error, or enqueue a BullMQ job that retries with the queue's `attempts` + `backoff`.
 
 A `Retry-After` from a **per-key** upstream (a per-store or per-tenant API) throttles that key only: in a worker, defer that job (`job.moveToDelayed`), never pause the whole queue - see `node-bullmq-patterns`.
 
@@ -133,6 +135,8 @@ A `Retry-After` from a **per-key** upstream (a per-store or per-tenant API) thro
 A `POST` becomes retry-safe with an idempotency key the vendor honours. Key it on the **attempt**, not the business object, whenever the payload for that object can change: a same-parameter retry replays the cached result (a decline stays a decline), and a retry with a new card under the same key is rejected as a parameter mismatch.
 
 ```typescript
+import Stripe from 'stripe';
+
 // Stripe: the SDK retries on its own (maxNetworkRetries) with an auto-generated key - set it
 // explicitly and put no second retry layer around the SDK
 const stripe = new Stripe(key, { maxNetworkRetries: 2, timeout: 5_000 });
@@ -168,6 +172,8 @@ A timeout or 5xx after the request body was flushed is **ambiguous**, not failed
 ### Delegating to BullMQ When the Budget Blows
 
 ```typescript
+import { BrokenCircuitError, BulkheadRejectedError } from 'cockatiel';
+
 async sendInvoice(orderId: string): Promise<void> {
   try {
     await this.sendgrid.sendInvoice(orderId, interactive);
@@ -192,11 +198,16 @@ async sendInvoice(orderId: string): Promise<void> {
 
 BullMQ's exponential backoff is `delay x 2^(attemptsMade - 1)`: 8 attempts at 30s wait 30s + 60s + ... + 1920s, about 63 minutes without jitter (`jitter: 0.5` draws each wait from its upper half: 32-63 minutes). BullMQ 5.54+ takes `jitter` (0-1) on the built-in backoff; on older ones register a custom `settings.backoffStrategy` on the Worker.
 
-Rule of thumb: **in-process retry seconds, BullMQ retry minutes-to-hours**. Once the queue owns the retry, the processor calls the vendor with the `queued` profile (1 attempt) - otherwise 8 job attempts x 2 `interactive` attempts is 16 upstream calls per failure, the multiplied budget `ops-resiliency` prohibits. A non-retryable failure in the processor (a `ValidationError`, an `InternalError` from a 401/403 or other non-retryable 4xx - never a 408/425/429, which arrive as `UpstreamError`) throws `UnrecoverableError` - `node-bullmq-patterns`.
+Rule of thumb: **in-process retry seconds, BullMQ retry minutes-to-hours**. Once the queue owns the retry, the processor calls the vendor with the `queued` profile (1 attempt) - otherwise 8 job attempts x 2 `interactive` attempts is 16 upstream calls per failure, the multiplied budget `ops-resiliency` prohibits. A non-retryable failure in the processor (a `ValidationError`, an `InternalError` from a 401/403 or other non-retryable 4xx - never a 408/425/429 or a keyed request's 409, which arrive as `UpstreamError`) throws `UnrecoverableError` - `node-bullmq-patterns`.
 
 ### Per-Vendor Client Wrapper
 
 ```typescript
+import { Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { bulkhead, circuitBreaker, ConsecutiveBreaker, handleWhen } from 'cockatiel';
+import { PinoLogger } from 'nestjs-pino';
+
 // One file owns the carrier; everywhere else injects this
 @Injectable()
 export class ShipFastClient {
@@ -240,12 +251,12 @@ export class ShipFastClient {
           throw new HttpStatusError(res.status, res.headers);
         }
         return (await res.json()) as Shipment;
-      }, { ...profile, retryAfterSend: true });
+      }, { ...profile, retryAfterSend: true, keyed: true });
     } catch (e) {
       const { status, retryable } = classify(e);
       if (status === 400 || status === 422) throw new ValidationError('shipfast rejected the shipment', e);
       if (status === 401 || status === 403) throw new InternalError('shipfast credentials or config', e);  // our fault - page
-      if (retryable || status === undefined) throw new UpstreamError('shipfast unavailable', e);            // 408/425/429/5xx/transport
+      if (retryable || status === 409 || status === undefined) throw new UpstreamError('shipfast unavailable', e);   // 408/409 (in-flight duplicate)/425/429/5xx/transport
       throw new InternalError(`shipfast responded ${status}`, e);
     }
   }
@@ -253,21 +264,6 @@ export class ShipFastClient {
 ```
 
 One translation point per vendor: HTTP status -> domain error. Controllers see `ValidationError` / `UpstreamError` / `InternalError`, never an `HttpStatusError`, `AxiosError`, or `TypeError: fetch failed`. The breaker counts only `UpstreamError` (a 4xx is the caller's problem, not the vendor's health); without cockatiel, a consecutive-failure counter with an open-until timestamp and a half-open state that admits one probe call is the same breaker. A caller that has a fallback (a cached rate, a default estimate) catches `UpstreamError` and logs the original failure at WARN; which fallback is acceptable - fail open, fail closed, send to review - is a product decision the call site states. Give each caller class its own bulkhead when their latency classes differ (a checkout handler and a nightly job). An outbound call issued inside a database transaction is `node-transaction-patterns`' defect (I/O outside the transaction, or an outbox), not a retry-policy finding.
-
-### Module-Level Clients, Not Per-Request
-
-```typescript
-// Bad - a new Agent (and connection pool) per request
-@Get()
-list() {
-  return fetch(url, { dispatcher: new Agent({ keepAliveTimeout: 10_000 }) });
-}
-
-// Good - the agent and the client are built once and injected
-constructor(private readonly users: UsersClient) {}
-```
-
-A per-request `undici.Agent`, `http.Agent`, or an `agent:` option built per request defeats keep-alive and surges TCP / TLS handshakes.
 
 ### Testing with MSW
 
@@ -297,18 +293,18 @@ it('translates a 503 into UpstreamError', async () => {
 
 ## Output Format
 
-When authoring, emit the blocks plus the client code they describe; a build over existing code is authoring plus review (the envelope below carries the existing defects). Emit one block per **vendor call site** - a vendor called from both a handler and a processor gets two blocks, since the policy differs, and so does a handler issuing a GET and a POST to one vendor when their retry policies differ; a user-supplied URL is its own block with the `user-supplied URL` Vendor value. A module of exported functions that owns one vendor's base URL and auth is a wrapper too; `scattered` is for calls with no shared owner. When reviewing or diagnosing, also emit `ops-resiliency`'s Resiliency Assessment envelope with a Node binding in every Recommendation: the blocks describe current state, the envelope carries the finding, severity, and fix. A diagnosis opens with one `Symptom: <as reported> -> <each cause at file:line>` line per reported symptom, and a question the request asks outright gets one `Ruling:` line; both precede the blocks, and a fix order goes in the envelope as its Gaps' severity order.
+When authoring, emit the blocks plus the client code they describe; a build or design over existing code is authoring plus review - the blocks describe the built state, and the envelope below carries each existing defect in a file the change edits. Emit one block per **vendor call site** - a vendor called from both a handler and a processor gets two blocks, since the policy differs, and so does a handler issuing a GET and a POST to one vendor when their retry policies differ; a user-supplied URL is its own block with the `user-supplied URL` Vendor value. A module of exported functions that owns one vendor's base URL and auth is a wrapper too; `scattered` is for calls with no shared owner. When reviewing or diagnosing, also emit `ops-resiliency`'s Resiliency Assessment envelope with a Node binding in every Recommendation: the blocks describe current state, the envelope carries the finding, severity, and fix. `Timeout` reads `idle timers only (defect)` for a bare `fetch` or an axios `timeout`, `MISSING` for an axios call with neither `timeout` nor `signal`, and `SDK-owned: default <N> ms` for an SDK left on its own default. `Retry Policy` reads `misconfigured: <what> (defect)` for a bounded retry no other defect value names (no backoff or jitter, a non-transient status retried, an `axiosRetry` on the wrong instance). A test gap shows only in the block's `Tests:` line - the envelope has no item for it. A diagnosis opens with one `Symptom: <as reported> -> <each cause at file:line>` line per reported symptom, and each decision the request asks for outright (a yes/no, a choice between options, a value to set - not "what is wrong" or "what do we change", which the rest of the output answers) gets its own `Ruling:` line; both precede the blocks, and a fix order goes in the envelope as its Gaps' severity order.
 
 ```
 Vendor: {<vendor name, e.g. Stripe, ShipFast> | internal-service-<name> | user-supplied URL}
 
-Call Site: {sync handler file:line | BullMQ processor file:line}
+Call Site: {sync handler file:line | BullMQ processor file:line | unknown - caller not read}
 
 Wrapper: {file:line of the client class or module and its HTTP library | scattered - bare calls at <file:line, ...>, needs consolidation}
 
-Timeout: {per-attempt ms and total budget ms | SDK-owned: <option> ms | idle timers only (defect) | MISSING}
+Timeout: {per-attempt ms and total budget ms | SDK-owned: {<option> | default} <N> ms | idle timers only (defect) | MISSING}
 
-Retry Policy: {none | in-process N attempts, expo+jitter, cap M ms | SDK-owned: <option> N | delegated to BullMQ: job attempts {N | unset - 1 attempt, no retry (defect) | unknown - enqueuer not read}, backoff <shape> | status-only loop - thrown errors never retried (defect) | UNBOUNDED (defect) | multiplied: N wrapper x M job attempts (defect)}; Retry-After {honored | ignored (defect) | n/a}
+Retry Policy: {none | in-process N attempts, expo+jitter, cap M ms | SDK-owned: <option> N | delegated to BullMQ: job attempts {N | unset - 1 attempt, no retry (defect) | unknown - enqueuer not read}, backoff <shape> | misconfigured: <what> (defect) | status-only loop - thrown errors never retried (defect) | UNBOUNDED (defect) | multiplied: N wrapper x M job attempts (defect)}; Retry-After {honored | ignored (defect) | n/a}
 
 Idempotency: {GET/HEAD/PUT/DELETE only | Idempotency-Key on POST | app-owned claim key | POST without key, pre-acceptance retry only | NONE on a retried POST (defect) | N/A}
 
@@ -318,11 +314,11 @@ Breaker / Bulkhead: {breaker thresholds and what it counts; bulkhead limit | non
 
 Error Translation: {what HTTP statuses -> what domain errors | upstream status echoed to the caller (defect) | status unchecked - res.json() on any status (defect) | none - vendor error leaks (defect)}
 
-Tests: {MSW handler at path/to/setup.ts | missing | mocks global.fetch (defect)}
+Tests: {MSW handler at path/to/setup.ts | missing | mocks global.fetch or the HTTP library (defect)}
 ```
 
 ## Avoid
 
-- Letting an SDK's or library's own retry interleave with yours - pick one. `axiosRetry(client, opts)` registers its interceptors itself and returns their ids; wrapping it in `interceptors.response.use(...)` only adds a dead no-op interceptor, and calling it on the global `axios` wires nothing on your `client`
+- Letting an SDK's or library's own retry interleave with yours - pick one. `axiosRetry(client, opts)` registers its interceptors itself and returns their ids; wrapping it in `interceptors.response.use(...)` only adds a dead no-op interceptor, and calling it on the global `axios` wires nothing on your `client` while retrying every other caller of the default instance
 - Treating `Retry-After: 600` as if it were milliseconds (it's seconds, or an HTTP-date)
 - One mega-`HttpClient` class for all vendors - one wrapper per vendor, each with its own error map

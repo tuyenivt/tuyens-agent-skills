@@ -34,8 +34,8 @@ Use skill: `stack-detect`; accept a pre-confirmed stack. A backend Node framewor
 
 Record - later steps and every emitted filename branch on them:
 
-- `Framework`, `ORM` (Prisma, TypeORM, or other / none - the project's own migrate command, no ORM atomic), `Database` (the Testcontainers module and engine semantics follow it), `Test framework` (Jest - the default for `unknown` - or Vitest; any other runner is named and its config read in Step 3), and `Build tool` (the runner command). Every runner- or engine-specific recipe below names its Jest / PostgreSQL form first and its Vitest / MySQL form after it.
-- **Test conventions:** the runner config's own `testMatch` / `testRegex` / `roots`, plus the HTTP-stub library, deep-mock helper, and auth fixture already in use. Never assume `*.spec.ts` / `*.e2e-spec.ts`. A NestJS repo usually ships two configs - `jest` in `package.json` (`testRegex: ".*\\.spec\\.ts$"`, which does not match `.e2e-spec.ts`) and `test/jest-e2e.json` - so record which config runs which lane, and emit each file into one that runs it
+- `Framework`, `ORM` (Prisma, TypeORM, or other / none - the project's own migrate command, no ORM atomic), `Database` (the Testcontainers module and engine semantics follow it), `Test framework` (Jest - the default for `unknown` - or Vitest; any other runner is named and its config read in Step 3), and `Build tool` (the runner command). For the Coverage Assessment `**Stack:**` line - its template is the line's whole rendering, in place of stack-detect's `<Language> / <Framework>` form - also `engines.node` and the `typescript`, framework, and ORM versions `package.json` declares, as written (a JavaScript project has no TypeScript segment, and `other` / `none` carry no version). Every runner- or engine-specific recipe below names its Jest / PostgreSQL form first and its Vitest / MySQL form after it.
+- **Test conventions:** the runner config's own `testMatch` / `testRegex` / `roots`, plus the HTTP-stub library, deep-mock helper, and auth fixture already in use. Never assume `*.spec.ts` / `*.e2e-spec.ts`. A NestJS repo usually ships two configs - `jest` in `package.json` (`testRegex: ".*\\.spec\\.ts$"`, which does not match `.e2e-spec.ts`) and `test/jest-e2e.json` - so record which config runs which lane, and emit each file into one that runs it; a lane no config runs (integration specs beside a unit config with no database) gets its own config or pattern, listed under `Infrastructure prerequisites`
 
 ### Step 3 - Read Code and Existing Tests
 
@@ -70,9 +70,9 @@ Use skill: `node-testing-patterns` for wiring and code shapes. Also Use skill: `
 - **Endpoint:** one test per `(method, path, principal-state, outcome)`. Always the happy path. A 4xx validation case **when the route validates input** (a DTO, a Zod schema, a param pipe) - a bare `GET /:id` with no schema has none, and inventing one is a finding (a crash on malformed input there is a Step 9 defect case, asserted against its correct status). 401 when the route is behind authentication; 403 when it carries a role or permission check; an IDOR case (another principal's resource returns 404 / 403) when it is owner- or tenant-scoped. A webhook substitutes its own gate - valid, invalid, missing, and replayed signature; an ungated route (health) gets its happy path only.
 
   Build the app through the shared `configureApp(app)`. Authentication is either real (a token minted from the app's own signing key or `JwtService`) or a stub that still rejects an anonymous request - never an always-allow guard. A global guard is overridable only when registered `{ provide: APP_GUARD, useExisting: JwtAuthGuard }` with `JwtAuthGuard` also a provider, then `.overrideProvider(JwtAuthGuard)`; `overrideGuard(JwtAuthGuard)` never reaches an `APP_GUARD` registered with `useClass`. Express: keep `requireAuth` mounted and inject the principal through the project's auth fixture.
-- **Integration:** a real database of the detected engine - Testcontainers, or a shared test instance with a run-scoped schema prefix where CI has no Docker - never SQLite for a PostgreSQL or MySQL app. One schema per worker - PostgreSQL: Prisma 5-6 `?schema=` on the test URL with `connection_limit` set; Prisma 7 the same per-worker URL for `migrate deploy` plus, on the adapter, `schema`, pool `max`, and `options: '-c search_path=<schema>'` (`schema` only qualifies generated queries; a raw `TRUNCATE` needs the `search_path`); TypeORM `CREATE SCHEMA IF NOT EXISTS <schema>` first (`runMigrations()` does not create it), then the `schema` option plus the worker's `search_path` on the connection (`extra: { options: '-c search_path=<schema>' }`) so raw SQL in migrations lands there too. MySQL: a per-worker database in the URL. Migrate each with the project's own command (`prisma migrate deploy`, `dataSource.runMigrations()`; never `synchronize` in a suite that claims migration coverage), and clear rows in `beforeEach` - PostgreSQL `TRUNCATE ... RESTART IDENTITY CASCADE`, MySQL `SET FOREIGN_KEY_CHECKS=0`, one `TRUNCATE TABLE` per table, then `=1`, all on one connection (the variable is per session) - never the migrations table. Never per-test `BEGIN` / `ROLLBACK` through a pooled client - the rollback can land on another connection. Assert SQL semantics and constraint errors (`P2002`; TypeORM `QueryFailedError.driverError.code` `23505` on PostgreSQL, `ER_DUP_ENTRY` on MySQL).
+- **Integration:** a real database of the detected engine - Testcontainers, or where CI has no Docker daemon a CI service container or a shared test instance with a run-scoped schema prefix - never SQLite for a PostgreSQL or MySQL app. One schema per worker - PostgreSQL: Prisma 5-6 `?schema=` on the test URL with `connection_limit` set; Prisma 7 the same per-worker URL for `migrate deploy` plus, on the adapter, `schema`, pool `max`, and `options: '-c search_path=<schema>'` (`schema` only qualifies generated queries; a raw `TRUNCATE` needs the `search_path`); TypeORM `CREATE SCHEMA IF NOT EXISTS <schema>` first (`runMigrations()` does not create it), then the `schema` option plus the worker's `search_path` on the connection (`extra: { options: '-c search_path=<schema>' }`) so raw SQL in migrations lands there too. MySQL: a per-worker database in the URL. Migrate each with the project's own command (`prisma migrate deploy`, `dataSource.runMigrations()`; never `synchronize` in a suite that claims migration coverage), and clear rows in `beforeEach` - PostgreSQL `TRUNCATE ... RESTART IDENTITY CASCADE`, MySQL `SET FOREIGN_KEY_CHECKS=0`, one `TRUNCATE TABLE` per table, then `=1`, all on one connection (the variable is per session) - never the migrations table. Never per-test `BEGIN` / `ROLLBACK` through a pooled client - the rollback can land on another connection. Assert SQL semantics and constraint errors (`P2002`; TypeORM `QueryFailedError.driverError.code` `23505` on PostgreSQL, `ER_DUP_ENTRY` on MySQL).
 - **DTO / schema:** `validate(plainToInstance(Dto, input, pipeOpts.transformOptions), pipeOpts)` with the global `ValidationPipe`'s own options (a bare `validate()` runs none), or `Schema.safeParse(...)`. Cover unknown-key rejection (`forbidNonWhitelisted: true`, which needs `whitelist: true`; `whitelist` alone strips silently; Zod `.strict()` / `z.strictObject`), missing required, and type mismatch.
-- **BullMQ:** the handler lane is the default - register the processor as a plain provider (or import the handler - an inline `new Worker(name, async (job) => ...)` body is extracted to a named export first) and call it with a mock `Job`; never import `BullModule` there, which opens the Redis socket. Producer side: assert `queue.add(...)` via a `getQueueToken(name)` override (NestJS) or an injected `{ add: jest.fn() }` (Express); enqueue-after-commit belongs to the integration lane. The broker lane is for broker machinery only, in its own file, on Testcontainers Redis, with backoff `delay` - and for stall tests `lockDuration` / `stalledInterval` - overridden to CI-viable values.
+- **BullMQ:** the handler lane is the default - register the processor as a plain provider (or import the handler - an inline `new Worker(name, async (job) => ...)` body is extracted to a named export first) and call it with a mock `Job`; never import `BullModule` there, which opens the Redis socket. Producer side: assert `queue.add(...)` via a `getQueueToken(name)` override (NestJS) or an injected `{ add: jest.fn() }` / `{ add: vi.fn() }` (Express); enqueue-after-commit belongs to the integration lane. The broker lane is for broker machinery only, in its own file, on Testcontainers Redis (without Docker, a CI service container or a shared Redis under a run-scoped queue `prefix`; with neither, the lane is an Infrastructure prerequisite, not a scaffold), with backoff `delay` - and for stall tests `lockDuration` / `stalledInterval` - overridden to CI-viable values.
 - **E2E:** full-stack flows only; nothing an endpoint test covers.
 
 ### Step 6 - Test Data and Fixtures
@@ -92,7 +92,7 @@ Applies to every deliverable that ranks work (Coverage Assessment, Strategy Doc,
 
 ### Step 8 - Suite Health
 
-Runs whenever an existing suite is read; on a Test Scaffolds-only ask, only over the files the scaffolds touch. Each failing box is a finding, routed per the Output Format.
+Runs over Step 9's scope whenever an existing suite is read; on a Test Scaffolds-only ask, only over the files the scaffolds touch. Each failing box is a finding, routed per the Output Format.
 
 - [ ] Containers started once in `globalSetup`, not per spec file. Testcontainers for Node reuses a `.withReuse()` container by default; CI either omits `.withReuse()` or sets `TESTCONTAINERS_REUSE_ENABLE=false`, and reuse conflicts with a `globalTeardown` that stops the container
 - [ ] Jest: `testEnvironment: 'node'`, `forceExit` unset (it hides unclosed handles), `--detectOpenHandles` reviewed; Vitest: `environment: 'node'`, no `teardownTimeout` masking hung handles
@@ -107,7 +107,7 @@ Runs whenever an existing suite is read; on a Test Scaffolds-only ask, only over
 
 ### Step 9 - Review Existing Tests
 
-Skip the review when no suite exists; the known-defect box below governs every new test regardless. Otherwise judge every in-scope test file against Steps 4-8 - the whole suite, or on an ask naming modules or targets the files covering them; above ~50 files, sample every file touching auth, money, or a migration plus the three largest per layer, and state the sample and its size.
+Skip the review when no suite exists; the known-defect box below governs every new test regardless. Otherwise judge every in-scope test file against Steps 4-8 - the whole suite, or on an ask naming existing modules or targets the files covering them; above ~50 files, sample every file touching auth, money, or a migration plus the three largest per layer, and state the sample and its size.
 
 - [ ] Test type matches subject (endpoint -> Supertest, repository -> real database, service -> unit); no `repository.save = jest.fn()` where a real database could assert
 - [ ] Layer classified by what the file boots
@@ -202,7 +202,7 @@ Brace annotations in the templates are authoring notes, never emitted.
 
 **Tooling:** <runner and command, Supertest, TestingModule or the Express app, the database module, the HTTP stub, BullMQ handler lane plus a broker lane where Step 5 requires one>
 
-**Database isolation:** <Testcontainers | shared instance (run prefix)> + per-worker schema + <provisioning command> + TRUNCATE in beforeEach
+**Database isolation:** <Testcontainers | CI service container (run prefix) | shared instance (run prefix)> + per-worker schema + <provisioning command> + TRUNCATE in beforeEach
 
 **Contract testing:** <required | not required | undetermined> - <reason: required when an independently deployed team consumes the API, a message schema has separate producer and consumer deploys, or a shared client library imports it>
 
@@ -211,6 +211,8 @@ Brace annotations in the templates are authoring notes, never emitted.
 **Flake sources:** <ordering dependence, shared rows, unclosed handles | none observed>
 
 **Rulings:** <question -> answer, one line per question the ask poses outright | none>
+
+**Assumptions:** <design facts the plan rests on that neither the code nor the brief settles, each with what changes if it is wrong | none>
 
 **Gaps to close (prioritized):**
 
@@ -228,9 +230,11 @@ Brace annotations in the templates are authoring notes, never emitted.
 | ---- | ----- | ----- | -------- |
 | <path in the project's naming, under a config that runs it> | unit / endpoint / integration / job / e2e / contract / setup | <n> | <P0-P5 - the file's highest band> |
 
-<the files, as fenced blocks in the project's language; `setup` = globalSetup / teardown, factories, fixtures, runner config>
+<the files - written into the project when the run can write, else fenced blocks in the project's language; `setup` = globalSetup / teardown, factories, fixtures, runner config>
 
 **New dev dependencies:** <name@version | none>
+
+**Production edits:** <file:line - the wiring edit a scaffold needs to run, made with it (a `configureApp` shared with `main.ts`, an inline worker body exported); a defect stays unfixed under `Defects found in code under test`, its test red until it is fixed | none>
 
 **Infrastructure prerequisites:** <globalSetup, factories module, the broker-lane invocation, runner config edits | none>
 
@@ -248,12 +252,12 @@ Scaffolds use the project's naming and helpers, factories over literals, typed m
 Mark a line N/A when the selected deliverable does not reach it (a Coverage Assessment emits no scaffolds; a greenfield run has no suite to review, so its Step 9 line covers only the known-defect box).
 
 - [ ] Step 1: `behavioral-principles` loaded
-- [ ] Step 2: stack confirmed; Framework, ORM, Database, Test framework, Build tool, and the project's runner configs, stub library, mock helper, and auth fixture recorded
+- [ ] Step 2: stack confirmed; Framework, ORM, Database, Test framework, Build tool, the Stack-line versions, and the project's runner configs, stub library, mock helper, and auth fixture recorded
 - [ ] Step 3: targets and existing tests read via the project's globs; production app setup and registration style noted; convention overrides recorded with reasons
 - [ ] Steps 4-5: layers mapped; `node-testing-patterns` plus the ORM atomic (Prisma / TypeORM) consulted, and the BullMQ / HTTP-client atomics where the target has a producer or processor / outbound HTTP; endpoint matrix applied with its predicates; auth real or a rejecting stub; per-worker database isolation; handler lane vs broker lane respected
 - [ ] Step 6: factories shared, rebuilt per test
 - [ ] Step 7: bands applied to every ranking deliverable, P0 first; a band that cannot be computed stated, not guessed
-- [ ] Step 8: hygiene boxes run against the suite (scaffold-only asks: the touched files)
+- [ ] Step 8: hygiene boxes run over Step 9's scope (scaffold-only asks: the touched files)
 - [ ] Step 9: tests judged; missing critical-path test files and pinned bugs reported; symptoms traced; sample stated above ~50 files
 - [ ] Deliverables selected by the table; findings routed to a Suite Review; atomic blocks folded, never emitted; every slot filled with project-specific content
 

@@ -7,7 +7,7 @@ metadata:
 user-invocable: false
 ---
 
-> Load `Use skill: stack-detect` first. Use only when the framework is NestJS - a `package.json` listing `@nestjs/core`, or, with `Framework: unknown` (pasted code, no manifest), code under review that imports `@nestjs/*`, is NestJS whatever else it lists. Otherwise the whole output is one line in place of the `**Engine:**` line and nothing else: `Framework: Express - run node-express-overengineering-review` for Express, `Framework: <name> - not a NestJS project; no review` for anything else. `ORM` and `Database` pick the constraint vocabulary and duplicate-key code below, and surface only in the `**Engine:**` line above the categories.
+> Load `Use skill: stack-detect` first. Use only when the framework is NestJS - a `package.json` listing `@nestjs/core`, or, with `Framework: unknown` (pasted code, no manifest), code under review that imports `@nestjs/*`, is NestJS whatever else it lists. Otherwise the whole output is one line in place of the `**Engine:**` line and nothing else: `Framework: Express - run node-express-overengineering-review` for Express, `Framework: <name> - not a NestJS project; no review` for anything else. `ORM` and `Database` pick the constraint vocabulary and duplicate-key code below, and surface only in the `**Engine:**` line above the categories. That line's template is its whole rendering, in place of stack-detect's bare `Database` form.
 
 ## When to Use
 
@@ -19,10 +19,11 @@ user-invocable: false
 - Cite the constraint making the code redundant: FK, a NOT NULL column, unique index, Prisma `@unique` / non-`?` field, TS non-null type, another DTO decorator, `ValidationPipe`, or framework guarantee. A premature abstraction is redundant against a simpler construct that already does the job - name that construct. `TS strict-null` holds when the effective tsconfig (following `extends`) has `strictNullChecks: true`, or `strict: true` with no `strictNullChecks: false`; with no tsconfig in the read set the finding is `[Recommend]` and names strict-null as assumed.
 - Intent - one predicate, shared with `node-express-overengineering-review`:
   - **`[Must]`** when the diff shows a measurable cost: an extra query per write, a wrong or masked status (a mis-mapped exception, a failure answered with a success status), a per-request allocation, or an abstraction whose every consumer is a passthrough. Common instances: manual unique-check before insert, a broad `catch` defeating the global filter, a single-impl service interface, `Scope.REQUEST` on a stateless provider, `BaseService<T>` with one child, a dead `orThrow` null check whose intended 404 answers 500.
-  - **`[Recommend]`** otherwise - dead code that changes no status, a speculative config key, a stacked decorator - and whenever the constraint that makes the code redundant, or the read-site search, lies outside what you could read: state the assumed justification or the unchecked source and ask the author to confirm.
+  - **`[Recommend]`** otherwise - dead code that changes no status, a speculative config key, a stacked decorator.
+  - Unread evidence decides first: when the constraint that makes the code redundant, the read-site search, or a claimed justification lies wholly or partly outside what you could read, the finding is `[Recommend]` whatever label its pattern carries below - state the assumed justification or the unchecked source and ask the author to confirm.
   - Partial justification exempts only the justified members: flag the unjustified ones alone.
-- A construct outside the diff is in scope only when the diff adds a use of it; anchor to its declaration and name the new use.
-- A redundancy with **visible** justification is not a finding. See `Avoid`.
+- A construct outside the diff is in scope only when the diff adds a use of it; anchor to its declaration and name the new use. With no diff (a review of named files), every construct in those files is in scope.
+- A redundancy with **visible** justification is not a finding. See `Avoid`. Visible means in the code or files read: a justification or constraint stated only in a review thread, a PR description, or by the requester, which the files read neither confirm nor refute, is unchecked, so the finding is `[Recommend]` under the unread-evidence rule.
 
 ## Patterns
 

@@ -7,7 +7,7 @@ metadata:
 user-invocable: false
 ---
 
-> Load `Use skill: stack-detect` first. Use only when the framework is Express: a `package.json` listing `@nestjs/core` is NestJS whatever else it lists, and then the whole output is the one line `Framework: NestJS - run node-nestjs-overengineering-review` in place of the `**Engine:**` line and nothing else; any other named non-Express framework gets `Framework: <name> - not an Express project; no review` the same way, while `Framework: unknown` (pasted code, no manifest) proceeds when the code under review imports `express` or the request names Express, and is otherwise the one line `Framework: unknown - not an Express project; no review`. `ORM` and `Database` pick the constraint vocabulary and duplicate-key code below, and surface only in the `**Engine:**` line above the categories. Read the Express major from `package.json` (else the instruction file's `## Tech Stack`): it decides whether an async wrapper is redundant; when neither names it, treat it as 4 and write `Express major unknown - assumed 4` on each `Cleared:` line that depends on it.
+> Load `Use skill: stack-detect` first. Use only when the framework is Express: a `package.json` listing `@nestjs/core` is NestJS whatever else it lists, and then the whole output is the one line `Framework: NestJS - run node-nestjs-overengineering-review` in place of the `**Engine:**` line and nothing else; any other named non-Express framework gets `Framework: <name> - not an Express project; no review` the same way, while `Framework: unknown` (pasted code, no manifest) proceeds when the code under review imports `express` or the request names Express, and is otherwise the one line `Framework: unknown - not an Express project; no review`. `ORM` and `Database` pick the constraint vocabulary and duplicate-key code below, and surface only in the `**Engine:**` line above the categories. That line's template is its whole rendering, in place of stack-detect's bare `Database` form. Read the Express major from `package.json` (else the instruction file's `## Tech Stack`): it decides whether an async wrapper is redundant; when neither names it, treat it as 4 and write `Express major unknown - assumed 4` on each `Cleared:` line that depends on it.
 
 ## When to Use
 
@@ -15,13 +15,14 @@ Reviewing Express diffs that add Zod / class-validator schemas, null guards, mid
 
 ## Rules
 
-- Cite the constraint making the code redundant: FK, NOT NULL column (`@Column()` without `nullable: true`, a Prisma non-`?` field), unique index, TS strict-null, schema rule (Zod / class-validator), validation middleware, framework guarantee, or zero read sites. A premature abstraction is redundant against a simpler construct that already does the job - name that construct.
+- Cite the constraint making the code redundant: FK, NOT NULL column (`@Column()` without `nullable: true`, a Prisma non-`?` field), unique index, TS strict-null, schema rule (Zod / class-validator), validation middleware, framework guarantee, or zero read sites. A premature abstraction is redundant against a simpler construct that already does the job - name that construct. `TS strict-null` holds when the effective tsconfig (following `extends`) has `strictNullChecks: true`, or `strict: true` with no `strictNullChecks: false`; with no tsconfig in the read set the finding is `[Recommend]` and names strict-null as assumed.
 - Intent - one predicate, shared with `node-nestjs-overengineering-review`:
   - **`[Must]`** when the diff shows a measurable cost: an extra query per write, a wrong or masked status (a mis-mapped exception, a failure answered with a success status), a per-request allocation, or an abstraction whose every consumer is a passthrough. Common instances: manual unique-check before `save`, blanket `catch` answering 500 or 2xx, unbranched custom error hierarchy, Repository wrapper of passthroughs, a no-arg middleware factory every mount point calls only to get the middleware, schema/column nullability mismatch (turns a 400 into a 500).
-  - **`[Recommend]`** otherwise - dead code that changes no status, a speculative config key, a redundant schema rule - and whenever the constraint that makes the code redundant, or the read-site search, lies outside what you could read: state the assumed justification or the unchecked source and ask the author to confirm.
+  - **`[Recommend]`** otherwise - dead code that changes no status, a speculative config key, a redundant schema rule.
+  - Unread evidence decides first: when the constraint that makes the code redundant, the read-site search, or a claimed justification lies wholly or partly outside what you could read, the finding is `[Recommend]` whatever label its pattern carries below - state the assumed justification or the unchecked source and ask the author to confirm.
   - Partial justification exempts only the justified members: if `requireRole(role)` is justified and `requireAdmin()` is not, flag `requireAdmin()` alone.
 - A construct outside the diff is in scope only when the diff adds a use of it; anchor to its declaration and name the new use.
-- Redundancy with **visible** justification is not a finding. See `Avoid`.
+- Redundancy with **visible** justification is not a finding. See `Avoid`. Visible means in the code or files read: a justification or constraint stated only in a review thread, a PR description, or by the requester, which the files read neither confirm nor refute, is unchecked, so the finding is `[Recommend]` under the unread-evidence rule.
 
 ## Patterns
 
@@ -33,6 +34,7 @@ Stack: TS strict-null -> Zod / class-validator (via middleware, 400 before handl
 
 ```ts
 const CreateOrderSchema = z.object({ customerId: z.string().uuid(), total: z.number().positive() });
+const validate = (schema: z.ZodType): RequestHandler => (req, _res, next) => { req.body = schema.parse(req.body); next(); };
 
 // Bad - the schema already rejected these (dead only because .uuid() rejects "" and .positive() rejects <= 0)
 router.post('/orders', validate(CreateOrderSchema), async (req, res) => {
@@ -100,9 +102,13 @@ const o = result as unknown as Order;  // Bad - bypasses TS when both sides are 
 
 #### Blanket `catch (e)` defeating error-handling middleware
 
-`[Must]`, Cost `wrong or masked status`, Redundant because `superseded by the terminal error middleware`. The middleware maps thrown errors to typed responses; handler-level `try/catch -> 500` (or `-> 200 { error }`) erases that mapping.
+`[Must]`, Cost `wrong or masked status`, Redundant because `superseded by the terminal error middleware`. The middleware maps thrown errors to typed responses; handler-level `try/catch -> 500` (or `-> 200 { error }`) erases that mapping. With no terminal middleware in the read set this is `[Recommend]` under the unread-evidence rule; a middleware that cannot work (three parameters, mounted before the routes) supersedes nothing - the catch is not a finding and the middleware goes on the `Out of scope:` line.
 
 ```ts
+class AppError extends Error { constructor(readonly status: number, message: string) { super(message); } }
+class InsufficientStockError extends Error {}
+class PaymentDeclinedError extends Error {}
+
 // Bad
 catch (e) { res.status(500).json({ error: 'failed' }); }
 
@@ -160,6 +166,8 @@ Justified when it encapsulates multi-table joins, swaps a non-ORM source, or pro
 
 ```ts
 // Bad - DomainError -> NotFoundError -> OrderNotFoundError; no `instanceof` branching
+class DomainError extends Error {}
+class NotFoundError extends DomainError {}
 class OrderNotFoundError extends NotFoundError {}
 // Good
 throw new AppError(404, `order ${id} not found`);
@@ -183,13 +191,13 @@ Keep `Result<T, E>` only when callers branch on multiple failure modes carrying 
 `[Must]` when every method is a single-call passthrough - the same Cost as the Repository wrapper; a service stacked on a Repository wrapper is two findings.
 
 ```ts
-// Bad
-class AccountService {
-  constructor(private readonly repo = new AccountRepository()) {}
-  getAccount(id: string) { return this.repo.findById(id); }
+// Bad - a passthrough over the OrderRepository wrapper above
+class OrderService {
+  constructor(private readonly repo: OrderRepository) {}
+  getOrder(id: string) { return this.repo.findById(id); }
 }
 // Good - call the repository at the use site
-const account = await accountRepo.findOneBy({ id });
+const order = await orderRepo.findOneBy({ id });
 ```
 
 Justified for multi-step orchestration, cross-entity writes, or external I/O.

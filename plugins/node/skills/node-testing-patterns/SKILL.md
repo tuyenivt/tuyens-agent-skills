@@ -33,6 +33,10 @@ user-invocable: false
 ### NestJS Unit Testing
 
 ```typescript
+import { getQueueToken } from "@nestjs/bullmq";
+import { Test } from "@nestjs/testing";
+import { DeepMockProxy, mockDeep } from "jest-mock-extended";
+
 describe("OrderService", () => {
   let service: OrderService;
   let prisma: DeepMockProxy<PrismaService>;
@@ -75,6 +79,9 @@ describe("OrderService", () => {
 E2e imports `AppModule` (with the Redis lane below when it hosts BullMQ, or the feature-module build under BullMQ below); a module built from one controller is a unit test, not e2e. E2e runs against a real database (below) and must configure the app exactly as `main.ts` does: `createNestApplication()` does not run `main.ts`, so a test that re-declares only the pipes misses the global prefix, versioning, filters, and interceptors. Put one `configureApp(app)` in its own module (`src/configure-app.ts`) that both `main.ts` and the spec import - importing it from `main.ts` would run `bootstrap()` inside the test. Override the auth guard so it still rejects a request without a test identity, or mint a real token from the app's own `JwtService` (`app.get(JwtService).sign({ sub: user.id, tenantId })`, sent as `` .set("authorization", `Bearer ${token}`) ``) - either way the 401 cases still assert something. When the guard is global (`{ provide: APP_GUARD, useClass: JwtAuthGuard }`), `overrideGuard` does not reach it: register it as `{ provide: APP_GUARD, useExisting: JwtAuthGuard }` plus `JwtAuthGuard` as a provider, and use `.overrideProvider(JwtAuthGuard)`.
 
 ```typescript
+import { ExecutionContext, INestApplication, UnauthorizedException } from "@nestjs/common";
+import request from "supertest";
+
 describe("Orders API (e2e)", () => {
   let app: INestApplication;
 
@@ -152,6 +159,9 @@ export const workerDbUrl = (base: string, run: string, worker: string | number) 
 };
 
 // test/global-setup.ts - runs once, in the parent process (JEST_WORKER_ID is not set here)
+import type { Config } from "@jest/types";
+import { PostgreSqlContainer, StartedPostgreSqlContainer } from "@testcontainers/postgresql";
+import { execSync } from "node:child_process";
 declare global { var __PG__: StartedPostgreSqlContainer | undefined }   // shared with globalTeardown only
 export default async function globalSetup(globalConfig: Config.GlobalConfig) {
   if (process.env.CI_NO_DOCKER) {
@@ -168,6 +178,7 @@ export default async function globalSetup(globalConfig: Config.GlobalConfig) {
 }
 
 // test/setup-env.ts - `setupFiles`, runs in each worker before the test file
+import { PrismaPg } from "@prisma/adapter-pg";
 process.env.DATABASE_URL = workerDbUrl(process.env.TEST_DB_BASE!, process.env.TEST_RUN_ID!, process.env.JEST_WORKER_ID!);
 // Prisma 7 (driver adapters): the runtime client ignores ?schema= and connection_limit - the adapter carries both
 const schema = `t_${process.env.TEST_RUN_ID}_${process.env.JEST_WORKER_ID}`;
@@ -253,7 +264,7 @@ A provider with no helper: compute the signature in the test with the same funct
 
 ## Output Format
 
-When planning or authoring, emit this block plus the test and setup code it describes; a build over existing tests is authoring plus review - findings for the existing defects the change touches, then the block. Tests for code with a known defect assert the correct behaviour, and the defect is a finding - never a test that pins the bug. When reviewing or diagnosing, the consuming workflow owns the finding envelope; invoked standalone, each finding is a `### [Must] file:line` or `### [Recommend] file:line` heading (`pasted:<construct>` when the input names no file; `cause.ts:line -> symptom.ts:line` when the two sit in different files) followed by `Issue:` and `Fix:` lines, `[Must]` first - `[Must]` when it risks incorrect behaviour, data loss, or a security hole (a test that cannot fail, a suite that tests a system that does not ship, isolation that leaks), `[Recommend]` otherwise - one per anti-pattern, with no plan tables. A Lane is one runner config - a config file (`test/jest-e2e.json`) or a Jest / Vitest `projects` entry (Vitest `workspace` before 3.2); a section with no rows carries the line `none`. A diagnosis opens with one `Symptom: <as reported> -> <each cause at file:line>` line per reported symptom, and a question the request asks outright gets one `Ruling:` line; both precede the findings.
+When planning or authoring, emit this block plus the test and setup code it describes; a build or design over existing tests is authoring plus review - a finding for each existing defect in a file the change edits, then the block. Tests for code with a known defect assert the correct behaviour, and the defect is a finding - never a test that pins the bug. When reviewing or diagnosing, the consuming workflow owns the finding envelope; invoked standalone, each finding is a `### [Must] file:line` or `### [Recommend] file:line` heading (`pasted:<construct>` when the input names no file; `cause.ts:line -> symptom.ts:line` when the two sit in different files) followed by `Issue:` and `Fix:` lines, `[Must]` first - `[Must]` when it risks incorrect behaviour, data loss, or a security hole (a test that cannot fail, a suite that tests a system that does not ship, isolation that leaks), `[Recommend]` otherwise - one per anti-pattern, with no plan tables. A Lane is one runner config - a config file (`test/jest-e2e.json`) or a Jest / Vitest `projects` entry (Vitest `workspace` before 3.2); a section with no rows carries the line `none`. A diagnosis opens with one `Symptom: <as reported> -> <each cause at file:line>` line per reported symptom, and each decision the request asks for outright (a yes/no, a choice between options, a value to set - not "what is wrong" or "what do we change", which the rest of the output answers) gets its own `Ruling:` line; both precede the findings.
 
 ```
 ## Test Plan

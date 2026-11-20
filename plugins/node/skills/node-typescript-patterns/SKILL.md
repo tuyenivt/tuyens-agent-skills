@@ -9,7 +9,7 @@ user-invocable: false
 
 # TypeScript Patterns
 
-> Load `Use skill: stack-detect` first. `ORM` picks the enum and derived-type guidance (Prisma / TypeORM; any other ORM takes the const-object-plus-union default) and `Framework` the DTO form (NestJS: validated classes); both surface only in the design block's `**Stack:**` line.
+> Load `Use skill: stack-detect` first. `ORM` picks the enum and derived-type guidance (Prisma / TypeORM; any other ORM takes the const-object-plus-union default) and `Framework` the DTO form (NestJS: validated classes); both surface only in the design block's `**Stack:**` line. That line's template is its whole rendering, in place of stack-detect's `<Language> / <Framework>` form.
 
 ## When to Use
 
@@ -115,6 +115,8 @@ Internal, already-validated shapes use utility types (`Pick`, `Omit`, `Partial`,
 Under `exactOptionalPropertyTypes`, `field?: T` means the key may be absent, not that the value may be `undefined`: `{ ...dto, status: undefined }` fails. Omit the key, and model "clear this field" explicitly:
 
 ```typescript
+import { IsOptional, IsString } from "class-validator";
+
 // PATCH: memo absent = unchanged, null = clear, string = set
 export class UpdateTransferDto {
   @IsOptional() @IsString() memo?: string | null;          // class-validator: IsOptional admits null too
@@ -132,6 +134,8 @@ For Prisma, derive response and internal types from the **row** type (`Prisma.Tr
 The verified JWT payload is `unknown` until guarded (`jose` and `jsonwebtoken` return a loose object); guard once, in the auth guard or middleware, and handlers read a typed principal.
 
 ```typescript
+import { createParamDecorator, ExecutionContext, UnauthorizedException } from "@nestjs/common";
+
 interface AccessClaims { sub: UserId; tenantId: TenantId; role: "staff" | "customer" }
 const isAccessClaims = (p: unknown): p is AccessClaims =>                  // brands only through each brand's own predicate
   typeof p === "object" && p !== null && "sub" in p && typeof p.sub === "string" && isUserId(p.sub)
@@ -199,7 +203,7 @@ Order the flags from mechanical to invasive, one per release: `alwaysStrict`, `n
 
 ## Output Format
 
-When authoring, emit the block below, then the type declarations and the tsconfig JSON - the table indexes the design. A build over existing code is authoring plus review - findings for the existing defects the change touches, then the block. When reviewing or diagnosing, the consuming workflow owns the finding envelope; invoked standalone, each finding is a `### [Must] file:line` or `### [Recommend] file:line` heading (`pasted:<construct>` when the input names no file) followed by `Issue:` and `Fix:` lines, `[Must]` first - `[Must]` when it risks incorrect behaviour, data loss, or a security hole (an `any` that hides a wrong shape at runtime - worst when it lets `undefined` reach a Prisma `where`, which drops that filter - or a DTO that skips validation), `[Recommend]` otherwise. After the findings, emit this block as the target state: the Types table lists the types the change adds or touches (a review: the types the findings name), every row shows the corrected value, a row the current code violates ends ` - GAP (was: <observed>)` in its last cell, and the tsconfig slot carries the full `compilerOptions` when authoring and only the keys that change (a flag turned on, a redundant key removed) when reviewing - a required flag that is off is one finding at the tsconfig, not one per site, and its line in the slot's explanation ends ` - GAP (was: <observed>)`. A defect outside this skill's lens (a hardcoded secret) goes on one `Out of scope: <defect> - <owning skill>` line after the findings, before the block. When planning a strict-mode migration, emit no findings (the baseline is the defect list): replace the Types table with the phased flag order, the baseline, and one representative fix per error class (class = TS error code); keep the Stack line and the other sections (Generics `none in scope`).
+When authoring, emit the block below, then the type declarations and the tsconfig JSON - the table indexes the design. A build or design over existing code is authoring plus review - a finding for each existing defect in a file the change edits, then the block. When reviewing or diagnosing, the consuming workflow owns the finding envelope; invoked standalone, each finding is a `### [Must] file:line` or `### [Recommend] file:line` heading (`pasted:<construct>` when the input names no file) followed by `Issue:` and `Fix:` lines, `[Must]` first - `[Must]` when it risks incorrect behaviour, data loss, or a security hole (an `any` that hides a wrong shape at runtime - worst when it lets `undefined` reach a Prisma `where`, which drops that filter - or a DTO that skips validation), `[Recommend]` otherwise. After the findings, emit this block as the target state: the Types table lists the types the change adds or touches (a review: the types the findings name), every row shows the corrected value, a row the current code violates ends ` - GAP (was: <observed>)` in its last cell, and the tsconfig slot carries the full `compilerOptions` when the project has no `tsconfig.json` yet and only the keys that change (a flag turned on, a redundant key removed) when one exists, as the end state (the migration ladder, not the slot, orders the flags) - a required flag that is off is one finding at the tsconfig, not one per site, and its line in the slot's explanation ends ` - GAP (was: <observed>)`. A defect outside this skill's lens (a hardcoded secret) goes on one `Out of scope:` line as `<file:line> <defect>`, several separated by `; `, after the findings and before the block. When planning a strict-mode migration, emit no findings (the baseline is the defect list): replace the Types table with the phased flag order, the baseline, and one representative fix per error class (class = TS error code, attributed to no phase); keep the Stack line and the other sections (the tsconfig slot as the end state the last phase reaches, Generics `none in scope`).
 
 ```
 ## TypeScript Design

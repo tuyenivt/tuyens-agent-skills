@@ -7,7 +7,7 @@ metadata:
 user-invocable: false
 ---
 
-> Load `Use skill: stack-detect` first. `Framework` picks the NestJS filter or the Express middleware (read the Express major from `package.json`), `ORM` and `Database` pick the driver error codes, and the detection surfaces only in the `Stack:` line below.
+> Load `Use skill: stack-detect` first. `Framework` picks the NestJS filter or the Express middleware (read the Express major from `package.json`), `ORM` and `Database` pick the driver error codes, and the detection surfaces only in the `Stack:` line below. That line's template is its whole rendering, in place of stack-detect's `<Language> / <Framework>` form.
 
 Single owner for the application-wide rescue contract. `node-nestjs-patterns` / `node-express-patterns` show framework wiring; this skill owns the domain-error hierarchy, retry propagation, ORM translation at the boundary, and Sentry capture discipline. Workflows (`task-node-implement`, `task-node-review-observability`) delegate here.
 
@@ -26,7 +26,7 @@ Single owner for the application-wide rescue contract. `node-nestjs-patterns` / 
 - Driver, ORM, and vendor-SDK errors (`P2002`, `P2025`, `QueryFailedError`, `StripeCardError`) are translated to domain errors once, at the adapter that owns the dependency (repository, vendor wrapper; a service that calls the client directly is that adapter). Never leak Prisma / TypeORM / SDK types to controllers
 - `Result<T, E>` only when the caller branches on several failure shapes that carry data (a card decline vs insufficient funds). Default to throw - it preserves the stack and lets the filter centralize the response shape
 - BullMQ processors decide per error: resolve when a retry finds the work already done; stop without retry on a non-retryable `AppError` (`retryable === false`); let everything else throw so BullMQ applies `attempts` + `backoff`
-- Sentry captures each error exactly once, at the **process's** outermost boundary: the global filter / middleware for HTTP, `worker.on('failed')` for a queue, the backstops for the rest. A standalone worker has no filter - wiring only the filter leaves every exhausted job dark. Don't `Sentry.captureException` in the service, then re-throw - the boundary doubles it
+- Sentry captures each error exactly once, at the **process's** outermost boundary: the global filter / middleware for HTTP, `worker.on('failed')` for a queue, the backstops for the rest. A standalone worker has no filter - wiring only the filter leaves every exhausted job dark. Don't `Sentry.captureException` in the service, then re-throw - Sentry dedupes the same object, so the one event carries the service's scope and drops what the boundary adds (its tags, status, response context), and a wrapped re-throw is a new object that captures twice
 - Capture the **final** outcome, not each attempt: `attempts: 5` fires five `failed` events, so the outcome is final when `job.attemptsMade >= (job.opts.attempts ?? 1)` or the error is an `UnrecoverableError`. Capture it unless it maps to 4xx - errors that map to 4xx are logged, never captured
 - No bare `catch (e) { console.log(e) }`, no `catch (e) { throw e }` no-op rethrow, no `catch (e) { /* ignore */ }`
 - `process.on('unhandledRejection')` and `process.on('uncaughtException')` registered once as last-resort backstops that log, flush, and exit (let the orchestrator restart)
@@ -131,7 +131,9 @@ Without `nestjs-pino`, Nest's `Logger` (`error(message, stack?, context?)`) prin
 ### Express Terminal Middleware
 
 ```typescript
-// Registered LAST, after all routes
+import type { ErrorRequestHandler } from 'express';
+
+// Registered LAST, after all routes; req.log is pino-http's
 const errorHandler: ErrorRequestHandler = (err, req, res, next) => {
   if (res.headersSent) return next(err);           // mid-stream failure: Express's default handler closes the connection
   // body-parser and other http-errors carry their own 4xx (malformed JSON 400, too large 413)
@@ -139,7 +141,7 @@ const errorHandler: ErrorRequestHandler = (err, req, res, next) => {
     : Number.isInteger(err?.status) && err.status >= 400 && err.status < 500 ? err.status : 500;
   if (status >= 500) {
     req.log.error({ err }, 'unhandled');
-    Sentry.captureException(err);                    // v8-10's capture site; v11's expressIntegration captures 5xx here itself and dedupes this call
+    Sentry.captureException(err);                    // v8-10's capture site; v11's expressIntegration captures 5xx at the throw site, before this middleware runs, so this call is deduped
   } else {
     req.log.warn({ err }, 'client error');
   }
@@ -155,6 +157,9 @@ Async errors reach it natively on Express 5. On Express 4 only, wrap every async
 ### ORM Error Translation at the Boundary
 
 ```typescript
+import { Prisma } from '@prisma/client';        // Prisma 7's prisma-client generator: its output path instead
+import { QueryFailedError } from 'typeorm';
+
 // Prisma - repository boundary
 try {
   return await this.prisma.user.create({ data });
@@ -207,6 +212,8 @@ Translate at the vendor wrapper, same as ORM errors. A hand-rolled client (axios
 The `Result` shape for the case Rule 4 allows:
 
 ```typescript
+import Stripe from 'stripe';
+
 type ChargeResult =
   | { ok: true; chargeId: string }
   | { ok: false; reason: 'declined'; declineCode: string; raw: Stripe.errors.StripeCardError };
@@ -220,6 +227,9 @@ A queue processor whose every failure means "retry or stop" throws - its caller 
 ### BullMQ Retry Propagation
 
 ```typescript
+import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
+import { Job, UnrecoverableError } from 'bullmq';
+
 @Processor(ORDER_QUEUE)
 export class OrderProcessor extends WorkerHost {
   constructor(
@@ -278,7 +288,7 @@ Crash and let the orchestrator (PM2, k8s, systemd) restart. Don't try to keep ru
 
 ## Output Format
 
-Every mode opens with the `Stack:` line once; each block starts at `Layer:`. A file the task names that was not in the read set gets `unknown - <file> not read` where its value would go. When authoring, emit one block per layer touched; a design request over existing code is both - the findings for what exists, then the authoring blocks for the layer that replaces it. When reviewing or diagnosing, the consuming workflow owns the finding envelope; invoked standalone, each finding is a `### [Must] file:line` or `### [Recommend] file:line` heading (`pasted:<construct>` when the input names no file) followed by `Issue:` and `Fix:` lines, `[Must]` first - `[Must]` when it risks incorrect behaviour, data loss, or a security hole, `[Recommend]` otherwise - and then its block, with `Translation`, `Capture`, and `Retry Behavior` describing the current behaviour and the `Fix:` line the target. Defects outside the error contract seen in the read set go on one `Out of scope:` line naming the owning skill. A defect spanning two files that act as one boundary (a service and its vendor client) anchors to the file where the translation should live and names the other in `Issue:`. A diagnosis opens with one `Symptom: <as reported> -> <each cause at file:line>` line per reported symptom, and a question the request asks outright (throw or `Result`?) gets one `Ruling:` line; both precede the findings.
+Every mode opens with the `Stack:` line once - a repo running two process kinds (an HTTP app and a standalone worker) names both before the `+`, joined with ` and `, and workers hosted inside the HTTP process keep the HTTP value; each block starts at `Layer:`. A file the task names that was not in the read set gets `unknown - <file> not read` where its value would go. When authoring, emit one block per layer touched; a build or design over existing code is both - a finding for each existing defect in a file the change edits, then one authoring block per layer the change adds or replaces. When reviewing or diagnosing, the consuming workflow owns the finding envelope; invoked standalone, each finding is a `### [Must] file:line` or `### [Recommend] file:line` heading (`pasted:<construct>` when the input names no file) followed by `Issue:` and `Fix:` lines, `[Must]` first - `[Must]` when it risks incorrect behaviour, data loss, or a security hole, `[Recommend]` otherwise - and then its block, with `Translation`, `Capture`, and `Retry Behavior` describing the current behaviour and the `Fix:` line the target. Defects outside the error contract seen in the read set go on one `Out of scope:` line as `<file:line> <defect>`, several separated by `; `. A defect spanning two files that act as one boundary (a service and its vendor client) anchors to the file where the translation should live and names the other in `Issue:`. A diagnosis opens with one `Symptom: <as reported> -> <each cause at file:line>` line per reported symptom, and each decision the request asks for outright (a yes/no, a choice such as throw or `Result`, a value to set - not "what is wrong" or "what do we change", which the rest of the output answers) gets its own `Ruling:` line; both precede the findings.
 
 ```
 **Stack:** {NestJS | NestJS worker (createApplicationContext) | Express 4 | Express 5 | standalone worker} + {Prisma | TypeORM (<engine>) | <driver> (no ORM) | none}
@@ -291,15 +301,15 @@ Ruling: {the answer to the question asked} {only when the request asks one}
 
 Layer: {NestJS Filter | Express Middleware | Route Handler | Service | Repository Boundary | Vendor SDK Boundary | BullMQ Processor | Worker Event Handler | Bootstrap | Backstop | Error Hierarchy | unknown - <file> not read}
 
-Error Type: {AppError subclass | generic untyped `Error` | HttpException | Prisma P-code | QueryFailedError | vendor SDK error | worker sentinel (AlreadySatisfiedError or UnrecoverableError) | Result variant (returned, not thrown) | none - wiring defect | unknown{ - <file> not read}}
+Error Type: {AppError subclass | generic untyped `Error` | HttpException | Prisma P-code | QueryFailedError | vendor SDK error | worker sentinel (AlreadySatisfiedError or UnrecoverableError) | Result variant (returned, not thrown) | parallel base class (defect) | none - wiring defect | unknown{ - <file> not read}}
 
-Translation: {source error -> domain error | none - leaks as-is | n/a - wiring defect | unknown - <file> not read}
+Translation: {source error -> domain error | none - leaks as-is | n/a - wiring defect | n/a - definition only | unknown - <file> not read}
 
 Capture: {logger.warn | logger.error | logger.fatal | Sentry | OTel span.recordException | console.* (defect) | none{ (no capture transport installed)} | unknown - <file> not read} - list every one that applies
 
-Retry Behavior: {idempotent success (resolve) | terminal, no retry (UnrecoverableError) | transient (throw; attempts + backoff apply) | one-shot (no retry configured on this path) | unknown - <file> not read}
+Retry Behavior: {idempotent success (resolve) | terminal, no retry (UnrecoverableError) | transient (throw; attempts + backoff apply) | one-shot (no retry configured on this path) | swallowed - the failure completes as a success (defect) | n/a - definition only | unknown - <file> not read}
 
-Out of scope: {file:line defect -> owning skill}{; ...} {when at least one}
+Out of scope: {file:line defect}{; ...} {when at least one}
 ```
 
 ## Avoid

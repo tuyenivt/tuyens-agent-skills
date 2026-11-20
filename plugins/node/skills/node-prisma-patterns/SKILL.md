@@ -82,6 +82,8 @@ model OrderItem {                          // tenant scope inherited through ord
 ### PrismaService (NestJS) and the Express singleton
 
 ```typescript
+import { Injectable, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "../generated/prisma/client";   // Prisma 7: the `prisma-client` generator's `output`; `@prisma/client` under the legacy `prisma-client-js` generator
 
@@ -109,6 +111,8 @@ Prisma 7 keeps no `url` in `schema.prisma`: the CLI (`migrate`, `db`) reads it f
 The unique key is the claim. Create inside the transaction and let the constraint decide - never look the key up first, which races:
 
 ```typescript
+import { OrderStatus, Prisma } from "../generated/prisma/client";
+
 async createOrder(dto: CreateOrderDto): Promise<{ orderId: string; replay: boolean; status: OrderStatus }> {
   let orderId: string;
   try {
@@ -171,7 +175,7 @@ A nested `take` is per parent. Without the `relationJoins` preview (or with `rel
 Sensitive columns need a model-level guard, not discipline at each call site - one `include: { customer: true }` anywhere re-exposes them:
 
 ```typescript
-new PrismaClient({ adapter, omit: { customer: { taxId: true } } });   // GA in 6.2.1; 5.16-6.1 need previewFeatures = ["omitApi"]
+new PrismaClient({ adapter, omit: { customer: { taxId: true } } });   // no flag from 6.2.1; 5.16-6.2.0 need previewFeatures = ["omitApi"]
 ```
 
 On a version without `omit`, `select` everywhere and a lint rule against bare `include` of that model.
@@ -185,6 +189,8 @@ A `deletedAt DateTime?` column, a partial unique index so a deleted row does not
 Choose on the **requirement**, not the surface: keyset when the result must be stable while rows are written (any infinite scroll, and admin lists over hot tables); offset only when the user picks a page number. The controller caps `size` and the page number before either reaches the query.
 
 ```typescript
+import { BadRequestException } from "@nestjs/common";
+
 // Keyset - carry the sort-key VALUES in the cursor, not a row id.
 // Prisma's `cursor: { id }` + `skip: 1` resolves the anchor row's sort values by subquery; a deleted
 // anchor matches nothing and returns an empty page (looks like the end of the list).
@@ -248,14 +254,14 @@ Partial and expression indexes, `CREATE INDEX CONCURRENTLY`, table partitioning,
 
 ## Output Format
 
-When authoring, emit this block plus the `schema.prisma` and query code it describes; a build over existing code is authoring plus review - findings for the existing defects the change touches, then the block. When reviewing or diagnosing, the consuming workflow owns the finding envelope; invoked standalone, each finding is a `### [Must] file:line` or `### [Recommend] file:line` heading (`pasted:<construct>` when the input names no file) followed by `Issue:` and `Fix:` lines, `[Must]` first - `[Must]` when it risks incorrect behaviour, data loss, or a security hole, `[Recommend]` otherwise. A diagnosis opens with one `Symptom: <as reported> -> <each cause at file:line>` line per reported symptom, and a question the request asks outright gets one `Ruling:` line; both precede the findings, which cover the causes first and then any other defect in the files read. A defect outside this skill's lens (a spec, a controller, `data: req.body`) goes on one `Out of scope:` line naming the owning skill. After the findings, emit this block as the target state: every row shows the corrected value, and a row the current code violates ends ` - GAP (was: <observed>)` - the finding carries the defect, the row its corrected value. Name any model or enum value referenced but not visible in the input (`<name> - not visible in input` in its row) rather than inventing it. The Models table's Tenant Scope cell is `{scoping column | inherited via <fk> | global - <reason>}`.
+When authoring, emit this block plus the `schema.prisma` and query code it describes; a build or design over existing code is authoring plus review - a finding for each existing defect in a file the change edits, then the block. When reviewing or diagnosing, the consuming workflow owns the finding envelope; invoked standalone, each finding is a `### [Must] file:line` or `### [Recommend] file:line` heading (`pasted:<construct>` when the input names no file) followed by `Issue:` and `Fix:` lines, `[Must]` first - `[Must]` when it risks incorrect behaviour, data loss, or a security hole, `[Recommend]` otherwise. A diagnosis opens with one `Symptom: <as reported> -> <each cause at file:line>` line per reported symptom, and each decision the request asks for outright (a yes/no, a choice between options, a value to set - not "what is wrong" or "what do we change", which the rest of the output answers) gets its own `Ruling:` line; both precede the findings, which cover the causes first and then any other defect in the files read, each group `[Must]` first. A defect outside this skill's lens (a spec, a controller, `data: req.body`) goes on one `Out of scope:` line as `<file:line> <defect>`, several separated by `; `. After the findings, emit this block as the target state: every row shows the corrected value, and a cell the current code violates ends ` - GAP (was: <observed>)`, marked per value in a multi-value cell - the finding carries the defect, the row its corrected value. Name any model or enum value referenced but not visible in the input (`<name> - not visible in input` in its row) rather than inventing it. The `Lifecycle` line names two halves, the client's disconnect hook and the entry point's signal wiring: a half the code lacks reads `<half> - GAP (was: absent)`, and a half whose file was not read reads `<half> unknown - <file> not read`; a client constructed per call or per request is a finding, and the line shows the singleton that replaces it. The Models table's Tenant Scope cell is `{scoping column | inherited via <fk> | global - <reason>}`.
 
 ```
 ## Prisma Schema Design
 
-**Engine:** {PostgreSQL | MySQL | SQLite | other | unknown} - Prisma {version from @prisma/client | unknown}
+**Engine:** {Database as stack-detect reports it | unknown} - Prisma {version from @prisma/client | unknown}
 
-**Lifecycle:** {PrismaService onModuleDestroy + enableShutdownHooks | Express singleton disconnected on SIGTERM | missing - GAP | unknown - entry point not read}
+**Lifecycle:** {PrismaService onModuleDestroy | Express singleton $disconnect} + {enableShutdownHooks in main.ts | SIGTERM handler after server.close()}
 
 ### Models
 | Model | Key Fields | Relations | Indexes | Tenant Scope | Omitted (sensitive) |
@@ -280,4 +286,3 @@ When authoring, emit this block plus the `schema.prisma` and query code it descr
 
 - `prisma db push` in production
 - Raw queries for simple CRUD
-- Looking a unique key up before the create - the constraint is the claim
