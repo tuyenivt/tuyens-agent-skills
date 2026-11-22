@@ -84,6 +84,7 @@ Skip when the diff has no view, helper, serializer, cache change, or GET control
 - [ ] Per-user vs global cache scope - no authorized-data leakage (a leak also files an `out of lens` line to security)
 - [ ] HTTP caching (`fresh_when`, `stale?`) on read-heavy GETs
 - [ ] Serializer associations included in the controller's `includes`
+- [ ] **Raw `render json:`** of a relation, or of a record with `include:` / `methods:` (`render json: @orders`, `as_json(include: :items)`): `as_json` emits every column of every row - `only:` trims the payload, not the `SELECT *` - and each `include:` association not preloaded is one query per record. Fix: a serializer with a field allowlist (the project's library; none in the app - `alba`, named as an added gem), its associations in the controller's `includes`. The columns it exposes are security's (`out of lens` line)
 - [ ] Collection rendering: `render partial:, collection:, cached: true` for hot lists (a lambda key when `locals:` vary the output - `cached: true` keys on the record alone)
 - [ ] Helpers issuing SQL inside `each` -> preload at the boundary or push into SQL; memoize only a loop-invariant value
 - [ ] Turbo Stream broadcasts in loops batched via one `broadcast_replace_later_to` of a container

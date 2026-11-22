@@ -129,7 +129,7 @@ Skip if the feature receives no provider callback. Otherwise the endpoint verifi
 
 ### Step 9 - Controllers
 
-Strong params; pagination on list endpoints (match the project's paginator; none present - add `pagy`, named at the gate as an added gem); delegate business logic to services. A sibling controller in the same namespace is the convention for error handling: include the concerns it includes and answer each failure with the status it answers (the table below is the default where no sibling exists); an error the `rescue_from` ladder or `rescue_responses` already maps is never also rescued inline. Authentication: wire the app's existing mechanism (`before_action :authenticate_user!` or equivalent) on new controllers - scaffolding auth itself is out of scope; an app with none gets the gap named at the design gate. Domain error -> HTTP:
+Strong params via `params.expect` - a `params.require(...).permit(...)` chain the change edits is converted key by key per `rails-security-patterns` (Strong Parameters), the conversion named at the gate; pagination on list endpoints (match the project's paginator; none present - add `pagy`, named at the gate as an added gem); delegate business logic to services. A sibling controller in the same namespace is the convention for error handling: include the concerns it includes and answer each failure with the status it answers (the table below is the default where no sibling exists); an error the `rescue_from` ladder or `rescue_responses` already maps is never also rescued inline. Authentication: wire the app's existing mechanism (`before_action :authenticate_user!` or equivalent) on new controllers - scaffolding auth itself is out of scope; an app with none gets the gap named at the design gate. Domain error -> HTTP:
 
 | Domain Error                          | HTTP |
 | ------------------------------------- | ---- |
@@ -160,7 +160,7 @@ Skip for API-only. Use skill: `rails-view-templates`. **Match the existing engin
 
 ### Step 12 - Security + Exception Strategy
 
-Use skill: `rails-security-patterns` (Pundit policies per resource - an app without Pundit authorizes the way its sibling controllers do, the substitute named at the gate per Step 3; `verify_authorized` / `verify_policy_scoped` on the base class per its shape when every controller authorizes, else on the new controllers with the gap named at the design gate; strong params). Use skill: `rails-exception-handling` for the `ApplicationController#rescue_from` ladder and domain error taxonomy.
+Use skill: `rails-security-patterns` (Pundit policies per resource - an app without Pundit authorizes the way its sibling controllers do, the substitute named at the gate per Step 3; `verify_authorized` / `verify_policy_scoped` on the base class per its shape when every controller authorizes, else on the new controllers with the gap named at the design gate; every lookup on a client-supplied id scoped per its IDOR table; strong params). Use skill: `rails-exception-handling` for the `ApplicationController#rescue_from` ladder and domain error taxonomy.
 
 Public/token endpoints (shared links): the token *is* the capability - use Rails signed ids, `record.signed_id(expires_in:, purpose:)` and `Model.find_signed!(token, purpose:)`, so the token expires and is scoped to one purpose - it stays replayable until expiry, so a one-shot action also records its use (a `has_secure_token` column does neither); route by token outside the authenticated resource namespace, serve through a read-only serializer, and skip Pundit's enforcement inside the action with `skip_authorization` (`skip_policy_scope` instead on an `index` action, where the base calls `verify_policy_scoped`) - never `skip_after_action` on a callback the base class did not register (`rails-security-patterns`' base registers `verify_pundit_authorization`, not `verify_authorized`) - plus stated rationale.
 
@@ -233,10 +233,10 @@ Run `bundle exec rubocop` first, then `bundle exec rspec` (a Minitest suite: `bi
 - [ ] Step 7: services return `Result`; transactions and post-commit dispatch via `rails-transaction-patterns`
 - [ ] Step 8: external APIs go through a dedicated client with timeouts and domain taxonomy; multi-service fan-out picked its primitive via `rails-concurrency-patterns`
 - [ ] Step 8.5: inbound webhooks verify the signature and timestamp freshness, read the body via `raw_post`, dedup on `(provider, event_id)` per `rails-http-client-patterns`, and enqueue rather than process inline (or no callback in this feature)
-- [ ] Step 9: strong params, pagination, domain-to-HTTP mapping, idempotency per Step 9 (a key on duplicate-sensitive creates, a status guard under row lock on transitions)
+- [ ] Step 9: strong params in `params.expect` form (an edited `require.permit` chain converted), pagination, domain-to-HTTP mapping, idempotency per Step 9 (a key on duplicate-sensitive creates, a status guard under row lock on transitions)
 - [ ] Step 10: serializer per resource (or skipped for server-rendered)
 - [ ] Step 11: views in existing engine via `rails-view-templates` (or skipped for API)
-- [ ] Step 12: Pundit policies (or the sibling controllers' authorization, named at the gate) + `rescue_from` ladder; Active Storage serving rules and custom ActionCable channels when applicable
+- [ ] Step 12: Pundit policies (or the sibling controllers' authorization, named at the gate), scoped lookups + `rescue_from` ladder; Active Storage serving rules and custom ActionCable channels when applicable
 - [ ] Step 13: model + service + policy (with Scope) + request + job + mailer + client + component + channel + rake + broadcast + system specs as applicable; factory traits
 - [ ] Step 14: `rubocop` passes, then `rspec` (or `bin/rails test:all`) on the final code; no unreviewed `-A` autocorrect (or reported "written, not executed" when the environment can't run them)
 

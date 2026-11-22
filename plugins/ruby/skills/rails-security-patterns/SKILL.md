@@ -21,7 +21,9 @@ For template-layer XSS (`sanitize` allowlists, engine escape operators), see `ra
 ## Rules
 
 - Never `params.permit!` / `params.to_unsafe_h`; never permit ownership FKs (`:user_id`, `:account_id`, `:tenant_id`)
+- On Rails 8.0+ strong params are written with `params.expect`. A `params.require(...).permit(...)` chain is a `Strong Params` block - `Severity: Low`, `Risk Mitigated: availability`, `Change:` the `expect` rewrite (Strong Parameters) - applied in build mode to a chain the change edits, recommended in review or audit for every chain in scope
 - Every resource action calls `authorize`; every index uses `policy_scope`; enforce with `after_action :verify_authorized` / `:verify_policy_scoped`
+- Every lookup keyed by client input (`params[:id]`, a nested `:order_id`, a FK in the body, an id list) resolves through an ownership scope, or is authorized before the record is rendered or written (IDOR - Scoped Lookups)
 - Parameterized queries only - never string interpolation in `where`
 - Secrets via Rails credentials (or an injected `ENV` read through a single config object); never hardcoded
 - Validate `redirect_to` targets against an allowlist
@@ -36,11 +38,11 @@ For template-layer XSS (`sanitize` allowlists, engine escape operators), see `ra
 ### Strong Parameters
 
 ```ruby
-# Bad - mass assignment, claims arbitrary user_id
+# Bad - mass assignment, claims arbitrary user_id; the chain itself is a 500 on ?order=x
 params.require(:order).permit(:total, :user_id)
 Order.new(order_params)
 
-# Good - ownership server-side
+# Good - expect form, ownership server-side
 params.expect(order: [:total, tag_ids: [], items: [[:product_id, :quantity]]])
 current_user.orders.new(order_params)
 ```
@@ -48,6 +50,8 @@ current_user.orders.new(order_params)
 Arrays need explicit brackets; omitting them silently drops input. When the client must reference a FK (e.g., `:product_id`), validate via `policy_scope` before save.
 
 `params.expect` (8.0+) raises 400 on type mismatch and resists hash-confusion - a scalar where a hash is expected (`?order=x`) never reaches the model. An array of hashes takes the double-bracket form: a single bracket at the root is a 400 on every real request, and nested under a key it silently drops the array.
+
+Under `require(...).permit(...)` that same `?order=x` is a `NoMethodError` 500 - `require` returns the String and `permit` is called on it. Convert a chain key by key, never as a mechanical swap: `permit(items: [:product_id])` accepts an array of hashes or an indexed `*_attributes` hash, and under `expect` only the double bracket (`items: [[:product_id]]`) keeps either.
 
 ### Authentication
 
@@ -102,9 +106,34 @@ end
 
 Policies that only check `user.admin?` (no owner clause) silently lock owners out. Missing `rescue_from` returns a 500 instead of a 403 (and a full trace in development; production renders the generic error page). Relationship-based access (trainer->trainee, manager->team) extends the same shape: the member check tests the relationship, the Scope unions the related owner IDs (`scope.where(user_id: [user.id, *user.trainee_ids])`).
 
-IDOR: lookups on user-supplied IDs go through `policy_scope(Model).find(params[:id])` (404 on foreign records) or `find` + `authorize` (403). Never bare `Model.find(params[:id])` followed by render. Response exposure is part of authorization: render through a serializer field allowlist, never `render json: @record` raw.
+### IDOR - Scoped Lookups
 
-The same rule governs an ActionCable `subscribed` block, which is a lookup on a client-supplied identifier by another name - stream from an authorized object, never from a raw `params[:id]`. Channel actions (`receive`, custom methods) are unauthenticated RPC unless you check them individually; `subscribed` authorizes the subscription, not what the socket may then ask for. An over-broad `allowed_request_origins` (`/.*/`, an unanchored regexp, a wildcard list) or `disable_request_forgery_protection = true` is the same `Channel Authorization` pattern, risk `cross-site request forgery`; left unset, Action Cable accepts same-origin only (`allow_same_origin_as_host`, plus localhost in development), which is compliant.
+```ruby
+# Bad - any signed-in user reads or changes any order by walking ids
+@order = Order.find(params[:id])
+@order.update!(order_params)
+
+# Good - the lookup carries the ownership; another user's id is a 404
+@order = current_user.orders.find(params[:id])
+@order.update!(order_params)
+```
+
+The form follows how the app authorizes:
+
+| App authorizes with        | Lookup                                                                                      | Another user's id                                   |
+| -------------------------- | ------------------------------------------------------------------------------------------- | --------------------------------------------------- |
+| Pundit                     | `@order = authorize policy_scope(Order).find(params[:id])`                                  | 404 outside the scope, 403 on a denied action       |
+| CanCanCan                  | `load_and_authorize_resource`, or `Order.accessible_by(current_ability).find(params[:id])` | `CanCan::AccessDenied`, or 404 from the scoped form |
+| Ownership, no policy layer | `current_user.orders.find(params[:id])`                                                     | 404                                                 |
+| Tenant-scoped              | `current_tenant.orders.find(params[:id])`, or `acts_as_tenant` on the model                 | 404                                                 |
+
+`Order.find` + `authorize` (403) also passes. `policy_scope(...).find` alone closes the hole but raises `Pundit::AuthorizationNotPerformedError` under `verify_authorized` - `authorize` returns the record, so wrap the lookup in it.
+
+The rule covers every lookup keyed by client input, not `find(params[:id])` alone: `find_by(id:)`, `where(id: params[:ids])`, a slug or token, a nested child (`current_user.projects.find(params[:project_id]).tasks.find(params[:id])` - through the parent, never `Task.find`), and a FK in the body (Strong Parameters). It covers every action - an unscoped `update` or `destroy` is worse than an unscoped `show`. A UUID or hashid key hides ids and authorizes nothing.
+
+Response exposure is part of authorization: render through a serializer field allowlist, never `render json: @record` raw - `as_json` emits every column, `password_digest` included.
+
+The scoped-lookup rule also governs an ActionCable `subscribed` block, which is a lookup on a client-supplied identifier by another name - stream from an authorized object, never from a raw `params[:id]`. Channel actions (`receive`, custom methods) are unauthenticated RPC unless you check them individually; `subscribed` authorizes the subscription, not what the socket may then ask for. An over-broad `allowed_request_origins` (`/.*/`, an unanchored regexp, a wildcard list) or `disable_request_forgery_protection = true` is the same `Channel Authorization` pattern, risk `cross-site request forgery`; left unset, Action Cable accepts same-origin only (`allow_same_origin_as_host`, plus localhost in development), which is compliant.
 
 When the credential *is* the link (an emailed tracking URL, a document download), use Rails' signed ids: `record.signed_id(expires_in: 7.days, purpose: :tracking)` and `Model.find_signed!(token, purpose: :tracking)` - the purpose scopes the token to one use, the expiry bounds forwarding, and the token stays replayable until then (single use needs your own nonce table). The verification is the authorization - the one legitimate exception to the rule above: call `skip_authorization` (`skip_policy_scope` on an index) after `find_signed!`, or the base class's `after_action` raises.
 

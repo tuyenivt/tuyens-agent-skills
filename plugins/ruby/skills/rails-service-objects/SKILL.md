@@ -234,7 +234,7 @@ For nested transactions, `requires_new`, `after_commit` vs `after_save`, isolati
 ```ruby
 def create
   authorize @cart, :checkout?
-  result = Checkout.new(cart: @cart, payment_method_id: params.require(:payment_method_id),
+  result = Checkout.new(cart: @cart, payment_method_id: params.expect(:payment_method_id),
                         idempotency_key: request.headers["Idempotency-Key"].presence || "checkout-#{current_user.id}-#{@cart.id}-#{@cart.total_cents}-#{params[:payment_method_id]}").call   # derive when the client sends none, from everything the fingerprint reads: a new total or a new card is a new attempt, and a declined pair stays declined until one changes
   if result.success?
     render json: OrderSerializer.new(result.value), status: :created
