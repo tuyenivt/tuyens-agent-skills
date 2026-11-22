@@ -16,14 +16,14 @@ user-invocable: false
 
 ## Rules
 
-- Every finding cites the constraint that makes the code redundant - one `Redundant because:` value from Output Format, named concretely (the FK, the unique index, the model field rule a `ModelSerializer` infers, the single implementer). No citation, no finding.
+- Every finding cites the constraint that makes the code redundant - one `Redundant because:` value from Output Format, named concretely (the FK, the unique index, the model field rule a `ModelSerializer` infers, the single implementer). No citation, no finding. A model `validators=[...]` entry the `ModelSerializer` copies (`MinValueValidator` -> `min_value`) or a field argument it infers (`max_length`, `choices`) is cited as `model validator`; `DRF rule` is a check DRF runs with no model rule behind it (type coercion, `read_only`, a declared serializer field's own arguments).
 - Label ladder, applied in order:
-  1. The constraint is not visible in the diff or the repo (unique index not shown, model field not read) -> `[Recommend]`, asking the author to confirm it.
-  2. The constraint is visible and a measurable cost is present -> `[Must]`, with `Cost:` filled: an extra SELECT per write on a hot path (`extra SELECT per write`); a bare `except` / `except Exception` that defeats DRF's exception handler (`masked exception`); an `ABC` / `BaseService[T]` with a single implementer and no test fake or planned second implementer (`two-file refactor`); a `post_save` signal that dispatches async work or external side effects (`signal-hidden side effect`).
+  1. The constraint cannot be checked - the model or migration that would declare it is not in the diff or the files read -> `[Recommend]`, citing the constraint the code presumes and asking the author to confirm it exists. Models and migrations read that show no such constraint leave the check as the only guard: no finding.
+  2. The constraint is visible and a measurable cost is present -> `[Must]`, with `Cost:` filled: an extra SELECT per write on a hot path - volume stated in the PR, a comment or the code, else step 3 (`extra SELECT per write`); a bare `except` / `except Exception` that defeats DRF's exception handler (`masked exception`); an `ABC` / `BaseService[T]` with a single implementer and no test fake or planned second implementer (`two-file refactor`); a `post_save` signal that dispatches async work or external side effects (`signal-hidden side effect`).
   3. Otherwise -> `[Recommend]`.
-- "Single implementer" and "no test fake" are confirmed by search (`tests/`, `conftest.py`, subclasses), never assumed; a fake that exists but no test imports counts as absent and is named in the finding.
-- A redundancy with visible justification emits no block: a comment naming the second implementer (noted as stale if it never landed), a second write path that bypasses the serializer (Celery task, management command, admin, `bulk_create`), a validator that adds a rule or user-facing message the mirrored model rule lacks - on any serializer, read-only or not.
-- `file:line` comes from the diff; for a PR described in prose with no diff on disk, write `file:n/a` and quote the line in `Code:`.
+- "Single implementer" and "no test fake" are confirmed by search (`tests/`, `conftest.py`, subclasses), never assumed; a fake that exists but no test imports counts as absent and is named in the finding. A second implementer is planned only when a comment or ticket names it; "at some point" is not a plan.
+- A redundancy with visible justification emits no block: a comment naming the second implementer (noted as stale if it never landed), a service or model check on a write path that bypasses the serializer (Celery task, management command, admin, `bulk_create`; the serializer's own validator is not on that path and stays a finding), a validator that adds a rule the mirrored model rule lacks - on any serializer, read-only or not (a different message alone is no justification: the inferred field check raises first, so the wording moves to `extra_kwargs`).
+- `file:line` is the line in the changed file (the diff's `+` side), and a redundancy on a line the diff leaves untouched gets no block; for a PR described in prose with no diff on disk, write `file:n/a` and quote the line in `Code:`.
 
 ## Patterns
 
@@ -57,6 +57,7 @@ class OrderItemSerializer(serializers.ModelSerializer):
 Races and adds a SELECT per write; `unique=True` and the DB unique index decide anyway. Label per the ladder - `[Must]` once the index is visible and the write is on a hot path. `UniqueValidator` does the same SELECT (same race) but yields a clean field-level error - pair it with the index, never in place of one.
 
 ```python
+class DuplicateEmailError(Exception): ...  # app-defined
 # Bad
 if User.objects.filter(email=req.email).exists():
     raise ValidationError("email taken")
@@ -119,6 +120,7 @@ class OrderViewSet(viewsets.ModelViewSet):
 Category 2, `Redundant because: exception propagation`, `Cost: masked exception`, labelled per the ladder. Bare `except` catches `KeyboardInterrupt` and `SystemExit`; `except Exception` masks `TypeError`, `AttributeError`, `DatabaseError`, and defeats `EXCEPTION_HANDLER` mapping - typed errors become opaque 500s.
 
 ```python
+class InsufficientStock(Exception): ...  # domain error the service raises
 # Bad
 try: return service.fulfill(order_id)
 except Exception as e:
@@ -217,7 +219,7 @@ Blocks join the consuming workflow's unified output ordered `[Must]` first; invo
 
 - Category: {Redundant Validation | Defensive Impossibility | Premature Abstraction}
 - Code: {one-line citation, e.g., `validate_quantity` re-running `MinValueValidator(1)`}
-- Redundant because: {FK name | `null=False` field | unique index | model validator | DRF rule | permission class | type annotation | framework guarantee | single implementer | hidden side effect | duplicate schema | exception propagation}
+- Redundant because: {FK name | `null=False` field | unique index | check constraint | model validator | DRF rule | permission class | type annotation | framework guarantee | single implementer | hidden side effect | duplicate schema | exception propagation}
 - Cost: {extra SELECT per write | masked exception | two-file refactor | signal-hidden side effect} {only for [Must]}
 - Recommendation: {concrete edit}
 - Justified when: {the legitimate reason that would keep it} {only when one might apply}

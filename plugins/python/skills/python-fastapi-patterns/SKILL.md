@@ -21,9 +21,9 @@ user-invocable: false
 
 - All endpoint I/O is async; sync DB/HTTP in `async def` blocks the event loop (Celery `.delay()` included: `run_in_threadpool`)
 - `Annotated[T, Depends(...)]` type aliases at module level (`app/dependencies.py`); never repeat `Depends()` per endpoint
-- Services commit before returning; `get_db` only rolls back on exception and closes - on FastAPI 0.118+ post-`yield` code runs after the response, so a commit there cannot fail the request
+- Services (the handler where there is no service layer) commit before returning; `get_db` only rolls back on exception and closes - on FastAPI 0.118+ post-`yield` code runs after the response, so a commit there cannot fail the request
 - Separate `Create` / `Update` / `Response` Pydantic models per resource; `ConfigDict(from_attributes=True)` for ORM mapping
-- One `APIRouter` per domain with `prefix` + `tags`; declare `response_model` on every endpoint, including uploads and webhooks
+- One `APIRouter` per domain with `prefix` + `tags`; declare `response_model` (a return annotation counts) on every endpoint that returns a body, including uploads and webhooks; a 204 declares neither
 - `lifespan` for startup/shutdown; `@app.on_event` is deprecated
 - `CORSMiddleware` lists `allow_origins` explicitly when `allow_credentials=True` - `["*"]` silently reflects any `Origin` with credentials
 
@@ -48,7 +48,7 @@ DbSession = Annotated[AsyncSession, Depends(get_db)]
 CurrentUser = Annotated[User, Depends(get_current_user)]
 ```
 
-`app.dependency_overrides[get_db]` is keyed on the function object: a second `def get_db` or import path silently misses. `Depends(get_db, scope="function")` (0.121+) runs cleanup before the response when a post-`yield` step must fail the request.
+`app.dependency_overrides[get_db]` is keyed on the function object: a second `def get_db` or import path silently misses. `Depends(get_db, scope="function")` (0.121+) runs cleanup before the response when a post-`yield` step must fail the request. Version-gated behaviour follows the lockfile's FastAPI version (else the manifest pin), not a differing `CLAUDE.md` claim.
 
 ### Pydantic v2 Schemas
 
@@ -119,6 +119,8 @@ async def validation_handler(_req: Request, exc: RequestValidationError):
 | Validation failure, invalid transition | 422 | Not found | 404 |
 | Unauthorized | 401 | Conflict | 409 |
 | Webhook bad signature | 400 | | |
+
+A unique violation surfaces as `IntegrityError` at the flush that emits the INSERT (explicit `flush()`, autoflush before a query, or the commit): catch it there and raise a 409 `AppException`.
 
 ### Pagination
 
@@ -194,7 +196,7 @@ async def upload(
     except ValidationError as e:
         raise RequestValidationError(e.errors())  # 422, not 500
     job = await svc.accept(file, meta)            # stream to storage, return a job id
-    await run_in_threadpool(process_upload.delay, str(job.id))   # Celery re-reads from storage; UploadFile is closed after the response
+    await run_in_threadpool(process_upload.delay, str(job.id))   # Celery re-reads from storage; UploadFile is closed when the request ends
     return JobAccepted(job_id=str(job.id), status="accepted")
 ```
 
@@ -206,12 +208,12 @@ Signature verification needs the **raw bytes** (`await request.body()`), never `
 
 ## Output Format
 
-When authoring, emit this block plus the code it describes. When reviewing, the consuming workflow owns the finding envelope (label, severity, `file:line`; invoked standalone, order `[Must]` first and label each finding `[Must]` when it risks incorrect behaviour, data loss, or a security hole, `[Recommend]` otherwise); emit this block as the target state and one finding per deviation from it. A table the task does not touch reads `n/a`; a middleware or webhook the target state needs is a row even when the code lacks it.
+When authoring, emit this block, then the code it describes. When reviewing, the consuming workflow owns the finding envelope (label, severity, `file:line`; invoked standalone, order `[Must]` first and label each finding `[Must]` when it risks incorrect behaviour, data loss, or a security hole, `[Recommend]` otherwise); emit this block first, as the target state, then one finding per deviation from it. Authoring a change to existing code combines the two: the block is the state after the change, the code follows, then one finding per defect the change leaves in a file it modifies (none for a file only read). A table the task does not touch is the single line `n/a` under its heading, and a table it touches lists only the rows read or changed; a row the target state needs is listed even when the code lacks it.
 
 ```
 ## FastAPI Architecture
 
-### Middleware Stack (outermost first; last added = outermost)
+### Middleware Stack (each `add_middleware` / `@app.middleware` entry, outermost first; last added = outermost)
 | Order | Middleware | Purpose |
 |-------|------------|---------|
 
@@ -230,6 +232,7 @@ When authoring, emit this block plus the code it describes. When reviewing, the 
 ### Webhooks
 | Receiver | Signature dependency | Dedupe key |
 |----------|----------------------|------------|
+| {receiver} | {dependency} | {column holding the provider event id, under a unique constraint} |
 
 ### Dependency Graph
 [Annotated DI chain: session -> auth -> service]

@@ -25,7 +25,7 @@ Use skill: `behavioral-principles`.
 
 ### STEP 2 - DETECT FRAMEWORK
 
-Use skill: `stack-detect`. `Framework` FastAPI or Django selects the branch; `unknown` or another framework (Flask): name it and ask which branch applies; no answer -> stop (FastAPI and Django only). Record the Python version (`Language`, else `requires-python`) and the pinned framework version, `unknown` when absent. Read what the block lacks: test layout, Celery in the manifest, lint / type tools. Disagreeing manifests: follow the one CI installs; name the conflict.
+Use skill: `stack-detect`. `Framework` FastAPI or Django selects the branch; `unknown` or another framework (Flask): name it and ask which branch applies; no answer -> stop (FastAPI and Django only). Record the Python version (`Language`, else the manifest's pin - `requires-python`, `.python-version`, `runtime.txt`, Pipfile `python_version` - else omitted) and the pinned framework version, omitted when absent. Read what the block lacks: test layout, Celery in the manifest, lint / type tools. Disagreeing manifests: follow the one CI installs; name the conflict.
 
 ### STEP 3 - GATHER
 
@@ -33,7 +33,7 @@ Ask only about gaps that change the deliverable - entities, fields, constraints;
 
 ### STEP 4 - DESIGN (APPROVAL GATE)
 
-FastAPI: Use skill: `python-fastapi-patterns`; Use skill: `python-sqlalchemy-patterns`. Django: Use skill: `python-django-patterns`. Background jobs: Use skill: `python-celery-patterns`. Async-heavy: Use skill: `python-async-patterns`.
+FastAPI: Use skill: `python-fastapi-patterns`; Use skill: `python-sqlalchemy-patterns`. Django: Use skill: `python-django-patterns`. Background jobs: Use skill: `python-celery-patterns`. Concurrent fan-out, outbound HTTP or a task driving a coroutine: Use skill: `python-async-patterns`.
 
 Emit each loaded atomic's block (`## FastAPI Architecture`, `## SQLAlchemy Design`, Django `Pattern:` blocks, `## Celery Design`, `## Async Architecture`) and a file tree:
 
@@ -97,7 +97,7 @@ Outbound: lifespan-scoped `httpx.AsyncClient` with explicit `httpx.Timeout` on a
 
 ### STEP 8 - ENDPOINTS
 
-FastAPI routes (`async def`, `response_model` on every endpoint) or DRF views (explicit `fields` on every serializer). Domain errors:
+FastAPI routes (`async def`, `response_model` on every endpoint that returns a body; a 204 declares none) or DRF views (explicit `fields` on every serializer). Domain errors:
 
 | Domain error | FastAPI | DRF |
 | --- | --- | --- |
@@ -116,7 +116,7 @@ Pydantic v2 or DRF serializers: separate Create / Update / Response per resource
 
 ### STEP 10 - TESTS
 
-Use skill: `python-testing-patterns`; emit its `## Test Plan`, then tests under root `tests/unit` and `tests/integration`: endpoints (one case per status above), service logic, Celery tasks when present. A suite conflicting with the atomic's Rules (SQLite conftest, `unittest.TestCase`) stays untouched; new tests follow the Rules and the Test Plan gains `### Suite Migration`.
+Use skill: `python-testing-patterns`; emit its `## Test Plan`, then tests under root `tests/unit` and `tests/integration`, each placed by the atomic's Unit / Integration row rule: endpoints (one case per status above), service logic, Celery tasks when present. A suite conflicting with the atomic's Rules (SQLite conftest, `unittest.TestCase`) stays untouched; new tests follow the Rules and the Test Plan gains `### Suite Migration`.
 
 ### STEP 11 - VALIDATE
 
@@ -124,13 +124,12 @@ Run `pytest` and the manifest's lint / type tools; fix failures first. A missing
 
 ## Output Format
 
-Brace annotations are never emitted.
+Brace annotations are never emitted. The `**Stack:**` line renders the Step 2 values, not stack-detect's verbatim slot rendering.
 
 ```markdown
 ## Python Feature: <name>
 
-- **Stack:** Python <version | unknown>
-- **Framework:** FastAPI <version | unknown> | Django <version | unknown>
+- **Stack:** Python{ <version>} / <FastAPI | Django>{ <version>}
 
 ## Assumptions
 
@@ -138,7 +137,7 @@ Brace annotations are never emitted.
 
 ## Design
 
-[approved Step 4 blocks, `## Celery Design` excepted, plus Step 8 security `Pattern:` blocks; `(amended: <why>)` where changed]
+[the Step 4 blocks as approved or waived, `## Celery Design` excepted, then the Step 8 security `Pattern:` blocks; `(amended: <why>)` on a Step 4 block changed after approval]
 
 ## Files Generated
 
@@ -161,10 +160,14 @@ Brace annotations are never emitted.
 
 [the block{ + `### Suite Migration`}]
 
+## Pre-existing Issues   {when a pre-existing defect was noticed}
+
+- file:line - [defect in one line; files this change modifies first]{ - fixed, as asked}
+
 ## Validation
 
 - pytest: <N> passed | not run - <reason>
-- ruff / mypy or pyright: pass | not run - <reason>
+- <each lint / type tool the manifest declares>: pass | not run - <reason>
 ```
 
 ## Self-Check
@@ -176,7 +179,7 @@ Brace annotations are never emitted.
 - [ ] Step 5: `## Migration Plan`; backfill separate
 - [ ] Step 6: typed fields, explicit loading, constraints, enum status
 - [ ] Step 7: service commits; dispatch after commit, off the loop; timeouts; webhooks signed
-- [ ] Step 8: `response_model` / explicit `fields`; correct statuses; pagination; security patterns
+- [ ] Step 8: `response_model` on body-returning routes / explicit `fields`; correct statuses; pagination; security patterns
 - [ ] Step 9: Create / Update / Response; `from_attributes`
 - [ ] Step 10: `## Test Plan`; root `tests/`; suite migration
 - [ ] Step 11: declared tools run; unrun reported `not run - <reason>`

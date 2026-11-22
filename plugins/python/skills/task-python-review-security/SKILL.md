@@ -47,13 +47,13 @@ Use skill: `behavioral-principles`.
 
 ### Step 2 - Confirm Stack and Framework
 
-Use skill: `stack-detect`. If `Language` is not Python, stop and route to `/task-code-review-security`. `Framework` comes from the block (`FastAPI 0.115`, `Django 5.1`); the dependency manifest fills `unknown` and reveals a second framework - `fastapi` -> FastAPI, `django` -> Django; both named -> the one framework the name-status (Step 3) touches, else `mixed` (files under both or neither; both branches of every step run); neither names FastAPI or Django (Flask, plain Python) -> `unknown`: Step 4 reads the framework-neutral categories of both lists, and only the APIs a row names from a framework the project does not use go N/A; its framework-neutral items still run. Record `Framework: FastAPI | Django | mixed | unknown` - FastAPI / Django with a version (the block's when it names that framework with one, else its manifest pin, else omitted) - and the Python version (`Language`, else `requires-python` / `.python-version`, else `unknown`).
+Use skill: `stack-detect`. If `Language` is not Python, stop and route to `/task-code-review-security`. `Framework` comes from the block (`FastAPI 0.115`, `Django 5.1`); the dependency manifest fills `unknown` and reveals a second framework - `fastapi` -> FastAPI, `django` -> Django; both named -> the one framework the name-status (Step 3) touches, else `mixed` (files under both or neither; both branches of every step run); neither names FastAPI or Django (Flask, plain Python) -> `unknown`: Step 4 reads the framework-neutral categories of both lists, and only the APIs a row names from a framework the project does not use go N/A; its framework-neutral items still run. Record `Framework: FastAPI | Django | mixed | unknown` - FastAPI / Django with a version (the block's when it names that framework with one, else its manifest pin, else omitted) - and the Python version (`Language`, else the manifest's pin - `requires-python`, `.python-version`, `runtime.txt`, Pipfile `python_version` - else omitted).
 
 ### Step 3 - Resolve the Diff and Decide the Round
 
-Use skill: `review-precondition-check` with `argument`, `base` (from `--base`), and `report_type: review-security`. On failure, surface its message verbatim and stop; never run state-changing git. On success, capture `base_sha` / `head_sha` via `git rev-parse <base_ref>` / `git rev-parse <head_ref>`.
+Use skill: `review-precondition-check` with `argument`, `base` (from `--base`), and `report_type: review-security`. On failure, surface its message verbatim and stop; never run state-changing git. On success, print each handle `notes` entry in chat, one line each, before the report body (the handle itself stays internal), then capture `base_sha` / `head_sha` via `git rev-parse <base_ref>` / `git rev-parse <head_ref>`.
 
-**Round gate.** The handle's `prior_checkpoint` is this lens's checkpoint or `legacy`. A valid block whose `head_sha` equals the captured `head_sha` and whose `base_ref` equals the handle's -> print `No new commits since prior security review.` and stop: no review, no report. Otherwise a valid block gives `round` = its `round` + 1 and `prior_head_sha` = its `head_sha`; absent or `legacy` gives `round: 1` (Step 10 overwrites a legacy file). Then read once and reuse: `git diff <base_ref>...<head_ref>`, `git diff --name-status <base_ref>...<head_ref>`, `git log <base_ref>..<head_ref>`.
+**Round gate.** The handle's `prior_checkpoint` is this lens's checkpoint or `legacy`. A valid block whose `head_sha` equals the captured `head_sha` and whose `base_ref` equals the handle's -> print `No new commits since prior security review.` and stop: no review, no report. Otherwise a valid block gives `round` = its `round` + 1 and `prior_head_sha` = its `head_sha`; absent or `legacy` gives `round: 1` (Step 10 overwrites a legacy file). Then read once and reuse: `git diff <base_ref>...<head_ref>`, `git diff -M --name-status <base_ref>...<head_ref>`, `git log <base_ref>..<head_ref>`.
 
 ### Step 4 - Read the Security Surface
 
@@ -66,7 +66,7 @@ When the diff removes or relaxes a permission class, `git log -p` the prior revi
 
 ### Step 5 - OWASP Triage (Python Lens)
 
-Triage pass only: one verdict per category - `yes (file:line)` or `no signal in diff`. Findings belong to Steps 6-10; do not duplicate them here.
+Triage pass only: one verdict per category - `yes (file:line)`, citing one line (the category's strongest signal, in the diff or on the Step 4 surface), or `no signal in diff`. Findings belong to Steps 6-10; do not duplicate them here.
 
 | Risk                          | Python-specific check                                                                                                                                                                                       |
 | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -78,7 +78,7 @@ Triage pass only: one verdict per category - `yes (file:line)` or `no signal in 
 | XSS                           | Jinja2 / Django templates auto-escape - `\|safe` / `mark_safe` on user input flagged. FastAPI JSON sets the correct content type.                                                                           |
 | Insecure Design               | Default-deny: FastAPI dep raises 401 unless authenticated; Django `DEFAULT_PERMISSION_CLASSES = ["rest_framework.permissions.IsAuthenticated"]`.                                                            |
 | Vulnerable Components         | `pip-audit` / `safety scan` / `uv audit` clean; Dependabot / Renovate active.                                                                                                                                |
-| Data Integrity Failures       | `pickle.loads` / `yaml.load` (without `SafeLoader`) on untrusted = critical RCE. `eval` / `exec` on input = critical.                                                                                       |
+| Data Integrity Failures       | `pickle.loads` / `yaml.load` with `yaml.Loader` or `UnsafeLoader` on untrusted = critical RCE. `eval` / `exec` on input = critical.                                                                                       |
 | Logging & Monitoring          | Logger never logs `password` / `token` / `secret` / `authorization`. Pydantic `Field(..., repr=False)` on sensitive fields. Sentry `before_send` strips PII.                                                |
 
 ### Step 6 - Authentication
@@ -153,7 +153,7 @@ Triage pass only: one verdict per category - `yes (file:line)` or `no signal in 
 
 Canonical "build it right" patterns: Use skill: `python-security-patterns`. The checks below flag deviations from it and add surface-specific risks (dynamic ORDER BY, SSTI, ReDoS, HTTP smuggling, trusted-proxy headers).
 
-- [ ] **`pickle.loads` / `yaml.load` without `SafeLoader`** on untrusted input - critical RCE
+- [ ] **`pickle.loads` / `yaml.load` with `yaml.Loader` or `UnsafeLoader`** on untrusted input - critical RCE (`yaml.safe_load` instead)
 - [ ] **`eval` / `exec` on user input** - critical regardless of "controlled" framing
 - [ ] **`requests.get(verify=False)` / `httpx.AsyncClient(verify=False)`** flagged unless a documented test fixture
 - [ ] **Open redirect**: `RedirectResponse(url=user_input)` / `HttpResponseRedirect(user_input)` validated against an allowlist or relative-path check
@@ -164,8 +164,8 @@ Canonical "build it right" patterns: Use skill: `python-security-patterns`. The 
 - [ ] **Swagger / docs**: gated behind auth in prod, or disabled - FastAPI `openapi_url=None` (`docs_url=None` alone leaves `/redoc` and `/openapi.json` live); DRF `SchemaView` permission
 - [ ] **SSRF depth**: allowlist rejects every resolved address that is not `ip.is_global` - cloud metadata `169.254.169.254` / `fd00:ec2::254` / `100.100.100.200`, loopback, RFC1918, link-local, CGNAT `100.64/10` - plus multicast and NAT64 `64:ff9b::/96`, which `is_global` accepts. Validate the resolved IP across every A/AAAA record, then pin it for the fetch - re-resolving lets DNS rebinding through. Watch `urllib.parse` quirks: backslash, unicode, `::ffff:127.0.0.1`
 - [ ] **Celery serializer**: `task_serializer = "json"` and `accept_content = ["json"]` - never `pickle`; a worker accepting `pickle` from any broker publisher is RCE by design
-- [ ] **ReDoS**: Python `re` patterns (DRF `RegexValidator`, `re.match`, Pydantic `regex_engine="python-re"`) built from user / config input hang the worker; compile once at startup, never accept patterns from request bodies, cap input length. Pydantic's default Rust engine is linear-time
-- [ ] **HTTP smuggling / desync** (`gunicorn -k uvicorn` behind nginx / ALB): proxy and worker agree on `Transfer-Encoding` / `Content-Length`; flag new ingress paths or middleware that change header forwarding without a proxy-side update
+- [ ] **ReDoS**: Python `re` patterns (Django `RegexValidator` / DRF `RegexField`, `re.match`, Pydantic `regex_engine="python-re"`) built from user / config input hang the worker; compile once at startup, never accept patterns from request bodies, cap input length. Pydantic's default Rust engine is linear-time
+- [ ] **HTTP smuggling / desync** (`gunicorn -k uvicorn_worker.UvicornWorker`, formerly `uvicorn.workers.UvicornWorker`, behind nginx / ALB): proxy and worker agree on `Transfer-Encoding` / `Content-Length`; flag new ingress paths or middleware that change header forwarding without a proxy-side update
 - [ ] **Cryptographic randomness**: tokens, reset codes, session IDs, nonces use `secrets` (`token_urlsafe(32)`, `choice`, `token_hex`) - never `random.*` or `uuid.uuid1` (leaks MAC + timestamp); `uuid.uuid4` is fine for non-security IDs
 - [ ] **Trusted proxy headers**: `X-Forwarded-For` / `X-Real-IP` / `X-Forwarded-Proto` / `Host` read for audit, rate limiting, fraud or origin checks only from a trusted proxy chain - uvicorn `--forwarded-allow-ips=<LB_RANGE>` then `request.client.host`; Django `SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")` only behind a trusted LB, `django-ipware` with explicit `proxy_count` / `proxy_trusted_ips`
 
@@ -182,19 +182,18 @@ Defects outside this lens that would corrupt data or break the build (a double r
 
 **Verify.** Use skill: `review-finding-verify` with this lens's findings, the diff already read, and `base_ref` / `head_ref`. Publish only rows whose Verdict is not `Dropped`, taking each row's `file:line`, `Label`, and `Annotation`; its tally is the Summary's `Findings verified:` line.
 
-**Reconcile (round 2+).** Project the prior report at the handle's `report_path` into reconcile's shape: `## High-Impact Findings`, one `### [Label] file:line` heading per finding (the label and bare `file:line` from its `####` heading - a pre-revision report with `- **Location:**` lines gives the Location's bare `file:line` and its own label when it wrote one, else `[Must]` under Critical / High, `[Recommend]` otherwise; annotations as separate `_(...)_` groups - `_(pre-existing; newly reachable via X)_` splits into `_(pre-existing)_ _(newly reachable via X)_`), each followed by an `Issue:` line. Use skill: `review-prior-findings-reconcile` with that projection, the diff, the name-status, `head_sha`, and `base_ref`; its output renders verbatim under `## Prior Round Reconciliation`. A `Still open` / `Needs re-check` row this round did not re-derive publishes in its prior severity section at its prior label (`[Blocker]` / `[High]` / `[Critical]` -> `[Must]`; other legacy labels -> `[Recommend]`; `[Praise]` never carried) with `_(carried from round <N>)_` after its `file:line` and any annotation; a re-derived row publishes once, as this round's finding.
+**Reconcile (round 2+).** Project the prior report at the handle's `report_path` into reconcile's shape: `## High-Impact Findings`, one `### [Label] file:line` heading per prior finding, whatever its section (the label and bare `file:line` from its `####` heading - a pre-revision report with `- **Location:**` lines gives the Location's bare `file:line` and its own label when it wrote one, else `[Must]` under Critical / High, `[Recommend]` otherwise; annotations as separate `_(...)_` groups - `_(pre-existing; newly reachable via X)_` splits into `_(pre-existing)_ _(newly reachable via X)_`), each followed by an `Issue:` line. Use skill: `review-prior-findings-reconcile` with that projection, the diff, the name-status, `head_sha`, and `base_ref`; its output renders verbatim under `## Prior Round Reconciliation`. A `Still open` / `Needs re-check` row this round did not re-derive publishes in its prior severity section at its prior label (`[Blocker]` / `[High]` / `[Critical]` -> `[Must]`; other legacy labels -> `[Recommend]`; `[Praise]` never carried) with `_(carried from round <N>)_` after its `file:line` and any annotation; a re-derived row (this round's own pass raised the same defect in that file, at whatever line) publishes once, as this round's finding.
 
 **Write.** Use skill: `review-report-writer` with `report_type: review-security`, `report_body`, `branch` (the handle's `head_short_name`), `base_ref` / `head_ref` from the handle, `base_sha` / `head_sha` from Step 3, `mode: full`, `round` + `prior_head_sha` from the gate, `scope: +sec`, `depth: deep`, `stack` from `Framework` (`python-fastapi | python-django | python-mixed | python`), and `pr_url` when the prior checkpoint has it. Print the confirmation line.
 
 ## Output Format
 
-The fence delimits the template for display only; emit `report_body` as raw Markdown, never wrapped in a fence. Every finding carries exactly one label, `[Must]` or `[Recommend]`: the rubric's Label column sets the draft and verify's published `Label` governs every slot naming one. A finding sits in the section of its severity; a `[Recommend]` under Critical after de-escalation of a pre-existing defect is correct and counts toward `<C> Critical`. A standalone finding on a file absent from the name-status whose Annotation has no group opening `pre-existing` gets `_(pre-existing)_`, written first; an `Unverified` row gets none, and an old line in a touched file takes verify's attribution. A defect spanning files anchors at the sink and names the other sites in its Issue. Subagent runs return only `## OWASP Triage` and `## Findings` (severity sections, `out of lens` lines, no annotations).
+The fence delimits the template for display only; emit `report_body` as raw Markdown, never wrapped in a fence. The verify table is a working input, never printed; inside `report_body` a loaded skill's output appears only where a template slot takes it. The `**Stack:**` line renders the Step 2 values (under `unknown`, the framework the block names, if any), not stack-detect's verbatim slot rendering. Every finding carries exactly one label, `[Must]` or `[Recommend]`: the rubric's Label column sets the draft and verify's published `Label` governs every slot naming one. A finding sits in the section of its severity; a `[Recommend]` under Critical after de-escalation of a pre-existing defect is correct and counts toward `<C> Critical`. A standalone finding on a file absent from the name-status whose Annotation has no group opening `pre-existing` gets `_(pre-existing)_`, written first; an `Unverified` row gets none, and an old line in a touched file takes verify's attribution. A defect spanning files anchors at the sink and names the other sites in its Issue. Subagent runs return only `## OWASP Triage` and `## Findings` (severity sections, `out of lens` lines, no annotations).
 
 ```markdown
 ## Python Security Review Summary
 
-- **Stack:** Python <version>
-- **Framework:** FastAPI{ <version>} | Django{ <version>} | mixed | unknown
+- **Stack:** Python{ <version>} / <FastAPI{ <version>} | Django{ <version>} | mixed | another detected framework, by name> | Python{ <version>} (no framework detected)
 - **Auth:** <scheme + library, e.g. OAuth2 / JWT (pyjwt), DRF SimpleJWT + Django Session> | Custom | none
 - **Authorization:** FastAPI Depends-based | DRF permission_classes | Custom
 - **Round:** <N>   {round 2+ only}
@@ -222,7 +221,7 @@ The fence delimits the template for display only; emit `report_body` as raw Mark
 
 ### Critical
 
-#### [Must] file:line{ _(annotation)_}{ _(carried from round <N>)_}
+#### [Must | Recommend] file:line{ _(annotation)_}{ _(carried from round <N>)_}
 
 - **Issue:** [vulnerability in Python terms - "`ShipmentCreate` declares `tenant_id`, so a client submits `{"tenant_id": 2}` and writes into another tenant"]
 - **Attack scenario:** [one, labelled: (a) concrete exploit walkthrough; (b) "Regression risk: ..." for test / monitoring gaps; (c) "Topology-dependent: ..." for infra-flavored. Never invent an exploit when the realistic threat is regression or topology]
@@ -254,17 +253,15 @@ Within a section `[Must]` first, then by `file:line`. `[Implement]` = a localize
 
 ## Self-Check
 
-- [ ] Step 1: `behavioral-principles` loaded (subagent: loaded, or rules inlined in the spawning prompt)
-- [ ] Step 2: stack confirmed Python; `Framework` and Python version taken from stack-detect or the manifest; `mixed` settled from the name-status
+- [ ] Step 1: `behavioral-principles` loaded
+- [ ] Step 2: stack confirmed Python; `Framework` taken from stack-detect or the manifest, with the Python version when a source names it; `mixed` settled from the name-status
 - [ ] Step 3: precondition called with `argument` / `base` / `report_type: review-security`; SHAs captured; round gate decided before the diff was read (skipped on subagent runs)
 - [ ] Step 4: security surface read; prior revision consulted when permission classes / security deps were removed
 - [ ] Step 5: one `yes (file:line)` / `no signal in diff` verdict per OWASP category; not duplicated as findings
 - [ ] Steps 6-7: auth mechanism reviewed when the auth module is in scope; authz drift sweep covered every new endpoint
 - [ ] Step 8: Pydantic / DRF validation reviewed; declared privilege fields, `extra="forbid"`, `read_only_fields`, write-only via `extra_kwargs`, upload size checks confirmed
 - [ ] Step 9: `python-security-patterns` consulted; `pickle` / `yaml.load` / `eval`, raw SQL, `verify=False`, dynamic ORDER BY, SSRF, Celery serializer, `secrets`, trusted-proxy headers checked when touched
-- [ ] Step 10: data protection checked; `out of lens` lines emitted; verify ran and `file:line` / `Label` / `Annotation` published with the tally in Summary; round 2+ projected, reconciled, carried; report written with every writer field, or the gate stop line printed (verify / reconcile / write skipped on subagent runs)
-- [ ] Every finding has an attack scenario, regression-risk, or topology framing - never "input not validated" alone; rubric applied, not invented
-- [ ] Items needing repo / infra access not visible in the diff listed on the Recommendations "could not verify" line
+- [ ] Step 10: data protection checked; `out of lens` lines emitted; every finding framed as an attack scenario, a regression risk or topology-dependent, under the rubric; items needing repo / infra access on the "could not verify" line; verify ran and `file:line` / `Label` / `Annotation` published with the tally in Summary; round 2+ projected, reconciled, carried; report written with every writer field, or the gate stop line printed (verify / reconcile / write skipped on subagent runs)
 
 ## Avoid
 

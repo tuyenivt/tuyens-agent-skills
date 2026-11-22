@@ -66,11 +66,11 @@ Use skill: `behavioral-principles`.
 
 ### Step 2 - Confirm Stack and Framework
 
-Use skill: `stack-detect`. If `Language` is not Python, stop and recommend `/task-code-review`. `Framework` comes from the block (`FastAPI 0.115`, `Django 5.1`); the dependency manifest fills `unknown` and reveals a second framework - `fastapi` -> FastAPI, `django` -> Django; both named -> the one framework the name-status (Step 4) touches, else `mixed` (files under both or neither; both framework branches of Phases B, C and D run); neither names FastAPI or Django (Flask, plain Python) -> `unknown`: Phases B and C run their framework-neutral checks, only the APIs a check names from a framework the project does not use go N/A, and Phase D loads no necessity skill. Record `Framework: FastAPI | Django | mixed | unknown` - FastAPI / Django with a version (the block's when it names that framework with one, else its manifest pin, else omitted) - and the Python version (`Language`, else `requires-python` / `.python-version`, else `unknown`).
+Use skill: `stack-detect`. If `Language` is not Python, stop and recommend `/task-code-review`. `Framework` comes from the block (`FastAPI 0.115`, `Django 5.1`); the dependency manifest fills `unknown` and reveals a second framework - `fastapi` -> FastAPI, `django` -> Django; both named -> the one framework the name-status (Step 4) touches, else `mixed` (files under both or neither; both framework branches of Phases B, C and D run); neither names FastAPI or Django (Flask, plain Python) -> `unknown`: Phases B and C run their framework-neutral checks, only the APIs a check names from a framework the project does not use go N/A, and Phase D loads no necessity skill. Record `Framework: FastAPI | Django | mixed | unknown` - FastAPI / Django with a version (the block's when it names that framework with one, else its manifest pin, else omitted) - and the Python version (`Language`, else the manifest's pin - `requires-python`, `.python-version`, `runtime.txt`, Pipfile `python_version` - else omitted).
 
 ### Step 3 - Resolve the Diff
 
-Use skill: `review-precondition-check` with `argument`, `base` (from `--base`), and `report_type: review`. On failure, surface its message verbatim and stop. Hold the handle's `prior_checkpoint` and `report_path` for Step 4.
+Use skill: `review-precondition-check` with `argument`, `base` (from `--base`), and `report_type: review`. On failure, surface its message verbatim and stop. On success, print each handle `notes` entry in chat, one line each, before the report body (the handle itself stays internal). Hold the handle's `prior_checkpoint` and `report_path` for Step 4.
 
 Capture `current_base_sha = git rev-parse <base_ref>` and `current_head_sha = git rev-parse <head_ref>`. Nothing else is read until Step 4 has decided the round.
 
@@ -84,7 +84,7 @@ Capture `current_base_sha = git rev-parse <base_ref>` and `current_head_sha = gi
 
 | Condition                                                                                   | Decision                                                                                                     |
 | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `prior.head_sha == current_head_sha` and the invocation adds no scope or depth beyond the checkpoint | **No-op.** Print `No new commits on <head_short_name> since prior review at <first 7 of current_head_sha>. Prior report unchanged.` and stop - no report write |
+| `prior.head_sha == current_head_sha` and the invocation's flags name no scope or depth beyond the checkpoint's (a bare invocation names none) | **No-op.** Print `No new commits on <head_short_name> since prior review at <first 7 of current_head_sha>. Prior report unchanged.` and stop - no report write |
 | `prior.head_sha == current_head_sha`, scope or depth expanded                               | `round = prior.round + 1`; note `Same head as round <prior.round>; re-review for expanded <scope\|depth>.`  |
 | `git merge-base --is-ancestor <prior.head_sha> <current_head_sha>` fails                     | `round = prior.round + 1`; note `Prior checkpoint unreachable - history rewritten.`                          |
 | `prior.base_sha != current_base_sha` or `prior.base_ref != base_ref`                        | `round = prior.round + 1`; note `Base advanced since round <prior.round>.`                                   |
@@ -92,7 +92,7 @@ Capture `current_base_sha = git rev-parse <base_ref>` and `current_head_sha = gi
 
 Scope expanded vs the prior round (round 1 `core-only`, round 2 `full`): the new scopes have no prior findings to reconcile; the Scope line gains `expanded round <N>: +<list>`.
 
-After the decision (the no-op exit excluded), read once and reuse: `git diff <base_ref>...<head_ref>`, `git diff --name-status <base_ref>...<head_ref>`, `git log <base_ref>..<head_ref>` (full messages - Phase 0 reads criteria from commit bodies).
+After the decision (the no-op exit excluded), read once and reuse: `git diff <base_ref>...<head_ref>`, `git diff -M --name-status <base_ref>...<head_ref>`, `git log <base_ref>..<head_ref>` (full messages - Phase 0 reads criteria from commit bodies).
 
 ### Step 5 - Evaluate Scope Auto-Escalation
 
@@ -201,7 +201,7 @@ Use skill: `review-finding-verify` with the assembled findings (Phase 0, Phases 
 
 Use skill: `review-prior-findings-reconcile` with `prior_report` (the body of the file at the handle's `report_path`, frontmatter excluded - its `## High-Impact Findings` headings already carry `[Label] file:line` and annotation groups), the full-range `diff`, the full-range `name_status`, `head_sha = current_head_sha`, and `base_ref`. Its output renders verbatim under `## Prior Round Reconciliation`.
 
-A `Still open` / `Needs re-check` row this round did not re-derive publishes in `## High-Impact Findings` at its prior label (`[Blocker]` / `[High]` / `[Critical]` -> `[Must]`; other legacy labels -> `[Recommend]`; `[Praise]` never carried) with `_(carried from round <N>)_` as the last annotation group, and in Next Steps with the suffix `(open since round <N>)`; a row this round re-derived publishes once, as this round's finding. No separate carry-over section.
+A `Still open` / `Needs re-check` row this round did not re-derive publishes in `## High-Impact Findings` at its prior label (`[Blocker]` / `[High]` / `[Critical]` -> `[Must]`; other legacy labels -> `[Recommend]`; `[Praise]` never carried) with `_(carried from round <N>)_` as the last annotation group, and in Next Steps with the suffix `(open since round <N>)`; a row this round re-derived (its own pass raised the same defect in that file, at whatever line) publishes once, as this round's finding. No separate carry-over section.
 
 ### Step 9 - Write Report
 
@@ -209,7 +209,7 @@ Use skill: `review-report-writer` with `report_type: review`, `report_body`, `br
 
 ## Output Format
 
-The fence delimits the template for display only; emit `report_body` as raw Markdown, never wrapped in a fence. Every finding carries exactly one label, `[Must]` (do not merge until fixed) or `[Recommend]` (fix, or push back with reasoning; never silently acked); verify's published `Label` governs every slot naming one. A finding on a file absent from the name-status whose Annotation has no group opening `pre-existing` gets `_(pre-existing)_`, written first; an `Unverified` row gets none, and an old line in a touched file takes verify's attribution. Verify's combined `_(pre-existing; newly reachable via X)_` is published as two groups, `_(pre-existing)_ _(newly reachable via X)_`. Brace annotations are authoring notes and are never emitted; empty sections are omitted.
+The fence delimits the template for display only; emit `report_body` as raw Markdown, never wrapped in a fence. The verify table is a working input, never printed; inside `report_body` a loaded skill's output appears only where a template slot takes it. The `**Stack:**` line renders the Step 2 values (under `unknown`, the framework the block names, if any), not stack-detect's verbatim slot rendering. Every finding carries exactly one label, `[Must]` (do not merge until fixed) or `[Recommend]` (fix, or push back with reasoning; never silently acked); verify's published `Label` governs every slot naming one. A finding on a file absent from the name-status whose Annotation has no group opening `pre-existing` gets `_(pre-existing)_`, written first; an `Unverified` row gets none, and an old line in a touched file takes verify's attribution. Verify's combined `_(pre-existing; newly reachable via X)_` is published as two groups, `_(pre-existing)_ _(newly reachable via X)_`. Brace annotations are authoring notes and are never emitted; empty sections are omitted.
 
 ```markdown
 ## Summary
@@ -217,8 +217,7 @@ The fence delimits the template for display only; emit `report_body` as raw Mark
 - **Assessment:** Approve | Request Changes | Discuss
 - **Risk Level:** Low | Medium | High | Critical
 - **Blast Radius:** Narrow | Moderate | Wide | Critical
-- **Stack:** Python <version>
-- **Framework:** FastAPI{ <version>} | Django{ <version>} | mixed | unknown
+- **Stack:** Python{ <version>} / <FastAPI{ <version>} | Django{ <version>} | mixed | another detected framework, by name> | Python{ <version>} (no framework detected)
 - **Scope:** Core | +Sec | +Perf | +Obs | +Rel | Full{; auto-escalated from Core; signals: <list>}{; signals: <list>}{; suppressed: <list>}{; incomplete: <scope>}{; expanded round <N>: +<list>}{; narrowed vs round <N>: <list> - re-run with <flags> to re-cover}
 - **Depth:** standard | deep{; auto-promoted from standard; Blast Radius: <level>}{; narrowed vs round <N> - re-run with deep to re-cover}
 - **Round:** <N>{; <Step 4 note>}   {round 2+, or round 1 when the legacy note applies}
@@ -228,7 +227,7 @@ The fence delimits the template for display only; emit `report_body` as raw Mark
 
 ## Change Brief
 
-**Requested:** <what the change was asked to do, citing the source; `(inferred from commits)` when none resolved>
+**Requested:** <what the change was asked to do, citing the source; change-intent's `(inferred from ...)` marker when none resolved>
 
 **Delivered:** <the mechanism implemented and where>
 
@@ -298,7 +297,7 @@ _Cross-cutting commentary; reference findings by file:line, never restate them._
 ## Self-Check
 
 - [ ] Step 1: `behavioral-principles` loaded
-- [ ] Step 2: stack confirmed Python; `Framework` and Python version taken from stack-detect or the manifest; `mixed` settled from the name-status
+- [ ] Step 2: stack confirmed Python; `Framework` taken from stack-detect or the manifest, with the Python version when a source names it; `mixed` settled from the name-status
 - [ ] Step 3: precondition called with `argument` / `base` / `report_type: review`; SHAs captured; nothing else read yet
 - [ ] Step 4: round decided (1 / prior + 1 / no-op) on the full range; fetch attempted only for a remote head with a valid checkpoint; no-op path exited before any read; diff, name-status and full log read once after the decision
 - [ ] Step 5: scope signals logged; escalation, `core-only` suppression, expansion / narrowing recorded on the Scope line
@@ -311,8 +310,7 @@ _Cross-cutting commentary; reference findings by file:line, never restate them._
 - [ ] Step 6: extra scopes spawned in parallel with the declared `subagent_type` and the prompt contract; findings merged (dedupe, impact -> intent, strongest wins); failed scope noted `incomplete: <scope>`; deep-only sections kept
 - [ ] Step 7: `review-finding-verify` ran on every assembled finding; Dropped excluded; `file:line` / `Label` / `Annotation` published; tally in Summary
 - [ ] Step 8: round 2+ reconciled with `head_sha`, `base_ref` and the handle's `report_path`; unresolved rows carried into High-Impact Findings and Next Steps with `(open since round <N>)`
-- [ ] Step 9: report written via `review-report-writer` with every field (branch, refs, SHAs, mode, round, prior_head_sha, writer-enum scope, depth, stack, pr_url); confirmation printed
-- [ ] Every `[Must]` cites system risk; every finding has a label, `file:line`, and an actionable Python fix
+- [ ] Step 9: report written via `review-report-writer` with every field (branch, refs, SHAs, mode, round, prior_head_sha, writer-enum scope, depth, stack, pr_url); confirmation printed; every `[Must]` cites system risk and every finding has a label, `file:line` and an actionable Python fix
 
 ## Avoid
 

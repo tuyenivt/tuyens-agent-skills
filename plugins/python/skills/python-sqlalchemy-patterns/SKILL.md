@@ -24,7 +24,7 @@ user-invocable: false
 - Async sessions: `async_sessionmaker(expire_on_commit=False)` - the default expires attributes on commit and the next access raises `MissingGreenlet`
 - Load relations eagerly inside session scope; `lazy="raise"` on every relationship so each load is explicit (`raiseload("*")` does the same for one statement)
 - `joinedload` on collections requires `.unique()`
-- Services commit before returning; `get_db` only rolls back on exception and closes; repositories `flush()` only
+- Services (the handler where there is no service layer) commit before returning; `get_db` only rolls back on exception and closes; repositories `flush()` only
 - One `AsyncSession` is **not** concurrency-safe - never `asyncio.gather` queries on one session, never share one across requests or processes (web -> Celery worker)
 - Never mix sync and async engines
 
@@ -77,7 +77,7 @@ async_session = async_sessionmaker(engine, expire_on_commit=False)
 # session.scalars(select(Order)) yields the first column of each row
 ```
 
-`pool_recycle` retires connections before a proxy, NAT, or a configured `idle_session_timeout` drops them (PostgreSQL never times out idle sessions by default). `pool_size` + `max_overflow` is **per process**; peak = `N_processes x (pool_size + max_overflow)`, kept under `max_connections` minus a reserve for migrations and one surge replica (4 uvicorn workers x (10+5) = 60 against 100). Celery prefork: `NullPool` per worker process, budgeted separately.
+`pool_recycle` retires connections before a proxy, NAT, or a configured `idle_session_timeout` drops them (PostgreSQL never times out idle sessions by default). `pool_size` + `max_overflow` is **per process**; peak = `N_processes x (pool_size + max_overflow)`, kept under `max_connections` minus a reserve - what migrations and consoles hold plus one surge replica's full pool, since rolling deploys overlap (4 single-worker replicas x (10+5) = 60, plus one surge replica's 15 and 10 for migrations and consoles = 85 against 100). A Celery task that drives its coroutine with `asyncio.run` gets a new loop per call, so the task engine is `create_async_engine(url, poolclass=NullPool)` (`from sqlalchemy.pool import NullPool`) - a pooled engine hands the next loop a connection bound to the closed one (`RuntimeError: ... attached to a different loop`) - and holds one connection per running task: budget one per worker process.
 
 ### N+1 Prevention
 
@@ -108,7 +108,7 @@ async def get_db(request: Request) -> AsyncGenerator[AsyncSession, None]:
 DbSession = Annotated[AsyncSession, Depends(get_db)]
 ```
 
-The service commits before returning; never commit after `yield`: on FastAPI 0.118+ post-`yield` code runs after the response, so a failed commit cannot change the 2xx already sent (`Depends(get_db, scope="function")`, 0.121+, restores the old order).
+The service commits before returning; never commit after `yield`, whatever version is pinned: from FastAPI 0.118 post-`yield` code runs after the response, so a failed commit cannot change the 2xx already sent (`Depends(get_db, scope="function")`, 0.121+, restores the old order).
 
 ### Repository Pattern
 
@@ -152,6 +152,7 @@ while ids := (await session.scalars(select(Order.id).where(Order.status == "expi
     await session.commit()                       # maintenance job (script or service method) commits per batch; request code leaves commit to the service
 
 # Upsert: on_conflict_do_update(), never session.merge(); index_elements must match a unique constraint (uq_stock_warehouse_sku) or PostgreSQL rejects it
+# bulk: .values([{...}, ...]) in chunks - asyncpg caps a statement at 32767 bind parameters
 stmt = pg_insert(StockItem).values(warehouse_id=wid, sku=sku, quantity=qty)
 await session.execute(stmt.on_conflict_do_update(
     index_elements=["warehouse_id", "sku"], set_={"quantity": stmt.excluded.quantity}))
@@ -178,7 +179,7 @@ print(order.items)
 
 ## Output Format
 
-When authoring, emit this block plus the code it describes. When reviewing, the consuming workflow owns the finding envelope (label, severity, `file:line`; invoked standalone, order `[Must]` first and label each finding `[Must]` when it risks incorrect behaviour, data loss, or a security hole, `[Recommend]` otherwise); emit this block as the target state and one finding per deviation from it. A section the task does not touch reads `n/a` in place of its table or text.
+When authoring, emit this block, then the code it describes. When reviewing, the consuming workflow owns the finding envelope (label, severity, `file:line`; invoked standalone, order `[Must]` first and label each finding `[Must]` when it risks incorrect behaviour, data loss, or a security hole, `[Recommend]` otherwise); emit this block first, as the target state, then one finding per deviation from it. Authoring a change to existing code combines the two: the block is the state after the change, the code follows, then one finding per defect the change leaves in a file it modifies (none for a file only read). A section the task does not touch reads `n/a` in place of its table or text.
 
 ```
 ## SQLAlchemy Design
@@ -200,7 +201,4 @@ When authoring, emit this block plus the code it describes. When reviewing, the 
 
 ## Avoid
 
-- `session.merge()` as upsert - use `pg_insert(...).on_conflict_do_update()`
-- Long-lived sessions across requests
 - Unbounded `pool_size`; missing `pool_pre_ping` / `pool_recycle`
-- `lazy="dynamic"` in async (returns sync `Query`)

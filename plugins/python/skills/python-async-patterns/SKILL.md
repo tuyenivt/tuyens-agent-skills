@@ -26,7 +26,7 @@ user-invocable: false
 - `asyncio.gather(..., return_exceptions=True)` when every result is needed; bare `gather` re-raises the first exception and leaves the other tasks running un-awaited
 - `TaskGroup` (3.11+) when one failure must cancel the siblings; handle `ExceptionGroup` via `except*`
 - `asyncio.timeout()` (3.11+) or `wait_for()` is the end-to-end budget; `httpx.Timeout` caps each phase (connect/read/write/pool) and its read timeout resets per chunk
-- `asyncio.Semaphore` caps concurrency on rate- or connection-limited resources; the cap is per process, so divide a global limit by the worker count
+- `asyncio.Semaphore` caps concurrency on rate- or connection-limited resources; the cap is per process, so each process gets the global limit divided by every process that calls the resource at peak (pods x workers, plus calling Celery processes and surge pods; a surge count no file states is assumed and said so), rounded down; a quotient below 1 needs a shared limiter (Redis semaphore or token bucket) instead
 - `asyncio.run()` is the entry point from sync code (a Celery task, a CLI); never inside a running loop, which uvicorn owns; each call is a new loop, so the client, `Semaphore` and engine (`NullPool`) are created inside it
 
 ## Patterns
@@ -43,6 +43,7 @@ user-invocable: false
 Unavoidable sync code - pick the executor by workload:
 
 ```python
+import asyncio
 from functools import partial
 loop = asyncio.get_running_loop()
 # I/O-bound (blocking SDK, file): default thread pool releases the GIL while waiting
@@ -51,12 +52,10 @@ result = await loop.run_in_executor(None, partial(legacy_sync_io, data))
 result = await loop.run_in_executor(request.app.state.cpu_pool, partial(legacy_cpu_work, data))  # args/return must pickle
 ```
 
-Executor threads see no request-context thread-locals - pass data as arguments. Pools multiply: `uvicorn --workers 4` x `max_workers=2` = 8 processes.
-
 ### Shared Resources in Lifespan
 
 ```python
-import asyncio, httpx
+import httpx
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
@@ -86,7 +85,7 @@ async def order_with_items(client: httpx.AsyncClient, order_id: int):
     )
 ```
 
-Use `TaskGroup` when a failure must cancel the siblings; `return_exceptions=True` when every slot must come back.
+With `return_exceptions=True` the results come back in input order with exceptions as values: `zip` them with the inputs and branch on `isinstance(r, BaseException)`.
 
 ### Per-Task Timeout with Partial Results
 
@@ -104,7 +103,7 @@ async def fetch_with_timeout(client, url, timeout=5.0):
 results = await asyncio.gather(*(fetch_with_timeout(client, u) for u in urls))
 ```
 
-For partial results, put the timeout **inside each task** (above) so every task returns a slot - do **not** wrap `asyncio.timeout` around the outer `gather`: on expiry it cancels the gather and discards already-completed results.
+For partial results, put the timeout **inside each task** (above) so every task returns a slot - do **not** wrap `asyncio.timeout` around the outer `gather`: on expiry it cancels the gather and discards already-completed results. A `Semaphore` acquired inside the `timeout()` spends the budget queueing; acquired around it, only the call is timed.
 
 ### TaskGroup (3.11+)
 
@@ -144,7 +143,7 @@ Catch un-awaited coroutines: pytest `-W error::RuntimeWarning -W error::pytest.P
 
 ## Output Format
 
-When authoring, emit this block plus the code it describes. When reviewing, the consuming workflow owns the finding envelope (label, severity, `file:line`; invoked standalone, order `[Must]` first and label each finding `[Must]` when it risks incorrect behaviour, data loss, or a security hole, `[Recommend]` otherwise); emit this block as the target state and one finding per deviation from it. A primitive the code does not use gets `n/a` in `Example Site`; an audit with no blocking call is the line `No blocking calls found.`
+When authoring, emit this block, then the code it describes. When reviewing, the consuming workflow owns the finding envelope (label, severity, `file:line`; invoked standalone, order `[Must]` first and label each finding `[Must]` when it risks incorrect behaviour, data loss, or a security hole, `[Recommend]` otherwise); emit this block first, as the target state, then one finding per deviation from it. Authoring a change to existing code combines the two: the block is the state after the change, the code follows, then one finding per defect the change leaves in a file it modifies (none for a file only read). A primitive the code does not use gets `n/a` in `Example Site`; an audit with no blocking call is the line `No blocking calls found.`
 
 ```
 ## Async Architecture
@@ -155,6 +154,7 @@ When authoring, emit this block plus the code it describes. When reviewing, the 
 | gather(return_exceptions=True) | parallel fetch, every slot needed | {file:line \| n/a} |
 | TaskGroup | cancel siblings on first failure | {file:line \| n/a} |
 | Semaphore(N) | rate/connection cap, per process | {file:line \| n/a} |
+| shared limiter | the cap across processes, when the per-process quotient is below 1 | {file:line \| n/a} |
 | timeout() per task | per-call budget | {file:line \| n/a} |
 | run_in_executor | sync bridge (thread: I/O or GIL-releasing C, process: pure-Python CPU) | {file:line \| n/a} |
 
@@ -164,6 +164,7 @@ When authoring, emit this block plus the code it describes. When reviewing, the 
 ### Resource Lifecycle
 | Resource | Created at | Scope | Closed at |
 |----------|------------|-------|-----------|
+| {client, engine, Semaphore or executor} | {where} | {process \| request \| asyncio.run call} | {where} |
 ```
 
 ## Avoid

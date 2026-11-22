@@ -20,7 +20,7 @@ Workflow needs Python-specific orientation: dependency tooling, framework, venv,
 - Detect dependency manager first - lockfile and command set differ.
 - Detect framework: FastAPI, Django, Flask, Starlette, Litestar - layout and entry points differ.
 - Detect Python version from `requires-python`, `.python-version`, `.tool-versions`, `runtime.txt`, `setup.cfg` `python_requires`, **and** the `Dockerfile` base image; the CI config's version is the reference (no CI config: `requires-python`; neither: list every source and say there is no reference) - flag every source that diverges from it (e.g., `setup.cfg` 3.9 vs CI 3.12) and any source below the Floors in Conventions.
-- Conflicting managers (two or more of `requirements.txt`, a Poetry/uv/PDM `pyproject.toml`, `Pipfile`): name every one; the `pyproject.toml` is the forward state when present, otherwise the one with a committed lockfile, and the rest are legacy. Separately, when no lockfile is committed, flag that no reproducible install exists until one lands.
+- Conflicting managers (two or more of `requirements.txt`, a Poetry/uv/PDM `pyproject.toml`, `Pipfile`): name every one; the `pyproject.toml` is the forward state when present, otherwise the one with a committed lockfile, otherwise the one CI and the `Dockerfile` install from, and the rest are legacy. Separately, when no lockfile is committed, flag that no reproducible install exists until one lands.
 - Detect async vs sync: `async def` endpoints, asyncio, async DB drivers (asyncpg, psycopg 3 async, aiomysql/asyncmy, aiosqlite, PyMongo `AsyncMongoClient`; `motor` is deprecated) vs sync.
 
 ## Patterns
@@ -43,9 +43,9 @@ Workflow needs Python-specific orientation: dependency tooling, framework, venv,
 3. Install via detected manager.
 4. Local services: `compose.yml` / `.env.example`.
 5. Migrations: Alembic `alembic upgrade head` | Django `python manage.py migrate` | Flask-Migrate `flask db upgrade` (Flask-SQLAlchemy without it: no migrations - flag) | Tortoise `aerich upgrade`.
-6. Run: FastAPI `uvicorn app.main:app --reload` (:8000) | Django `python manage.py runserver` (:8000) | Flask `flask run` (:5000) | Starlette `uvicorn <module>:app --reload` (:8000) | Litestar `litestar run --reload` (:8000).
-7. Verify: `/docs` (FastAPI), `/schema` (Litestar), `/admin/` (Django), `/health` if implemented.
-8. **Celery workers** (if in scope): `celery -A app.tasks worker -l info` (Django: `-A <project>`); beat: same `-A` target with `beat -l info`. Endpoints work while background work silently fails - flag a worker missing from local dev.
+6. Run: FastAPI `uvicorn app.main:app --reload` (:8000) | Django `python manage.py runserver` (:8000) | Flask `flask run` (:5000).
+7. Verify: `/docs` (FastAPI), `/admin/` (Django), `/health` if implemented.
+8. **Celery workers** (if in scope): `celery -A <module defining the Celery app> worker -l info` (Django: `-A <project>`; the placeholder stays when that module was not read); beat: same `-A` target with `beat -l info`. Endpoints work while background work silently fails - flag a worker missing from local dev.
 
 ### Key Files
 
@@ -85,7 +85,7 @@ If a `Makefile` is present, treat it as the authoritative command source - `make
 
 - **Feature-package** (preferred for FastAPI / new code): `app/orders/{router,service,repository,schema}.py` - cross-feature imports via public service interfaces.
 - **Layer-package** (older / tutorial-shaped): `app/routers/`, `app/services/`, `app/repositories/`, `app/models/` grouped by stereotype. Harder to navigate end-to-end flows.
-- **Mixed**: a feature package next to legacy layer dirs - project mid-migration. New code goes in feature side; confirm direction before adding files.
+- **Mixed**: feature packages next to stereotype dirs (`routers/`, `services/`) or flat modules - project mid-migration. New code goes in feature side; confirm direction before adding files. Shared infrastructure (`core/`, `db/`) beside feature packages is still Feature-package, as are Django apps with their own `models.py` / `views.py`.
 
 ### Conventions
 
@@ -96,7 +96,7 @@ If a `Makefile` is present, treat it as the authoritative command source - `make
 
 - **Sync I/O / blocking calls inside `async def`** (FastAPI): see `python-async-patterns`.
 - **`AsyncSession` lazy-loading + `MissingGreenlet`**: see `python-sqlalchemy-patterns`.
-- **Connection budget**: per-process pool x uvicorn workers x replicas + Celery processes vs `max_connections`: see `python-sqlalchemy-patterns`.
+- **Connection budget**: per-process pool x uvicorn workers x replicas + Celery processes vs `max_connections`: see `python-sqlalchemy-patterns` (SQLAlchemy projects).
 - **Django queryset writes that bypass `save()` / signals** (`bulk_create`, `update()`, raw SQL): see `python-django-patterns`.
 - **Celery `.delay()` inside an open transaction; `pickle` serializer**: see `python-celery-patterns`.
 - **Migration safety on large tables** (full-table locks, unbounded backfills): see `python-migration-safety`.
@@ -112,13 +112,13 @@ Riskier: settings/config (cross-env impact), Django migrations (irreversible wit
 
 Inject into `task-onboard` sections; invoked standalone, emit the same six headings as `##` sections in this order.
 
-- **Stack and Tooling**: dependency manager + lockfile status (conflicting managers / missing lockfile flagged per Rules), framework + version (manifest pin; `CLAUDE.md` claim noted when it differs), Python version + its reference (CI, else `requires-python`, named) + every source diverging from it or below the Floors, ORM + migration tool, async vs sync, type-check + lint stack.
-- **Local Bootstrap**: install, venv path, run, port, health-check, Celery worker/beat when `celery` is a dependency (present in local dev or flagged absent).
+- **Stack and Tooling**: dependency manager + lockfile status (conflicting managers / missing lockfile flagged per Rules), framework + version (lockfile version, else the manifest pin or range; `CLAUDE.md` claim noted when it differs), Python version + its reference (CI, else `requires-python`, named; neither: every source listed and `no reference` stated) + every source diverging from it or below the Floors, ORM + migration tool, async vs sync, type-check + lint stack.
+- **Local Bootstrap**: install, venv path (the manager's default when no file names one), run, port, health-check, Celery worker/beat when `celery` is a dependency (present in local dev or flagged absent).
 - **Architecture Map**: project layout (named per Package Layout), settings structure, app/router boundaries, DB session factory location.
 - **Conventions**: type hints, settings, logging, test framework, lint/format stack.
-- **Risk Hotspots**: one line per hotspot from Patterns that the repo exhibits: the evidence plus its `see` pointer when it has one.
+- **Risk Hotspots**: one line per hotspot from Patterns that the files read show - the evidence plus its `see` pointer when it has one; a hotspot they do not show gets no line.
 - **First-PR Safe Zones**: scoped to observed structure.
 
 ## Avoid
 
-- Treating a `CLAUDE.md` stack claim as the installed version when the manifest pin differs
+- Treating a `CLAUDE.md` stack claim as the installed version when the lockfile or manifest differs

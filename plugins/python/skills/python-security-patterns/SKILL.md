@@ -64,7 +64,7 @@ from argon2.exceptions import InvalidHashError, VerificationError
 ph = PasswordHasher()                                          # argon2id, sane defaults
 hashed = ph.hash(password)
 try: ph.verify(hashed, candidate)                              # ph.check_needs_rehash(hashed) -> rehash on login
-except (VerificationError, InvalidHashError): raise InvalidCredentials()  # app-defined; mismatch, corrupt argon2 row, or legacy-scheme row
+except (VerificationError, InvalidHashError): raise InvalidCredentials()  # app-defined; mismatch or corrupt argon2 row
 
 # Reset code: random, stored hashed, expiring, consumed once
 code = secrets.token_urlsafe(32)
@@ -72,7 +72,7 @@ await repo.store_reset(user.id, hashlib.sha256(code.encode()).hexdigest(), expir
 # confirm: UPDATE reset_codes SET used_at = now() WHERE code_hash = :h AND used_at IS NULL AND expires_at > now() RETURNING user_id
 ```
 
-The confirm step's `UPDATE ... RETURNING` is the atomic consume - two concurrent confirms cannot both succeed. Respond identically whether or not the email exists, and rate-limit the request endpoint.
+The confirm step's `UPDATE ... RETURNING` is the atomic consume - two concurrent confirms cannot both succeed. Respond identically whether or not the email exists, and rate-limit the request endpoint. Legacy rows (bcrypt, sha256) never reach `ph.verify`, which raises `InvalidHashError` on them: a hash without the `$argon2` prefix is verified once with its old scheme at login and re-hashed with `ph.hash`; the legacy branch goes when no such row remains.
 
 ### Mass-Assignment Whitelist Schemas
 
@@ -150,6 +150,9 @@ Django: `DATA_UPLOAD_MAX_MEMORY_SIZE` / `FILE_UPLOAD_MAX_MEMORY_SIZE` do **not**
 Treat any of these as Critical when reachable from user input:
 
 ```python
+import pickle, yaml
+from jinja2 import Template
+
 pickle.loads(user_bytes)                         # RCE
 yaml.load(user_str, Loader=yaml.UnsafeLoader)    # RCE (also yaml.Loader) - use yaml.safe_load
 Template(user_str).render(...)                   # Jinja2 SSTI - templates from disk only
@@ -194,16 +197,16 @@ subprocess.run(["convert", user_input, "out.png"])          # arg list, no shell
 
 ## Output Format
 
-When authoring, emit one block per Pattern the change touches plus the code it describes. When reviewing, the consuming workflow owns the finding envelope (label, severity, `file:line`; invoked standalone, order `[Must]` first and label each finding `[Must]` when it risks incorrect behaviour, data loss, or a security hole, `[Recommend]` otherwise); emit one block per deviation with `Change` as the required fix.
+When authoring, emit one block per Pattern the change touches plus the code it describes; a defect already in a file the change modifies is one block in the review form (a file only read gets none). When reviewing, the consuming workflow owns the finding envelope (label, severity, `file:line`; invoked standalone, order `[Must]` first and label each finding `[Must]` when it risks incorrect behaviour, data loss, or a security hole, `[Recommend]` otherwise); emit one block per deviation with `Change` as the required fix, each headed `### [Must | Recommend] <file:line>` when standalone; a deviation is one Pattern at one Surface - one endpoint, function or settings block, cited by its `def` or class line (a module-level setting: its assignment line) - so several broken rules of that Pattern there share a block and `Change` lists each fix; the heading carries that line, whichever other files the fix touches.
 
 ```
-Pattern: {JWT | Password Hashing | Token Randomness | Authz Scoping | Mass Assignment | SQL Injection | SSRF | Webhook Auth | File Upload | Deserialization | Secrets | Open Redirect | Subprocess | TLS | Response Exposure}
+Pattern: {JWT | Password Hashing | Single-Use Code | Token Randomness | Authz Scoping | Mass Assignment | SQL Injection | SSRF | Webhook Auth | File Upload | Deserialization | Secrets | Open Redirect | Subprocess | TLS | Response Exposure}
 
 Surface: {file:line - endpoint/service/settings}
 
 Change: {what was applied}
 
-Risk Mitigated: {auth bypass | credential cracking | predictable token | authz bypass | mass assignment | SQL injection | SSRF | webhook forgery | malicious upload | path traversal | RCE | secret exposure | data exposure | open redirect | TLS bypass}
+Risk Mitigated: {auth bypass | credential cracking | predictable token | authz bypass | mass assignment | SQL injection | SSRF | webhook forgery | malicious upload | path traversal | RCE | secret exposure | data exposure | open redirect | TLS bypass | account enumeration}
 ```
 
 ## Avoid

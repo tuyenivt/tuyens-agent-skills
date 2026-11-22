@@ -18,12 +18,12 @@ user-invocable: false
 
 - Every finding cites the constraint that makes the code redundant - one `Redundant because:` value from Output Format, named concretely (the FK, the unique index, the `Mapped[T]` type, the single implementer). No citation, no finding.
 - Label ladder, applied in order:
-  1. The constraint is not visible in the diff or the repo (unique index absent from the models and migrations shown) -> `[Recommend]`, asking the author to confirm it.
-  2. The constraint is visible and a measurable cost is present -> `[Must]`, with `Cost:` filled: an extra SELECT per write on a hot path (`extra SELECT per write`); a bare `except` / `except Exception` that defeats the global exception handler or swallows a typed error (`masked exception`); a handler that catches `asyncio.CancelledError` and does not re-raise (`swallowed cancellation`); a `Protocol` / `ABC` / `BaseRepository[T]` / `BaseService[T]` with a single implementer and no test fake or planned second implementer (`two-file refactor`).
+  1. The constraint cannot be checked - the model or migration that would declare it is not in the diff or the files read -> `[Recommend]`, citing the constraint the code presumes and asking the author to confirm it exists. Models and migrations read that show no such constraint leave the check as the only guard: no finding.
+  2. The constraint is visible and a measurable cost is present -> `[Must]`, with `Cost:` filled: an extra SELECT per write on a hot path - volume stated in the PR, a comment or the code, else step 3 (`extra SELECT per write`); a bare `except` / `except Exception` that defeats the global exception handler or swallows a typed error (`masked exception`); a handler that catches `asyncio.CancelledError` and does not re-raise (`swallowed cancellation`); a `Protocol` / `ABC` / `BaseRepository[T]` / `BaseService[T]` with a single implementer and no test fake or planned second implementer (`two-file refactor`).
   3. Otherwise -> `[Recommend]`.
-- "Single implementer" and "no test fake" are confirmed by search (`tests/`, `conftest.py`, `fakes.py`, structural subtypes), never assumed; a fake that exists but no test imports counts as absent and is named in the finding.
-- A redundancy with visible justification emits no block: a comment naming the second implementer, a second write path that bypasses the DTO (Celery task, CLI, script), a validator that adds a rule or user-facing message the mirrored constraint lacks.
-- `file:line` comes from the diff; for a PR described in prose with no diff on disk, write `file:n/a` and quote the line in `Code:`.
+- "Single implementer" and "no test fake" are confirmed by search (`tests/`, `conftest.py`, `fakes.py`, structural subtypes), never assumed; a fake that exists but no test imports counts as absent and is named in the finding. A second implementer is planned only when a comment or ticket names it; "at some point" is not a plan.
+- A redundancy with visible justification emits no block: a comment naming the second implementer, a service or model check on a write path that bypasses the DTO (Celery task, CLI, script; the DTO's own validator is not on that path and stays a finding), a validator that adds a rule the mirrored constraint lacks (a different message alone is no justification: the `Field` check raises first and an after-validator never runs).
+- `file:line` is the line in the changed file (the diff's `+` side), and a redundancy on a line the diff leaves untouched gets no block; for a PR described in prose with no diff on disk, write `file:n/a` and quote the line in `Code:`.
 
 ## Patterns
 
@@ -83,7 +83,7 @@ Python type annotations, Pydantic binding, and SQLAlchemy's `scalar_one()` signa
 
 #### `if x is None` after `scalar_one()`
 
-`scalar_one()` raises `NoResultFound`; the `None` branch is unreachable. When a global `NoResultFound` handler already maps to 404, the edit is deleting the check, not switching to `scalar_one_or_none()`.
+`scalar_one()` raises `NoResultFound`; the `None` branch is unreachable (`Redundant because: framework guarantee`). When a global `NoResultFound` handler already maps to 404, the edit is deleting the check, not switching to `scalar_one_or_none()`.
 
 ```python
 # Bad
@@ -108,13 +108,15 @@ process(order.status)
 customer_id = order.customer_id
 ```
 
-`getattr(..., default)` is legitimate at duck-typed boundaries (HTTP responses, untyped dicts); flag only on typed dataclass / Pydantic / ORM attributes.
+`getattr(..., default)` is legitimate at duck-typed boundaries (HTTP responses, untyped dicts, third-party objects); flag only on typed dataclass / Pydantic / ORM attributes.
 
 #### `bare except` / `except Exception` swallowing real bugs
 
-Category 2, `Redundant because: exception propagation`, `Cost: masked exception`, labelled per the ladder. Bare `except` catches `KeyboardInterrupt`, `SystemExit` and `asyncio.CancelledError` (all `BaseException`); `except Exception` does not catch `CancelledError` but masks `TypeError`, `AttributeError` and every domain error, and defeats the global exception handler in routers.
+Category 2, `Redundant because: exception propagation`, `Cost: masked exception`, labelled per the ladder. Bare `except` catches `KeyboardInterrupt`, `SystemExit` and `asyncio.CancelledError` (all `BaseException`); `except Exception` does not catch `CancelledError` but masks `TypeError`, `AttributeError` and every domain error, and defeats the global exception handler in routers. A handler that logs and re-raises masks nothing: no finding.
 
 ```python
+class InsufficientStockError(Exception): ...  # app-defined
+class PaymentDeclinedError(Exception): ...  # app-defined
 # Bad
 try: return await service.fulfill(order_id)
 except Exception as e:

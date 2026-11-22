@@ -25,7 +25,7 @@ user-invocable: false
 - Each test independent: SAVEPOINT rollback per test (a service `commit()` leaks no rows), clear `dependency_overrides`
 - Patch at the import path of the consumer, not the source module
 - `scope="session"` only for read-only setup (engine, container), never for mutated rows or created users
-- `asyncio_mode = "auto"`; async fixtures run on the session loop (`asyncio_default_fixture_loop_scope`), async test modules opt in via module `pytestmark`, never per-test marks; `event_loop` overrides are deprecated
+- `asyncio_mode = "auto"`; async fixtures run on the session loop (`asyncio_default_fixture_loop_scope`), async test modules put their tests on the session loop via module `pytestmark` (auto mode alone gives each test a function loop), never per-test marks; `event_loop` overrides are deprecated on pytest-asyncio 0.24 and ignored since 1.0 (fixture removed)
 
 ## Patterns
 
@@ -35,7 +35,7 @@ Layout: `tests/conftest.py`, `tests/unit/` (mocked dependencies), `tests/integra
 
 ### FastAPI Async Testing
 
-`pyproject.toml` (the same keys work in `pytest.ini` `[pytest]`; a function-loop fixture under a session-loop test raises `MultipleEventLoopsRequestedError`):
+`pyproject.toml` (the same keys work in `pytest.ini` `[pytest]`; a function-loop fixture under a session-loop test raises `MultipleEventLoopsRequestedError` on pytest-asyncio 0.24 and silently runs on a second loop on 1.x):
 
 ```toml
 [tool.pytest.ini_options]
@@ -187,7 +187,7 @@ Test task logic via `.apply()` (synchronous); mock `.delay()` to verify dispatch
 ```python
 from requests.exceptions import Timeout
 
-def test_send_notification_task(order):  # SQLAlchemy: stub the repository the task reads (SAVEPOINT rows are invisible to it); Django: @pytest.mark.django_db on both DB tests
+def test_send_notification_task(order):  # SQLAlchemy: stub the repository or session factory the task opens (SAVEPOINT rows are invisible to it); Django: @pytest.mark.django_db on both DB tests
     result = send_notification.apply(args=[order.id])
     assert result.successful()
 
@@ -232,11 +232,11 @@ markers = [
 omit = ["*/tests/*", "*/migrations/*"]
 ```
 
-Parallel: `pytest -n auto`. Dev deps: `pytest`, `pytest-asyncio`, `pytest-cov`, `pytest-mock`, `pytest-xdist`, `pytest-timeout`, `factory_boy`, `respx`, `testcontainers[postgres]`; Django adds `pytest-django`; Celery adds `pytest-celery`.
+Parallel: `pytest -n auto`. Dev deps: `pytest`, `pytest-asyncio`, `pytest-cov`, `pytest-mock`, `pytest-xdist`, `pytest-timeout`, `factory_boy`, `respx`, `testcontainers[postgres]`; Django adds `pytest-django`; Celery adds `pytest-celery`; a `requests` client adds `responses`.
 
 ## Output Format
 
-When authoring, emit this block plus the test code it describes. When reviewing, the consuming workflow owns the finding envelope (label, severity, `file:line`; invoked standalone, order `[Must]` first and label each finding `[Must]` when it risks incorrect behaviour, data loss, or a security hole, `[Recommend]` otherwise); emit this block as the target state and one finding per deviation from it. Coverage Targets count the planned tests in both modes.
+When authoring, emit this block plus the test code it describes. When reviewing, the consuming workflow owns the finding envelope (label, severity, `file:line`; invoked standalone, order `[Must]` first and label each finding `[Must]` when it risks incorrect behaviour, data loss, or a security hole, `[Recommend]` otherwise); emit this block first, as the target state, then one finding per deviation from it. A test that goes through the test client, database or broker is an Integration row, even when its other collaborators are stubbed; any other test is a Unit row. The target state lists every test the suite should hold - existing tests that stay and tests to add; Coverage Targets count its rows in both modes (a parametrized test is one row; a Celery task row counts under Task layer whichever table holds it).
 
 ```
 ## Test Plan

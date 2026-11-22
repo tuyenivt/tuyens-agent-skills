@@ -30,7 +30,7 @@ Use skill: `behavioral-principles`.
 
 ### Step 2 - Confirm Stack and Detect Framework
 
-Use skill: `stack-detect` to confirm Python (a block supplied by a spawning workflow is used as is). If not Python, stop and name the detected stack so the user can invoke that stack's test workflow. `Framework` comes from the block, checked against the manifest's dependencies (`fastapi` -> FastAPI, `django` -> Django, both -> `mixed`); the manifest wins when it declares both or the block reads `unknown`. Record `Framework: FastAPI | Django | mixed` - downstream steps branch on it. The Python version is the block's `Language` value, else `requires-python`; the framework version is the pinned dependency; each `unknown` without a source; when manifests disagree (`requires-python` vs CI image), name the conflict in one line.
+Use skill: `stack-detect` to confirm Python (a block supplied by a spawning workflow is used as is). If not Python, stop and name the detected stack so the user can invoke that stack's test workflow. `Framework` comes from the block, checked against the manifest's dependencies (`fastapi` -> FastAPI, `django` -> Django, both -> `mixed`); the manifest wins when it declares both or the block reads `unknown`. Record `Framework: FastAPI | Django | mixed` - downstream steps branch on it. The Python version is the block's `Language` value, else the manifest's pin - `requires-python`, `.python-version`, `runtime.txt`, Pipfile `python_version` - else omitted; the framework version is the block's when it names one, else the pinned dependency, else omitted; when manifests disagree (`requires-python` vs CI image), name the conflict in one line.
 
 ### Step 3 - Read Code and Existing Tests
 
@@ -39,9 +39,9 @@ For each target, read the module: public surface, request / response types, secu
 Glob `tests/**/*.py`. Read at least one endpoint test, one service / repository test, one Celery task test (if any), and `conftest.py` files. Note: factory framework (`factory_boy` / `model_bakery` / `polyfactory`), HTTP-stub library (`respx` / `pytest-httpx` / `responses`), auth helpers, DB used by tests. Read `pyproject.toml` `[tool.pytest.ini_options]` / `pytest.ini` `[pytest]` for `asyncio_mode`, `asyncio_default_fixture_loop_scope`, markers, `DJANGO_SETTINGS_MODULE`.
 FastAPI: read the test settings profile and any Testcontainers fixture in `tests/conftest.py` / `tests/integration/conftest.py`. Django: read the settings module `DJANGO_SETTINGS_MODULE` names and its `DATABASES`.
 
-No existing tests: say so and propose conventions explicitly in the deliverable. An existing suite that conflicts with `python-testing-patterns` Rules (SQLite conftest, `unittest.TestCase`, `event_loop` override): new scaffolds follow the Rules; scaffolds touching the DB or the app (endpoint, DB-backed Celery task) live under `tests/integration/` with their fixtures in `tests/integration/conftest.py`, fully mocked scaffolds under `tests/unit/` (a same-named fixture overrides the legacy root one, which is never edited; a legacy autouse fixture that still applies is named on the **Suite migration** line with the step for the old suite), and existing files stay untouched unless the user asks.
+No existing tests: say so and propose conventions explicitly in the deliverable. An existing suite that conflicts with `python-testing-patterns` Rules (SQLite conftest, `unittest.TestCase`, `event_loop` override): new scaffolds follow the Rules; scaffolds touching the DB or the app (endpoint, DB-backed Celery task) live under `tests/integration/` with their fixtures in `tests/integration/conftest.py`, fully mocked scaffolds under `tests/unit/` (a same-named fixture overrides the legacy root one, which is never edited; a legacy autouse fixture that still applies is named on the **Suite migration** line with the step for the old suite), and existing files stay untouched unless the user asks. Review mode: apply the Review Checklist to every test file in scope; a production defect goes to **Out of scope**.
 
-**Coverage measure.** Run `pytest --cov` when the suite runs in this environment; otherwise count public modules with no test referencing them and report the share as `estimated`. "Low coverage" means under ~50% measured or estimated, or more than 5 gaps listed.
+**Coverage measure.** Run `pytest --cov` when the suite runs in this environment; otherwise count the public modules in scope (the requested module or app, else the project) that no test imports or reaches through a route (a module a test only patches is not referenced) and report the share as `estimated`. "Low coverage" means under ~50% measured or estimated, or more than 5 gaps listed.
 
 ### Step 4 - Python Test Pyramid and Boundaries
 
@@ -61,7 +61,7 @@ Many unit, some endpoint / integration, few E2E. **Skip:** framework internals (
 Use skill: `python-testing-patterns` for wiring and code shapes. Per-type strategy rules:
 
 - **Unit**: one test per outcome (success / validation / external fail / edge). No app context or DB; needing them means misclassified. HTTP stub keyed to the client (`respx` / `pytest-httpx` for httpx, `responses` for requests); `mocker.patch.object(Target, "attr", autospec=True)` to catch typo'd names and wrong signatures.
-- **Endpoint**: one test per `(method, path, principal-state, outcome)` - happy + 401 + 4xx-validation, plus 403 when the app has a role model (no roles -> the 403 case is N/A, written as such). FastAPI: `httpx.ASGITransport` with `app.dependency_overrides` for `get_db` / `get_current_user`. Django: `APIClient` with `force_authenticate` or `client.login`. Per-owner / per-tenant resources get an IDOR case (404 for another user's resource). An endpoint the code leaves unprotected, or any production defect a scaffold would otherwise assert as correct, gets the expected-behaviour test marked `pytest.mark.xfail(strict=True)` plus an **Out of scope** line.
+- **Endpoint**: one test per `(method, path, principal-state, outcome)` - happy + 401 + 4xx-validation, plus 403 when the app has a role model (no roles -> the 403 case is N/A, written as such; on a signature-authenticated webhook the unauthenticated case is a bad or missing signature). FastAPI: `httpx.ASGITransport` with `app.dependency_overrides` for `get_db` / `get_current_user`. Django: `APIClient` with `force_authenticate` or `client.login`. Per-owner / per-tenant resources get an IDOR case (404 for another user's resource). An endpoint the code leaves unprotected, or any production defect a scaffold would otherwise assert as correct, gets the expected-behaviour test marked `pytest.mark.xfail(strict=True)` plus an **Out of scope** line.
 - **Repository / ORM integration**: Testcontainers PostgreSQL only - never SQLite (JSONB, arrays, `FOR UPDATE SKIP LOCKED`, timezone handling and type enforcement diverge). Per-test transactional rollback (SAVEPOINT). Assert PostgreSQL semantics and constraint errors.
 - **Pydantic / DRF schemas**: instantiate directly (`Schema(**data)` / `Serializer(data=...)`); cover unknown-key rejection (`model_config = ConfigDict(extra="forbid")`; DRF ignores unknown keys by default, so test the `validate()` that raises on `set(self.initial_data) - set(self.fields)`), missing required, type mismatch.
 - **Celery**: `task_always_eager=True` for fast tests; `pytest-celery` real broker when behavior depends on `acks_late=True` / `max_retries` / visibility timeout. Always cover: idempotency (invoke twice, side effect once), retry (fail-fail-success), terminal failure after `max_retries` (final exception; dead-letter routing only when the queue declares `x-dead-letter-exchange`). Post-commit dispatched tasks: assert they fire after the parent commit.
@@ -69,11 +69,11 @@ Use skill: `python-testing-patterns` for wiring and code shapes. Per-type strate
 
 ### Step 6 - Test Data and Fixtures
 
-Factories over `dict(...)` literals (`factory_boy`, `model_bakery`, `polyfactory`), shared via `tests/factories.py`. SQLAlchemy: `SQLAlchemyModelFactory` bound to the per-test `db_session` by an autouse fixture; Django: `DjangoModelFactory` / model_bakery. Pydantic v2: keyword args; factories only for nested / repeated cases. The test session's `expire_on_commit` equals the production sessionmaker's (the canonical async `db_session` uses `False`) - never flipped to mask an isolation bug. 100-row setups belong at the integration / load-test layer. Only scaffolds that touch the DB carry the Testcontainers fixture.
+Factories over `dict(...)` literals (`factory_boy`, `model_bakery`, `polyfactory`), shared via `tests/factories.py`. SQLAlchemy: `SQLAlchemyModelFactory` bound to the per-test `db_session` by an autouse fixture; Django: `DjangoModelFactory` / model_bakery. Pydantic v2: keyword args; factories only for nested / repeated cases. The test session's `expire_on_commit` equals the production sessionmaker's (the atomic's canonical `db_session` shows `False`; set it to production's) - never flipped to mask an isolation bug. 100-row setups belong at the integration / load-test layer. Only scaffolds that touch the DB carry the Testcontainers fixture.
 
 ### Step 7 - Prioritization (low coverage)
 
-Run before scaffolding when coverage is low (Step 3 measure).
+Run before scaffolding when coverage is low (Step 3 measure); the bands fill the Assessment's **Prioritization**, order the Strategy Doc's **Gaps to close** and order the scaffold files.
 
 1. **P1 - AuthN/Z**: 401 anonymous per protected endpoint, 403 wrong-role where roles exist; JWT / OAuth2 issuer / audience / signature / expiry (FastAPI); DRF `permission_classes` at endpoint + unit for custom classes.
 2. **P2 - Data integrity**: integration tests for non-trivial queries; write paths with rollback; Celery idempotency for side-effect tasks.
@@ -117,15 +117,14 @@ An item with no matching surface (CSRF on a JWT-only API) is N/A, not an issue; 
 - Multiple deliverables in one invocation -> produce all, separated by `---`, in order: Coverage Assessment, Strategy Doc, Test Scaffolds
 - Unclear -> Strategy Doc as default
 
-Brace annotations are authoring notes, never emitted; a line whose condition fails is omitted. Every deliverable opens, under its own `##` heading, with the same four-bullet header block shown in the Coverage Assessment.
+Brace annotations are authoring notes, never emitted; a line whose condition fails is omitted. The `**Stack:**` line renders the Step 2 values, not stack-detect's verbatim slot rendering. Every deliverable opens, under its own `##` heading, with the same three-bullet header block shown in the Coverage Assessment.
 
 **Coverage Assessment:**
 
 ```markdown
 ## Python Test Coverage Assessment
 
-- **Stack:** Python <version>
-- **Framework:** FastAPI <version> | Django <version> | mixed (FastAPI <version> + Django <version>)
+- **Stack:** Python{ <version>} / <FastAPI{ <version>} | Django{ <version>} | mixed (FastAPI{ <version>} + Django{ <version>})>
 - **Test framework:** pytest <plugins detected>; factories: factory_boy | model_bakery | polyfactory | none; HTTP stubs: respx | pytest-httpx | responses | none; DB: Testcontainers PostgreSQL | SQLite | other
 - **Coverage:** <N>% measured | ~<N>% covered, estimated (<untested> of <modules> modules untested)
 
@@ -169,7 +168,7 @@ Brace annotations are authoring notes, never emitted; a line whose condition fai
 
 [the header block]
 
-[the `## Test Plan` block from `python-testing-patterns`]
+[the `## Test Plan` block from `python-testing-patterns`, its rows the tests scaffolded here]
 
 [ready-to-run pytest files using project conventions, one fenced file each with its path]
 
@@ -191,8 +190,8 @@ Each scaffold uses the right test type, factories, endpoint coverage = happy + 4
 
 - **Objective:** [what this achieves]
 - **Pyramid balance:** Unit <x>% / Endpoint + Integration <y>% / E2E <z>%
-- **Tooling:** pytest, pytest-asyncio (FastAPI) | pytest-django (Django) | both (mixed), factory_boy | model_bakery, Testcontainers PostgreSQL, respx | pytest-httpx | responses
-- **Celery tooling:** pytest-celery   {when Celery is present}
+- **Tooling:** pytest, pytest-asyncio (FastAPI) | pytest-django (Django) | both (mixed), factory_boy | model_bakery | polyfactory, Testcontainers PostgreSQL, respx | pytest-httpx | responses
+- **Celery tooling:** pytest-celery   {when the scope defines or dispatches a task}
 - **Database isolation:** Testcontainers PostgreSQL + per-test SAVEPOINT rollback
 - **Concurrency:** [pytest-xdist config]
 - **Suite migration:** [steps to move an existing SQLite / unittest suite]   {when the existing suite conflicts with the Rules}
@@ -207,15 +206,13 @@ Each scaffold uses the right test type, factories, endpoint coverage = happy + 4
 ## Self-Check
 
 - [ ] Step 1: `behavioral-principles` loaded
-- [ ] Step 2: stack confirmed Python; `Framework` (FastAPI / Django / mixed) and version recorded from stack-detect or the manifest
-- [ ] Step 3: code under test, sample existing tests, `conftest.py`, pytest config read; test framework, factories, stubs, DB noted for the header block; coverage measured or estimated; suite conflicts recorded as a migration step
+- [ ] Step 2: stack confirmed Python; `Framework` (FastAPI / Django / mixed) recorded from stack-detect or the manifest, with each version a source names
+- [ ] Step 3: code under test, sample existing tests, `conftest.py`, pytest config read; test framework, factories, stubs, DB noted for the header block; coverage measured or estimated; suite conflicts recorded as a migration step; in review mode the Review Checklist applied to every test file in scope, production defects routed to **Out of scope**
 - [ ] Step 4: pyramid mapped to Python idioms; framework internals and trivial delegation skipped; no duplicated assertions across layers
-- [ ] Step 5: `python-testing-patterns` consulted; auth approach explicit (FastAPI: dependency override or token fixture; Django: `force_authenticate` / `client.login`); 403 required only where roles exist
+- [ ] Step 5: `python-testing-patterns` consulted; auth approach explicit (FastAPI: dependency override or token fixture; Django: `force_authenticate` / `client.login`); 403 required only where roles exist; scaffolds: `## Test Plan` precedes the files, the scaffold contract met, dev dependencies listed
 - [ ] Step 6: factories over dict literals, bound to the per-test session; `expire_on_commit` matches prod
 - [ ] Step 7: risk bands applied when coverage is low
 - [ ] Step 8: hygiene items checked when producing Scaffolds or a Strategy Doc; failures on the Scaffolds' Hygiene gaps line or under the Strategy Doc's Gaps to close
-- [ ] Scaffolds: `## Test Plan` precedes the files; the scaffold contract met; dev dependencies listed
-- [ ] Review mode: Review Checklist applied to every test file in scope; production defects routed to **Out of scope**
 
 ## Avoid
 

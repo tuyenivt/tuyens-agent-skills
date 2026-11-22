@@ -21,11 +21,11 @@ user-invocable: false
 ## Rules
 
 - Tasks are **idempotent**: check durable state before acting (a `processed` row under a unique constraint or a Redis key with TTL, never memory) and pass external providers an idempotency key so a retry cannot charge twice
-- Pass IDs and primitives as task args - never ORM objects or sessions
+- Pass IDs and small primitives as task args - never ORM objects, sessions, or large payloads (HTML, images: pass a reference)
 - Dispatch `.delay()` / `.apply_async()` **after** the DB transaction commits, never inside it
 - Always set `soft_time_limit` and `time_limit` (hard kill)
 - Retries use exponential `retry_backoff` + `retry_jitter`; `acks_late=True` only with an idempotency guard
-- Serializer is JSON (`task_serializer="json"`, `accept_content=["json"]`) - never pickle
+- Serializer is JSON (`task_serializer="json"`, `accept_content=["json"]`) - never pickle: any broker write becomes RCE
 - Route by queue; start workers with `-Q` per queue
 - Canvas pipelines register `link_error` - otherwise a failed link halts the pipeline silently
 
@@ -56,11 +56,6 @@ Manual retry: `raise self.retry(exc=exc, countdown=60 * (2 ** self.request.retri
 ### acks_late + Idempotency
 
 `acks_late=False` (default) acks before execution, so a worker crash loses the message; `acks_late=True` acks after execution and re-delivers on a lost broker connection (a killed child re-delivers only with `reject_on_worker_lost=True`, which loops a task that always kills its child - pair with a hard `time_limit`), so the task may run twice:
-
-| Setting                   | Ack Timing     | Guarantee     | Use When              |
-| ------------------------- | -------------- | ------------- | --------------------- |
-| `acks_late=False` (default) | Before execute | At-most-once  | Non-idempotent        |
-| `acks_late=True`          | After execute  | At-least-once | Idempotent + critical |
 
 ```python
 @celery_app.task(bind=True, acks_late=True, reject_on_worker_lost=True, max_retries=3, soft_time_limit=60, time_limit=90)
@@ -126,7 +121,7 @@ celery_app = Celery("app", broker=settings.CELERY_BROKER_URL, backend=settings.C
 celery_app.conf.update(
     task_serializer="json", accept_content=["json"], result_serializer="json",
     timezone="UTC", enable_utc=True,
-    broker_transport_options={"visibility_timeout": 7200},   # Redis: see Edge Cases
+    broker_transport_options={"visibility_timeout": 7200},   # Redis: above the longest time_limit and ETA/countdown (Edge Cases)
 )
 celery_app.autodiscover_tasks(["app.tasks"])
 
@@ -139,14 +134,15 @@ Beat uses `crontab` or `timedelta`, never raw floats, in exactly one beat proces
 
 ### Edge Cases
 
-- **Renaming tasks**: register the function under both names (`@celery_app.task(name="app.tasks.new")` plus `celery_app.task(name="old.module.task_name")(fn)`) and drop the old only when no deploy enqueues it, or in-flight messages raise `NotRegistered`
-- **Redis broker + `acks_late`**: `visibility_timeout` must exceed the longest `time_limit` and ETA/countdown (retry backoff included), else in-flight or scheduled tasks re-deliver and run twice
+- **Renaming tasks**: register the function under both names (`@celery_app.task(name="app.tasks.new")` plus `celery_app.task(name="old.module.task_name")(fn)`, `fn` being the function or the decorated task) and drop the old only when no deploy enqueues it, or in-flight messages raise `NotRegistered`
+- **Moving a task to another queue**: messages already published (ETA/countdown included) stay in the old queue - workers that consume both (`-Q old,new`) deploy before the producers that route to the new one, and keep both until the old drains
+- **Redis broker `visibility_timeout`**: must exceed the longest ETA/countdown (retry backoff included) and, with `acks_late`, the longest `time_limit`, else scheduled or in-flight tasks re-deliver and run twice
 - **Prefork pool**: DB connections are per worker process - initialize in `worker_process_init`, never share pools across forks; async SQLAlchemy wraps the task body in `asyncio.run(...)` - a new loop each call, so the engine uses `NullPool` or is disposed before returning
 - **Post-commit dispatch**: Django `transaction.on_commit(lambda: task.delay(id))` (Celery 5.4: `task.delay_on_commit(id)`); async SQLAlchemy: after `await session.commit()` or an `after_commit` listener
 
 ## Output Format
 
-When authoring, emit this block plus the code it describes. When reviewing, the consuming workflow owns the finding envelope (label, severity, `file:line`; invoked standalone, order `[Must]` first and label each finding `[Must]` when it risks incorrect behaviour, data loss, or a security hole, `[Recommend]` otherwise); emit this block as the target state (proposed tasks included) and one finding per deviation from it. A table the task does not touch reads `n/a`. Queues & Workers has one row per worker deployment (several queues comma-separated).
+When authoring, emit this block, then the code it describes. When reviewing, the consuming workflow owns the finding envelope (label, severity, `file:line`; invoked standalone, order `[Must]` first and label each finding `[Must]` when it risks incorrect behaviour, data loss, or a security hole, `[Recommend]` otherwise); emit this block first, as the target state (proposed tasks included), then one finding per deviation from it. Authoring a change to existing code combines the two: the block is the state after the change, the code follows, then one finding per defect the change leaves in a file it modifies (none for a file only read). A table the task does not touch reads `n/a`. Queues & Workers has one row per worker deployment (several queues comma-separated). A rollout the request asks for follows the block as numbered steps.
 
 ```
 ## Celery Design
@@ -154,7 +150,7 @@ When authoring, emit this block plus the code it describes. When reviewing, the 
 ### Tasks
 | Task | Queue | Idempotent | Retries | Backoff | acks_late | Time Limit |
 |------|-------|------------|---------|---------|-----------|------------|
-| {task} | {queue} | {<durable key> + provider key \| <durable key> \| no} | {n} | {exp \| none} | {True \| False} | {soft/hard s} |
+| {task} | {queue} | {<durable guard> + provider key \| <durable guard> only \| no} | {n} | {exp \| none} | {True \| False} | {soft/hard s} |
 
 ### Queues & Workers
 | Queue | Worker -Q | Concurrency | Purpose |
@@ -171,6 +167,4 @@ When authoring, emit this block plus the code it describes. When reviewing, the 
 
 ## Avoid
 
-- Large payloads (HTML, images) as task args - pass references
 - Worker co-located with the web server process
-- `pickle` anywhere in `accept_content` - RCE on any broker write

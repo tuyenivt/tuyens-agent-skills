@@ -34,6 +34,12 @@ user-invocable: false
 ### ViewSet with Action Serializers
 
 ```python
+from django.db.models import Count
+from rest_framework import viewsets
+from rest_framework.decorators import action
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+
 class OrderViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated, IsOrderOwner]
     filterset_fields = ["status"]
@@ -68,6 +74,9 @@ Scope owned resources in `get_queryset()` (`visible_to`), not only in object per
 `ModelSerializer` infers `required`, `max_length`, `min_value` and `UniqueValidator` from the model - declare only what the model lacks. Nested writes need the child serializer plus a `create()` override; undeclared, DRF builds a `PrimaryKeyRelatedField` re-parenting existing children:
 
 ```python
+from django.db import transaction
+from rest_framework import serializers
+
 class OrderCreateSerializer(serializers.ModelSerializer):
     items = OrderItemSerializer(many=True)
 
@@ -93,6 +102,8 @@ class OrderCreateSerializer(serializers.ModelSerializer):
 ### QuerySet Optimization
 
 ```python
+from django.db.models import Sum
+
 Order.objects.select_related("customer")               # FK / OneToOne - JOIN
 Order.objects.prefetch_related("items__product")       # one extra query per relation (2 here)
 Order.objects.annotate(n_items=Count("items"))        # one aggregate column
@@ -104,20 +115,13 @@ Order.objects.aggregate(total=Sum("total"), n=Count("id"))  # DB-level
 
 `get_queryset()` runs for list and detail alike - keep it cheap; `select_for_update()` does not lock prefetched rows.
 
-### Model: Abstract Base + Manager + TextChoices
+### Model: Manager + TextChoices + Constraints
 
 ```python
 from decimal import Decimal
 from django.conf import settings
 from django.core.validators import MinValueValidator
 from django.db import models
-
-class TimestampedModel(models.Model):
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        abstract = True
 
 class OrderQuerySet(models.QuerySet):
     def pending(self): return self.filter(status=OrderStatus.PENDING)
@@ -128,14 +132,16 @@ class OrderStatus(models.TextChoices):
     COMPLETED = "completed", "Completed"
     CANCELLED = "cancelled", "Cancelled"
 
-class Order(TimestampedModel):
+class Order(models.Model):
     objects = OrderQuerySet.as_manager()
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="orders")
     customer = models.ForeignKey("Customer", on_delete=models.PROTECT, related_name="orders")
     reference = models.CharField(max_length=32)
     total = models.DecimalField(max_digits=10, decimal_places=2, validators=[MinValueValidator(Decimal("0"))])  # DRF infers min_value from validators, never from constraints
     status = models.CharField(max_length=20, choices=OrderStatus.choices, default=OrderStatus.PENDING)
-    # OrderItem.order = ForeignKey(Order, related_name="items"); Refund.order = OneToOneField(Order, related_name="refund")
+    # OrderItem: order = ForeignKey(Order, related_name="items"), product = ForeignKey("Product"); Refund: order = OneToOneField(Order, related_name="refund"), amount = DecimalField
 
     class Meta:
         constraints = [
@@ -149,22 +155,29 @@ A new constraint ships as its own migration: CHECK as `NOT VALID` + `VALIDATE`, 
 ### Concurrent State Transitions
 
 ```python
+from rest_framework.exceptions import APIException
+
 class OrderConflict(APIException):
     status_code = 409
 
-with transaction.atomic():
-    order = Order.objects.select_for_update().get(pk=order_id)
-    if order.status != OrderStatus.PENDING:
-        raise OrderConflict(f"cannot cancel order in state {order.status}")   # the second concurrent click lands here -> 409
-    order.status = OrderStatus.CANCELLED
-    order.save(update_fields=["status", "updated_at"])
-    Refund.objects.create(order=order, amount=order.total)                    # one refund per order: OneToOneField makes refund.order unique
-    transaction.on_commit(lambda: send_order_email.delay(order.pk))
+class OrderService:
+    @staticmethod
+    def cancel(order_id):
+        with transaction.atomic():
+            order = Order.objects.select_for_update().get(pk=order_id)
+            if order.status != OrderStatus.PENDING:
+                raise OrderConflict(f"cannot cancel order in state {order.status}")   # the second concurrent click lands here -> 409
+            order.status = OrderStatus.CANCELLED
+            order.save(update_fields=["status", "updated_at"])
+            Refund.objects.create(order=order, amount=order.total)                    # one refund per order: OneToOneField makes refund.order unique
+            transaction.on_commit(lambda: send_order_email.delay(order.pk))
 ```
 
 ### Filtering, Pagination, Permissions
 
 ```python
+from rest_framework import permissions
+
 # DEFAULT_PAGINATION_CLASS defaults to None: without it a ViewSet does not paginate
 REST_FRAMEWORK = {
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.LimitOffsetPagination",
@@ -181,7 +194,7 @@ A custom range parameter (`created_after`) needs a `FilterSet` with `DateTimeFil
 
 ## Output Format
 
-When authoring, emit this block plus the code it describes, one block per Pattern the change touches (a model with its constraints is one Model block; a fix spanning Patterns emits one block each). When reviewing, the consuming workflow owns the finding envelope (label, severity, `file:line`; invoked standalone, order `[Must]` first and label each finding `[Must]` when it risks incorrect behaviour, data loss, or a security hole, `[Recommend]` otherwise); emit one block per deviation with `Change` as the required fix; `Queries` is `n/a` when the query count does not change.
+When authoring, emit this block plus the code it describes, one block per Pattern the change touches (a model with its constraints is one Model block; a locked state transition with its transaction and service method is one Locking block; any other fix spanning Patterns emits one block each). When reviewing, the consuming workflow owns the finding envelope (label, severity, `file:line`; invoked standalone, order `[Must]` first and label each finding `[Must]` when it risks incorrect behaviour, data loss, or a security hole, `[Recommend]` otherwise); emit one block per deviation with `Change` as the required fix, each headed `### [Must | Recommend] <file:line>` when standalone; `Model/View` names each class or function the block changes (a service method or task included); `Queries` is the SELECT count per request on the affected endpoint - the pagination COUNT included, an N+1 written `1 + N` - and `n/a` for a write path or an unchanged count.
 
 ```
 Pattern: {ViewSet | Serializer | QuerySet | Model | Filter | Pagination | Permission | Locking | Transaction | Service | Signal}
