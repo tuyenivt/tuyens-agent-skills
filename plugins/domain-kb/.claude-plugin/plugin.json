@@ -1,6 +1,6 @@
 {
   "name": "domain-kb",
-  "version": "1.202.0",
+  "version": "1.203.0",
   "description": "Domain knowledge tooling for multi-service systems.",
   "author": {
     "name": "Tuyen"

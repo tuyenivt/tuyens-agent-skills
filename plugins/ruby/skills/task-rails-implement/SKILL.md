@@ -71,6 +71,7 @@ app/
   models/order.rb
   services/fulfill_order.rb
   controllers/api/v1/orders_controller.rb   # API
+  controllers/api/v1/orders/fulfillments_controller.rb # API - a domain action as a noun sub-resource
   serializers/order_serializer.rb           # API
   views/orders/{index,show,_form}.html.<ext> # server-rendered
   views/order_mailer/{confirmed}.html.<ext>  # if emails sent - API-only apps have these too
@@ -129,7 +130,7 @@ Skip if the feature receives no provider callback. Otherwise the endpoint verifi
 
 ### Step 9 - Controllers
 
-Strong params via `params.expect` - a `params.require(...).permit(...)` chain the change edits is converted key by key per `rails-security-patterns` (Strong Parameters), the conversion named at the gate; pagination on list endpoints (match the project's paginator; none present - add `pagy`, named at the gate as an added gem); delegate business logic to services. A sibling controller in the same namespace is the convention for error handling: include the concerns it includes and answer each failure with the status it answers (the table below is the default where no sibling exists); an error the `rescue_from` ladder or `rescue_responses` already maps is never also rescued inline. Authentication: wire the app's existing mechanism (`before_action :authenticate_user!` or equivalent) on new controllers - scaffolding auth itself is out of scope; an app with none gets the gap named at the design gate. Domain error -> HTTP:
+Use skill: `rails-controller-patterns` for the routes diff and each action's response - route form and `only:`, redirect and re-render statuses, flash, callbacks, any URL built for a mailer or job. Strong params via `params.expect` - a `params.require(...).permit(...)` chain the change edits is converted key by key per `rails-security-patterns` (Strong Parameters), the conversion named at the gate; pagination on list endpoints (match the project's paginator; none present - add `pagy`, named at the gate as an added gem); delegate business logic to services. A sibling controller in the same namespace is the convention for error handling: include the concerns it includes and answer each failure with the status it answers (the table below is the default where no sibling exists); an error the `rescue_from` ladder or `rescue_responses` already maps is never also rescued inline. Authentication: wire the app's existing mechanism (`before_action :authenticate_user!` or equivalent) on new controllers - scaffolding auth itself is out of scope; an app with none gets the gap named at the design gate. Domain error -> HTTP:
 
 | Domain Error                          | HTTP |
 | ------------------------------------- | ---- |
@@ -196,10 +197,10 @@ Run `bundle exec rubocop` first, then `bundle exec rspec` (a Minitest suite: `bi
 ## Design   {the Step 4 Present list, filled - every run}
 
 ## Endpoints   {every run}
-| Method | Path                       | Request      | Response                   | Status |
-| ------ | -------------------------- | ------------ | -------------------------- | ------ |
-| POST   | /api/v1/orders             | OrderParams  | OrderSerializer            | 201    |
-| POST   | /api/v1/orders/:id/fulfill | -            | OrderSerializer            | 200    |
+| Method | Path                                 | Request      | Response                   | Status |
+| ------ | ------------------------------------ | ------------ | -------------------------- | ------ |
+| POST   | /api/v1/orders                       | OrderParams  | OrderSerializer            | 201    |
+| POST   | /api/v1/orders/:order_id/fulfillment | -            | OrderSerializer            | 200    |
 
 ## Blocked At   {gate unmet only: the gate, the approval it needs, each question the run could not ask; the sections below, except Pre-existing Issues, are then omitted}
 
@@ -233,7 +234,7 @@ Run `bundle exec rubocop` first, then `bundle exec rspec` (a Minitest suite: `bi
 - [ ] Step 7: services return `Result`; transactions and post-commit dispatch via `rails-transaction-patterns`
 - [ ] Step 8: external APIs go through a dedicated client with timeouts and domain taxonomy; multi-service fan-out picked its primitive via `rails-concurrency-patterns`
 - [ ] Step 8.5: inbound webhooks verify the signature and timestamp freshness, read the body via `raw_post`, dedup on `(provider, event_id)` per `rails-http-client-patterns`, and enqueue rather than process inline (or no callback in this feature)
-- [ ] Step 9: strong params in `params.expect` form (an edited `require.permit` chain converted), pagination, domain-to-HTTP mapping, idempotency per Step 9 (a key on duplicate-sensitive creates, a status guard under row lock on transitions)
+- [ ] Step 9: routes and action responses per `rails-controller-patterns`; strong params in `params.expect` form (an edited `require.permit` chain converted), pagination, domain-to-HTTP mapping, idempotency per Step 9 (a key on duplicate-sensitive creates, a status guard under row lock on transitions)
 - [ ] Step 10: serializer per resource (or skipped for server-rendered)
 - [ ] Step 11: views in existing engine via `rails-view-templates` (or skipped for API)
 - [ ] Step 12: Pundit policies (or the sibling controllers' authorization, named at the gate), scoped lookups + `rescue_from` ladder; Active Storage serving rules and custom ActionCable channels when applicable

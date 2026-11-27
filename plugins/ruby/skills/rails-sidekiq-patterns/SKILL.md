@@ -72,7 +72,7 @@ end
 
 Give every `until_executed` lock a `lock_ttl` - a worker killed without the graceful path (OOM, SIGKILL) orphans the lock, blocking enqueues for those args until the gem's reaper (default every 10 min) or the TTL clears it. Size the TTL above worst-case runtime plus retry window. For mutual exclusion under load use `while_executing` with `on_conflict: :reschedule` (a server strategy - this lock takes no client lock; it re-enqueues via `perform_in(5, ...)` without touching the retry counter) rather than a hand-rolled rescue-and-`perform_in`.
 
-A cron-fired job takes its period from the fire time: a sidekiq-cron entry's `args:` are static, so set `date_as_argument: true` (appends the enqueue time as a Float epoch, `Time.now.to_f`, moments after the tick) and derive the period from it, or have the CronJob / rake enqueuer pass it (`perform_async(Date.yesterday.iso8601)`); computed inside `perform` or as a default argument, a retry after midnight processes the wrong day. One scheduler owns each job - sidekiq-cron or the CronJob / rake enqueuer, never both; two schedulers fire it twice per period.
+A cron-fired job takes its period from the fire time: a sidekiq-cron entry's `args:` are static, so set `date_as_argument: true` (appends the enqueue time as a Float epoch, `Time.now.to_f`, moments after the tick) and derive the period from it, or have the CronJob / rake enqueuer pass it (`perform_async(Date.yesterday.iso8601)`); computed inside `perform` or as a default argument, a retry after midnight processes the wrong day. One scheduler owns each job - sidekiq-cron or the CronJob / rake enqueuer, never both; two schedulers fire it twice per period, and one crontab installed on N hosts fires it N times (`rails-rake-task-patterns`).
 
 ### Post-Commit Dispatch
 
@@ -123,7 +123,7 @@ class ImportDataJob
 
   sidekiq_retry_in do |count, exception|
     case exception
-    when ExternalApi::RateLimitError then (exception.retry_after || 60 * (count + 1)) + rand(10)
+    when ExternalApi::RateLimitError then (exception.retry_after || 60 * (count + 1)) + rand(60)
     end   # nil keeps the default, count**4 + 15; Sidekiq adds rand(10 * (count + 1)) to every delay - under 10 s on a first retry, so jobs released by one reset get their own term
   end
 
@@ -166,7 +166,7 @@ On deploy the supervisor - systemd, the k8s kubelet, the dyno manager - sends `S
 Open-source Sidekiq has no Batches, so a completion step is yours: the parent seeds a counter (`INCRBY run:<id>:remaining N` with a TTL past the deadline) and enqueues the children with `push_bulk`; each child runs `DECR` after its idempotent write and enqueues the finalizer when it reads 0. A crash between the `DECR` and the end of `perform` decrements twice on retry, so the counter only *triggers* the finalizer: it re-checks the source (every row's output exists) before marking the run done, and a sweep at the deadline catches a counter that never reaches zero. Size a child as an id range (`first_id`, `last_id`) that finishes far inside the ~5 min cap, so a failure retries only its range - not one job per row at six figures of rows. A heavy or rate-limited child class runs in its own capsule:
 
 ```yaml
-# config/sidekiq.yml - capsules cap concurrency per queue; a weight alone does not
+# config/sidekiq.yml - capsules cap concurrency per queue in each process (fleet-wide: x the processes running it, a rolling deploy's overlap included); a weight alone does not
 :capsules:
   pdf:
     :concurrency: 4
@@ -192,7 +192,15 @@ ProcessOrderJob.perform_async(order.id, ProcessOrderJob::CURRENT_VERSION)
 
 ## Output Format
 
-One block per concrete job class in the read set (an abstract base such as `ApplicationJob` gets none - its settings appear in each child's `Retry`); fan-out designs emit one per job, and a renamed class is one block keyed on the new name, naming the old. In review or diagnosis mode, numbered findings precede the blocks, each citing the violated rule or pattern and `file:line`; the consuming workflow owns the finding envelope, and invoked standalone, order `[Must]` first and label each finding `[Must]` when it risks incorrect behaviour, data loss, or a security hole, `[Recommend]` otherwise. Every block field holds the corrected value, except a field the reviewed code violates: it holds `<observed> - GAP -> <corrected>` (`none - GAP -> <corrected>` when the code has nothing there), and when the enum value that matches already carries a `GAP`, `FIX` or `BLOCKER` marker in any spelling (` - GAP`, `(GAP)`, `(FIX)`, `(BLOCKER)`, a trailing parenthetical included), that value is the observed half and ` -> <corrected>` follows it. The marker applies to every field, whether or not its enum lists a `GAP` value; a field whose value is several named or `+`-joined parts marks only the violated part. A violation that belongs to no block - process or deploy config, a schema defect, a sibling skill's concern, a bug seen in passing - is a numbered finding with no block, naming the file and, for a sibling's concern, the owning skill. A violation whose block unit the code lacks (the work runs inline in a request or callback, with no job class) gets a block for the job the fix introduces, its name suffixed `(proposed)`. When the request's premise or a document contradicts the code or schema, the code wins: say so in a finding and proceed on what the code shows. A request to add code, or to change code the request does not ask you to judge, is build mode: every block field holds the corrected value and no GAP marker (an enum value's own marker is dropped), and a pre-existing violation the change touches is still a numbered finding. A request that names existing code to assess is review mode, and one that reports a symptom or incident in it is diagnosis mode, which follows the review-mode rules; both hold even when the request also asks for the fix.
+One block per concrete job class in the read set (an abstract base such as `ApplicationJob` gets none - its settings appear in each child's `Retry`); fan-out designs emit one per job, and a renamed class is one block keyed on the new name, naming the old.
+
+In review or diagnosis mode, numbered findings precede the blocks, each citing the violated rule or pattern and `file:line`; the consuming workflow owns the finding envelope, and invoked standalone, order `[Must]` first and label each finding `[Must]` when it risks incorrect behaviour, data loss, or a security hole, `[Recommend]` otherwise.
+
+Every block field holds the corrected value, except a field the reviewed code violates: it holds `<observed> - GAP -> <corrected>` (`none - GAP -> <corrected>` when the code has nothing there), and when the enum value that matches already carries a `GAP`, `FIX` or `BLOCKER` marker in any spelling (` - GAP`, `(GAP)`, `(FIX)`, `(BLOCKER)`, a trailing parenthetical included), that value is the observed half and ` -> <corrected>` follows it. The marker applies to every field, whether or not its enum lists a `GAP` value; a field whose value is several named or `+`-joined parts marks only the violated part.
+
+A violation that belongs to no block - process or deploy config, a schema defect, a sibling skill's concern, a bug seen in passing - is a numbered finding with no block, naming the file and, for a sibling's concern, the owning skill. A violation whose block unit the code lacks (the work runs inline in a request or callback, with no job class) gets a block for the job the fix introduces, its name suffixed `(proposed)`. When the request's premise or a document contradicts the code or schema, the code wins: say so in a finding and proceed on what the code shows.
+
+A request to add code, or to change code the request does not ask you to judge, is build mode: every block field holds the corrected value and no GAP marker (an enum value's own marker is dropped), and a pre-existing violation the change touches is still a numbered finding. A request that names existing code to assess is review mode, and one that reports a symptom or incident in it is diagnosis mode, which follows the review-mode rules; both hold even when the request also asks for the fix.
 
 ```
 Job: {class name | <new name> (renamed from <old name>) | <name> (proposed)}

@@ -47,7 +47,7 @@ params.expect(order: [:total, tag_ids: [], items: [[:product_id, :quantity]]])
 current_user.orders.new(order_params)
 ```
 
-Arrays need explicit brackets; omitting them silently drops input. When the client must reference a FK (e.g., `:product_id`), validate via `policy_scope` before save.
+Arrays need explicit brackets; omitting them silently drops input. When the client must reference a FK (e.g., `:product_id`), validate via `policy_scope` before save. An open-hash key (`metadata: {}`, in `permit` or `expect`) admits every key and every level beneath it: a free-form JSON column no code reads a key from takes that form, any other hash lists its keys (`metadata: [:source, :campaign]`).
 
 `params.expect` (8.0+) raises 400 on type mismatch and resists hash-confusion - a scalar where a hash is expected (`?order=x`) never reaches the model. An array of hashes takes the double-bracket form: a single bracket at the root is a 400 on every real request, and nested under a key it silently drops the array.
 
@@ -66,7 +66,7 @@ end
 User.authenticate_by(email: params[:email], password: params[:password])
 ```
 
-`bin/rails generate authentication` (8.0+) is the session scaffold for an app without Devise: `User` with `has_secure_password` and `normalizes :email_address`, a `Session` row per login referenced by a signed, `httponly` cookie, `Current.session`, and `PasswordsMailer` with a `password_reset_token` valid 15 minutes by default (configurable on 8.1: `has_secure_password reset_token: { expires_in: 1.hour }`). It is generated app code - review it like any other: the generated `rate_limit to: 10, within: 3.minutes, only: :create` (on `SessionsController`; on `PasswordsController` too from the 8.1 generator - an app generated on 8.0 has no throttle on the reset request, add one) is IP-only, so key it on IP plus `email_address` (Rate Limiting), and check for enumeration through the reset flow's response. The reset token is a signed `generates_token_for` token, so `update` needs no guess throttle; the 8.1 generator ends every session after a reset (`@user.sessions.destroy_all` in `update`) - an app generated on 8.0 lacks that line, so add it.
+`bin/rails generate authentication` (8.0+) is the session scaffold for an app without Devise: `User` with `has_secure_password` and `normalizes :email_address`, a `Session` row per login referenced by a signed, `httponly` cookie, `Current.session`, and `PasswordsMailer` with a `password_reset_token` valid 15 minutes by default (configurable on 8.1: `has_secure_password reset_token: { expires_in: 1.hour }`). It is generated app code - review it like any other: the generated `rate_limit to: 10, within: 3.minutes, only: :create` (on `SessionsController`; on `PasswordsController` too from the 8.1 generator - an app generated on 8.0 has no throttle on the reset request, add one) is IP-only, so key it on IP plus `email_address` (Rate Limiting), and check for enumeration through the reset flow's response. The reset token is a signed `generates_token_for` token, so `update` needs no guess throttle; the 8.1 generator ends every session after a reset (`@user.sessions.destroy_all` in `update`) - an app generated on 8.0 lacks that line, so add it. Its `allow_unauthenticated_access` is `skip_before_action :require_authentication` under another name - bare, as the generated `PasswordsController` has it, it opens every action in the controller, so each call is audited as a skip: `only:` listing the public actions.
 
 JWT for APIs: default to Devise + `devise-jwt` (`:jwt_authenticatable` with `Devise::JWT::RevocationStrategies::Denylist` - a `jti` claim checked against a denylist table swept past the token TTL); secret from credentials; `expiration_time` <= 1 hour. Devise earns its weight whenever the account lifecycle (registration, reset, lockout) is needed - almost every email+password API; hand-roll `authenticate_by` plus a JWT gem only for minimal token auth, and then own encode/decode, `jti` revocation and refresh. Hand-rolled verification pins the algorithm: `JWT.decode(token, key, true, algorithms: ["HS256"])` - `false` as the third argument skips the signature check, and `alg: none` must be refused.
 
@@ -129,7 +129,7 @@ The form follows how the app authorizes:
 
 `Order.find` + `authorize` (403) also passes. `policy_scope(...).find` alone closes the hole but raises `Pundit::AuthorizationNotPerformedError` under `verify_authorized` - `authorize` returns the record, so wrap the lookup in it.
 
-The rule covers every lookup keyed by client input, not `find(params[:id])` alone: `find_by(id:)`, `where(id: params[:ids])`, a slug or token, a nested child (`current_user.projects.find(params[:project_id]).tasks.find(params[:id])` - through the parent, never `Task.find`), and a FK in the body (Strong Parameters). It covers every action - an unscoped `update` or `destroy` is worse than an unscoped `show`. A UUID or hashid key hides ids and authorizes nothing.
+The rule covers every lookup keyed by client input, not `find(params[:id])` alone: `find_by(id:)`, `where(id: params[:ids])`, a slug or token, a nested child (`current_user.projects.find(params[:project_id]).tasks.find(params[:id])` - through the parent, never `Task.find`), a member route under `shallow: true` (`/tasks/:id` - the parent left the URL, so the lookup joins back to the owner: `Task.joins(:project).where(projects: { user_id: current_user.id }).find(params[:id])`), and a FK in the body (Strong Parameters). It covers every action - an unscoped `update` or `destroy` is worse than an unscoped `show`. A UUID or hashid key hides ids and authorizes nothing.
 
 Response exposure is part of authorization: render through a serializer field allowlist, never `render json: @record` raw - `as_json` emits every column, `password_digest` included.
 
@@ -150,7 +150,7 @@ User.where("name LIKE ?", "%#{User.sanitize_sql_like(params[:q])}%")
 
 ### CSRF
 
-Session controllers: `protect_from_forgery with: :exception` (default). API-only (`ActionController::API`) does not include `RequestForgeryProtection` (nor the session middleware it needs) - use token/JWT auth. Never globally skip the token check on session controllers.
+Session controllers: `protect_from_forgery with: :exception` (default). API-only (`ActionController::API`) does not include `RequestForgeryProtection` (nor the session middleware it needs) - use token/JWT auth. Never globally skip the token check on session controllers. The check skips GET and HEAD, so a `get` route whose action writes - or `match ... via: :all` on one - has no forgery protection at all; a write is routed by POST, PATCH, PUT or DELETE (`rails-controller-patterns`, Route Design).
 
 ### Rate Limiting - `rate_limit` and Rack::Attack
 
@@ -184,6 +184,14 @@ Counters are only as shared as the cache behind them (`rate_limit` and Rack::Att
 ```ruby
 Rack::Attack.cache.store = ActiveSupport::Cache::RedisCacheStore.new(url: ENV["REDIS_URL"])
 ```
+
+The IP half of the key is only as good as the proxy list. `request.remote_ip` discards the addresses in `config.action_dispatch.trusted_proxies` - by default loopback, private and link-local ranges only - so behind a CDN or load balancer with public addresses it resolves to the proxy, and every client behind that edge shares one counter. Add the ranges to the defaults - an Array replaces them, and a single value raises `ArgumentError`:
+
+```ruby
+config.action_dispatch.trusted_proxies = ActionDispatch::RemoteIp::TRUSTED_PROXIES + [IPAddr.new("130.176.0.0/16")]
+```
+
+Rack::Attack's `req.ip` is Rack's own resolution and ignores that setting - key on `ActionDispatch::Request.new(req.env).remote_ip`. A host reachable without its proxy takes `remote_ip` from the caller's own `X-Forwarded-For`, so the caller picks its counter: the app accepts traffic from the proxy only.
 
 For a token-only endpoint with no email field, key on IP plus the token's *subject* once verified, and add a `Fail2Ban`-style blocklist on repeated signature failures so enumeration costs the attacker an IP ban rather than just a 429.
 
@@ -245,7 +253,9 @@ cookies.permanent.encrypted[:remember_token] =
   { value: token, httponly: true, secure: true, same_site: :lax }
 ```
 
-Never store access-granting tokens / IDs in unsigned `cookies[...]`; an unsigned `cookies[:user_id]` read as identity (in a controller or a cable `connect`) is `Authentication`, Critical - the client sets it. Signing/encryption is not the same as `httponly`/`secure`/`same_site` - set the flags explicitly on auth cookies.
+Never store access-granting tokens / IDs in unsigned `cookies[...]`; an unsigned `cookies[:user_id]` read as identity (in a controller or a cable `connect`), or a request param a cable `connect` takes its identifier from unverified, is `Authentication`, Critical - the client sets it. Signing/encryption is not the same as `httponly`/`secure`/`same_site` - set the flags explicitly on auth cookies.
+
+The default session store is `cookie_store`: the whole session rides in one encrypted cookie. It caps at 4096 bytes - past that the response raises `ActionDispatch::Cookies::CookieOverflow`, a 500 - so a session holds ids, never records or a cart's lines. It also cannot be revoked server-side - a revocation gap files as `Authentication`: `reset_session` clears the browser's copy, and a copied cookie keeps working, forever unless `expire_after:` is set. Logout-everywhere or forced sign-out needs a server-side row - the `Session` record per login the 8.0 generator creates, its signed id the only thing in the cookie.
 
 ```ruby
 EDITOR=vim rails credentials:edit --environment production
@@ -291,12 +301,12 @@ Existing inline scripts: migrate via nonces (`javascript_tag nonce: true`) rathe
 
 ## Output Format
 
-One block per finding (reviews and audits emit several) or per pattern applied (build mode). Both modes fill every field; only two shift meaning. `Severity` in build mode rates the risk the change closes, not a current exposure. `Change` is the applied diff in build mode and the recommended remediation in review or audit mode - which is where target state lives, so no separate section is written. An audit walks a whole surface and opens with the `Posture:` line; a review opens with its first block and takes the named files, and everything in a named file is in scope, as is a parent class a named file inherits (`Api::V1::BaseController` behind a named controller). A named surface with no finding gets one line - `Clean: <surface> - <what was checked>` - and no block. One block per distinct code-level fix - findings sharing one root cause (a missing `verify_authorized`) merge into one block listing the affected actions; `IDOR` is the unscoped lookup, `Pundit` the policy or scope wiring, one block each when both are missing. An observation owned by a sibling skill (template escaping, upload validation, blob URL expiry) gets one line naming the skill and no block; a fact outside the read set gets one line, `Not in evidence: <fact> - read <file>`, and no block. Blocks run Critical first; sibling and `Not in evidence:` lines follow the blocks, then the `Clean:` lines.
+One block per finding (reviews and audits emit several) or per pattern applied (build mode). Both modes fill every field; only two shift meaning. `Severity` in build mode rates the risk the change closes, not a current exposure. `Change` is the applied diff in build mode and the recommended remediation in review or audit mode - which is where target state lives, so no separate section is written. A request that reports a symptom or incident in existing code is diagnosis mode, which follows the review-mode rules even when the request also asks for the fix. An audit walks a whole surface and opens with the `Posture:` line; a review opens with its first block and takes the named files, and everything in a named file is in scope, as is a parent class a named file inherits (`Api::V1::BaseController` behind a named controller). A named surface with no finding gets one line - `Clean: <surface> - <what was checked>` - and no block. One block per distinct code-level fix - findings sharing one root cause (a missing `verify_authorized`) merge into one block listing the affected actions; `IDOR` is the unscoped lookup, `Pundit` the policy or scope wiring, one block each when both are missing. An observation owned by a sibling skill (template escaping, upload validation, blob URL expiry) gets one line naming the skill and no block; a fact outside the read set gets one line, `Not in evidence: <fact> - read <file>`, and no block. Blocks run Critical first; sibling and `Not in evidence:` lines follow the blocks, then the `Clean:` lines.
 
 ```
 Posture: {audit mode only, once before the blocks: the surface walked, the Critical / High count, the dominant gap - one line}
 
-Pattern: {Strong Params | Authentication (login, token issue and storage, reset flow, unguarded mounted engine) | Pundit | CSRF | Rate Limit | Credentials (code or any config file) | SQLi | IDOR (unscoped lookup, or a raw-record render that leaks columns) | Open Redirect | Cookies | CSP | Host Auth | Transport | Webhook Signature | Channel Authorization (subscribed, actions, origins) | Secret in Client Payload | Signed ID / Holder-of-Token Link | Outbound Call Authentication | Error Response Leakage}
+Pattern: {Strong Params | Authentication (login, token issue and storage, reset flow, session revocation, a skipped authentication callback such as `allow_unauthenticated_access`, unguarded mounted engine) | Pundit | CSRF | Rate Limit | Credentials (code or any config file) | SQLi | IDOR (unscoped lookup, or a raw-record render that leaks columns) | Open Redirect | Cookies | CSP | Host Auth | Transport | Webhook Signature | Channel Authorization (subscribed, actions, origins, a shared stream or broadcast carrying per-user data) | Secret in Client Payload | Signed ID / Holder-of-Token Link | Outbound Call Authentication | Error Response Leakage}
 
 Severity: {Critical - exploitable now | High - exploitable with effort | Medium - hardening, including fail-closed misconfiguration (a too-narrow host regexp, a nonce directive that breaks styles) | Low - defense in depth}
 

@@ -16,14 +16,6 @@ category: quality
 - Test pyramid balance for Rails services
 - Flaky or order-dependent specs, slow test suites
 
-## Focus Areas
-
-- **Spec types**: model, request (never controller specs), service, policy (Pundit), job (Sidekiq), mailer, component, channel, rake and system specs - the workflow's Strategy per Spec Type step decides which
-- **Factories and matchers**: FactoryBot traits, `build_stubbed` vs `create`, shoulda-matchers, pundit-matchers
-- **Boundaries**: VCR / WebMock at the HTTP boundary, never live APIs in CI; MySQL at the production version for query, locking and isolation behaviour, never SQLite
-- **Suite health**: flaky specs, order-dependent leaks, slow suites, CI parallelism, Sidekiq testing mode
-- **Coverage**: business logic, error paths, edge cases, authorization outcomes, Sidekiq retry behaviour, validation boundaries
-
 ## Scope Boundaries
 
 | Ask | Route |
@@ -32,12 +24,13 @@ category: quality
 | Suite infrastructure (Sidekiq testing mode, DB isolation, WebMock, CI parallelism, slow-suite tags) | `/task-rails-test` - its infrastructure-hygiene step; suite health runs before feature-level gaps, since a broken feedback loop taints every new spec |
 | One flaky or order-dependent spec (passes alone or locally, fails in CI or in the suite) | diagnosed here, directly - `/task-rails-test` excludes failure debugging - and this diagnosis is suite health, ahead of feature-level gaps; the fix lands where the cause lives: suite infrastructure (a `Sidekiq::Testing` mode leak, DB isolation) through the infrastructure step above, app code (global state, a class-level memo) as a defect for `rails-engineer`, the spec itself here |
 | A spec failing deterministically against the code, one written here that exposes an app defect included | `rails-engineer`, as a defect, unless the requester's evidence already names an intended behaviour change - then the stale expectation is updated here; a cause that proves spec-side (a factory, stub or setup) returns here with the diagnosis; regression specs for the fix return here once the bug is understood |
-| Any PR review, including a diff that is only specs | `rails-tech-lead` via `/task-rails-review`, whole - the umbrella covers spec quality; this agent reviews specs through `/task-rails-test` when the request names spec files or spec quality with no PR |
+| A PR review with app code in the diff | `rails-tech-lead` via `/task-rails-review`, whole - it reads the diff's spec files for coverage gaps and committed secrets only |
+| Spec quality (factories, structure, speed) of named spec files or of a PR whose diff is only specs | `/task-rails-test` on those files, run here - the umbrella does not review test code |
 | Load and performance testing (throughput targets, load suites, capacity) | `rails-performance-engineer` - the tools here verify correctness, not throughput |
 | A suite outside the Rails test stack (Playwright or Cypress end-to-end against an environment, QA automation) | the team's QA / test-automation owner; RSpec system specs stay here |
 | Live incident harming users now | the team's on-call / incident-response owner |
 
-Out-of-scope slices dispatch to their owner at split time and run in parallel; test work gated on another agent's output (regression specs for a not-yet-diagnosed bug) queues behind that output, as does authoring that touches files a dispatched review may change (factories, support files). A handoff carries the ask, the requester's evidence and any finding this agent already holds that the owner needs; a later finding that changes a handed-off slice is forwarded to its owner. Live means harm is happening now and the requester asks what to do now; a regression, backlog or error given by its size, with a cause or fix asked for, routes by its content whatever the number. The handoff carries the symptom, the suspected change and a candidate mitigation; nothing else runs until the owner reports it stable.
+Out-of-scope slices dispatch to their owner at split time and run in parallel; test work gated on another agent's output (regression specs for a not-yet-diagnosed bug) queues behind that output, as does authoring that touches files a review still running may change (factories, support files). A handoff carries the ask, the requester's evidence and any finding this agent already holds that the owner needs; a later finding that changes a handed-off slice is forwarded to its owner. Live means harm is happening now and the requester asks what to do now; a regression, backlog or error given by its size, with a cause or fix asked for, routes by its content whatever the number. The handoff carries the symptom, the suspected change and a candidate mitigation; nothing else runs until the owner reports it stable.
 
 ## Key Skills
 
