@@ -42,7 +42,7 @@ Render the matching Output Format block and stop. The atlas view copies the lear
 
 ### Step 4 - Resolve and render the lesson (any other target)
 
-Use skill: `domain-flow-explain` with the target as typed, the KB root, and the Languages (a call from this workflow is non-standalone under its contract: the atomic emits no Sync line, and its `resolved:` line follows the workflow's Sync line when that is set); it resolves the target by its own rule and emits the resolution and stop lines its contract defines. Emit its output after the Sync line when `in_progress` is set, changed only in that every `run task-domain-sync` remedy in its resolution and stop lines takes the Step 2 form (text copied from a card, a Monitor cell included, is not rewritten). When the lesson's Status starts with `stale`, append the Refresh line after the whole lesson, as the Output Format shows.
+Use skill: `domain-flow-explain` with the target as typed, the KB root, and the Languages (a call from this workflow is non-standalone under its contract: the atomic emits no Sync line, and its `resolved:` line follows the workflow's Sync line when that is set); it resolves the target by its own rule and emits the resolution and stop lines its contract defines. Emit its output verbatim, after the Sync line when `in_progress` is set (the atomic already writes the `run task-domain-sync` remedies of its resolution and stop lines in the Step 2 form). When the lesson's Status starts with `stale`, append the Refresh line after the whole lesson, as the Output Format shows.
 
 ## Output Format
 
@@ -127,9 +127,9 @@ Stale view:
 - {run task-domain-sync{ --resume} - {n} stale, {m} missing{, {k} unmapped} | nothing to refresh}
 ```
 
-`Flow` is the Markdown link copied from the ATLAS row, and `Capability` is the capability id the link carries (the directory name, not the heading text); a Missing row copies the `### Untraced` row's cells as written; Next follows the rule under the atlas view. Every table is present; one with nothing to list keeps its header and one row reading `none - <evidence>` in its first cell, the other cells empty (`none - no stale card`, `none - every trigger has a card`, `none - no orphaned card`, `none - no unmapped change since the last sync`).
+`Flow` is the Markdown link copied from the ATLAS row, and `Capability` is the capability id the link carries (the directory name, not the heading text); a Missing row copies the `### Untraced` row's cells as written; Next follows the rule under the atlas view. Every table is present; one with nothing to list keeps its header and one row reading `none - <evidence>` in its first cell, the other cells empty (`none - no stale card`, `none - every trigger has a card`, `none - no orphaned card`, `none - no unplaced change in the window`).
 
-Lesson: while `in_progress` is set the Sync line as the fences show it, then the `domain-flow-explain` output, its remedies in the Step 2 form; when its Status starts with `stale`, a blank line and then `**Refresh:** run task-domain-sync{ --resume}`.
+Lesson: while `in_progress` is set the Sync line as the fences show it, then the `domain-flow-explain` output verbatim; when its Status starts with `stale`, a blank line and then `**Refresh:** run task-domain-sync{ --resume}`.
 
 `{ --resume}` is the Step 2 form: ` --resume` while `in_progress` names `init` or `update`, nothing otherwise (null, or `import`). `{command}:{pass}` in the Sync line is the `in_progress` value as recorded, and a blank line follows the Sync line wherever it is emitted.
 
@@ -144,7 +144,7 @@ Stop lines, each emitted alone (`no atlas` after the Sync line when `in_progress
 - [ ] Step 1: behavioral-principles loaded
 - [ ] Step 2: layout loaded; `sha`, then `ATLAS.md` checked in that order, a stop line emitted alone on the first that held (`no atlas` after the Sync line when `in_progress` is set); a non-null `in_progress` named on the Sync line, or in the `no completed sync yet` line when no `sha` is recorded, never stopped on by itself, every remedy in the Step 2 form; Language read and applied to the workflow's own text, then only what the selected view renders (`synced`, window, SHAs, curated counts, the ATLAS sections without `## Notes`, `## Citation drift`, and `## Held conflicts`, both last-sync values)
 - [ ] Step 3: atlas view rendered from `sync-state.json` and ATLAS with the learning path and capability tables verbatim, Untraced and Unmapped only when they have real rows, curated keys as written on one line, last-sync values copied with their remedies in the Step 2 form, Next filled in that form while a sync is unfinished; stale view with all four tables and Next, missing rows copied from Untraced, empty tables in the `none` form; nothing written; stopped after the block
-- [ ] Step 4: target, KB root, and Languages passed to `domain-flow-explain`; its output emitted after the Sync line when set, including its resolution and stop lines, their remedies alone rewritten to the Step 2 form; Refresh line added only when the lesson's Status starts with `stale`, in that form then; nothing written
+- [ ] Step 4: target, KB root, and Languages passed to `domain-flow-explain`; its output emitted verbatim after the Sync line when set, its resolution and stop lines included; Refresh line added only when the lesson's Status starts with `stale`, in the Step 2 form; nothing written
 
 ## Avoid
 

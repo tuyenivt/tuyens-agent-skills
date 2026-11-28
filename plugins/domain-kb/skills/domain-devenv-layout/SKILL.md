@@ -134,7 +134,7 @@ services:
       # framework: nest                node: nest | tsx | node; python: fastapi | django | flask; web: next | vite
       # bundler: webpack-flag          web with next, from discovery: webpack-flag (the dev script's --webpack) | webpack (Next.js below 16) | turbopack; turbopack when absent
       # generate: prisma                node, web: prisma | none
-      # native: true                    node, web: the lockfile marks an install script (a native addon build; unknown when the lockfile carries no marker, yarn included)
+      # native: true                    node, web: the lockfile marks an install script (a native addon build); false when it carries no marker, unknown when its format records none (pnpm 9+, yarn, npm lockfileVersion 1)
       # install: <command>              a person's: replaces the profile's install command
       # secrets: [PKG_REGISTRY_TOKEN]   env names install steps read as build secrets, from the developer's shell or sources.env
       # ssh: true                       install fetches over SSH through the developer's agent; go: [<prefix>, ...], the GOPRIVATE prefixes as written

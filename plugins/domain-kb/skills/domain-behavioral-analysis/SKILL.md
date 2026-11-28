@@ -11,13 +11,12 @@ user-invocable: false
 
 > Load `Use skill: domain-kb-layout` first and read at least its Rules and these Patterns sections: Flow card (Where to watch), Generated-file frontmatter, CLAUDE.md (`## Repos`), Indexes, Stale marking, and the Ledger, playbook, contracts, debt, surfaces entry for `debt/register.md` and `debt/recent-risk.md`. It owns every path, frontmatter key, section shape, and empty form this skill reads or emits.
 
-Reads each repository's history, read-only, and turns it into the evidence tables `debt/register.md`, `debt/recent-risk.md`, and the sizing section of `task-domain-ask` consume: where change concentrates, which files change together, and who holds the knowledge. Every number is computed from git; nothing is estimated.
+Reads each repository's history, read-only, and turns it into the evidence tables `debt/register.md` and `debt/recent-risk.md` consume: where change concentrates, which files change together, and who holds the knowledge. Every number is computed from git; nothing is estimated.
 
 ## When to Use
 
 - `task-domain-sync` Analyse pass
-- `task-domain-ask` sizing a ticket: the files a change drags along and who to involve
-- Standalone: one or more repos named by the user
+- Standalone: one or more repos named by the user; with Targets, sizing a ticket (the files a change drags along and who to involve)
 
 ## Inputs
 
