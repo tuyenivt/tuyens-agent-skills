@@ -140,7 +140,7 @@ Consuming workflow skills parse this structure to surface observability gaps. On
 **Severity:**
 
 - **High**: gap prevents detecting a production failure - no error rate on a critical path, no SLO on a critical path, an SLO with no burn-rate alerting (no absolute-count alert, for a path below a few hundred events in the shortest long window), no saturation alert on a resource that hard-fails, no absence alert on scheduled or event-driven work, missing trace propagation across any boundary, no business metric on a flow whose failure RED cannot see, a cause-based page with no symptom alert (`replacement`) - or a secret/personal-data value reaching logs or exception messages
-- **Medium**: gap slows diagnosis - a business metric with a dashboard but no alert, a signal off the critical path with no alert or dashboard, a span missing on a hot path, a missing mandatory log field, an error swallowed with no log, every `misuse` signal
+- **Medium**: gap slows diagnosis - a business metric with a dashboard but no alert, a signal with no alert or dashboard that no High item covers, a span missing on a hot path, a missing mandatory log field, an error swallowed with no log, every `misuse` signal
 - **Low**: nice-to-have signal with no current blind spot
 
 In definition mode (designing SLOs or alerting rather than reviewing), emit the same heading and Stack line, then one block per critical path - one user-facing journey end to end (checkout, not each of its hops), with a third-party leg measured inside the journey's SLI rather than given an SLO of its own; one trailing `### Gaps` for all paths follows for signals the design still lacks, `### No Gaps Found` otherwise.

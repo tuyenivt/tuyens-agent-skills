@@ -13,7 +13,7 @@ user-invocable: false
 
 - Called automatically by any skill containing `Use skill: stack-detect`.
 - At the start of any workflow that adapts output to the project's tech stack.
-- Cache the result for the conversation; never re-detect per skill.
+- Cache the result for the conversation; never re-detect per skill - a block the caller passed in is that result.
 
 ## Rules
 
@@ -98,12 +98,12 @@ Evaluate in this order - the first match wins:
    - Monorepo containing both a client marker (`package.json` with React/React Native/Vue/Angular/Svelte, a Flutter `pubspec.yaml`, a Unity project, or an Android application build) and a backend marker (`build.gradle` without an Android plugin, `go.mod`, a backend framework dependency, etc.).
    - Next.js with `pages/api/` or `app/api/` (also under `src/`), or with an ORM detected (Server Components hit the DB directly); an ORM in a backend-only project is not a trigger.
    - Nuxt with `server/`.
-2. `frontend` when a client-side marker exists (frontend framework dependency, meta-framework config, or an Android application build - a bare `package.json` is not one) and no backend marker does. A web app wrapped in a desktop or native shell (Electron, Tauri, Capacitor) stays `frontend`.
+2. `frontend` when a client-side marker exists (frontend framework dependency, meta-framework config, a Flutter `pubspec.yaml`, a Unity project, or an Android application build - a bare `package.json` is not one) and no backend marker does. A web app wrapped in a desktop or native shell (Electron, Tauri, Capacitor) stays `frontend`.
 3. `backend` otherwise (server framework, library, CLI tool, or framework still unknown). Never leave Stack Type unset.
 
 When several fullstack triggers fire, the monorepo rule wins.
 
-For any monorepo with several manifests, set `Language` and `Framework` to the primary stack: the one whose manifest sits at the repo root and names a framework (a bare workspace root manifest does not count); otherwise the backend stack; between two stacks on the same side, the one that declares a framework (a server framework for backends), then the first by directory name. Describe the secondary in `Additional` as `Frontend: <language> (<framework>)` (client) or `Backend: <language> (<framework>)` (server), a `Base (Meta)` framework written `Base, Meta` (`React (Next.js)` -> `Frontend: TypeScript (React, Next.js)`). The scalar fields (`Build tool`, `Database`, `Test framework`, `ORM`) also describe the primary stack; secondary-stack facts worth keeping append to its `Additional` entry (`Frontend: TypeScript (React, Next.js); build tool pnpm; test vitest`). Internal shared packages with no framework of their own are not surfaced. For fullstack from a single meta-framework (Next.js, Nuxt) with no second manifest, keep the meta-framework as `Framework`; there is no secondary entry.
+For any monorepo with several manifests, set `Language` and `Framework` to the primary stack: the one whose manifest sits at the repo root and names a framework (a bare workspace root manifest does not count); otherwise the backend stack; between two stacks on the same side, the one that declares a framework (a server framework for backends), then the first by directory name. Describe the secondary in `Additional` as `Frontend: <language> (<framework>)` (client) or `Backend: <language> (<framework>)` (server), the parenthetical omitted when no framework is detected, a `Base (Meta)` framework written `Base, Meta` (`React (Next.js)` -> `Frontend: TypeScript (React, Next.js)`). The scalar fields (`Build tool`, `Database`, `Test framework`, `ORM`) also describe the primary stack; secondary-stack facts worth keeping append to its `Additional` entry (`Frontend: TypeScript (React, Next.js); build tool pnpm; test vitest`). Internal shared packages with no framework of their own are not surfaced. For fullstack from a single meta-framework (Next.js, Nuxt) with no second manifest, keep the meta-framework as `Framework`; there is no secondary entry.
 
 ## Output Format
 
@@ -128,7 +128,7 @@ Contract:
 - `Source`: a source contributes when at least one output value came from it; a value present identically in both sources counts for both. `context-file` when only the instruction file contributed; `file-detection` when only marker files contributed; `mixed` when both did; `unknown` when neither did (no recognised manifest and no stack section; a `Root marker` line alone does not make marker files a contributor).
 - `ORM` is omitted when neither source declared it; `Additional` is omitted when it has no entry; `Build tool`, `Database`, and `Test framework` are always present, written as `unknown` when undeclared.
 - `unknown` for Language means consumers must fall back to language-agnostic guidance.
-- This block is an input to the consuming skill, never part of the consuming skill's deliverable: a consumer surfaces the stack only through its own `**Stack:**` or `**Engine:**` slot; a consumer with neither emits nothing from it. A `**Stack:**` slot renders `<Language> / <Framework>` verbatim (`Python 3.12 / FastAPI`), `<Language> (no framework detected)` when Framework is `unknown`, `unknown` when Language is; a secondary stack renders its `Additional` entry before the first `;` as `<language> / <framework>`, `Base, Meta` turned back into `Base (Meta)` (`Frontend: TypeScript (React, Next.js); build tool pnpm` -> `TypeScript / React (Next.js)`). An `**Engine:**` slot renders `Database`.
+- This block is an input to the consuming skill, never part of the consuming skill's deliverable: a consumer surfaces the stack only through its own `**Stack:**` or `**Engine:**` slot; a consumer with neither emits nothing from it. A `**Stack:**` slot renders `<Language> / <Framework>` verbatim (`Python 3.12 / FastAPI`), `<Language> (no framework detected)` when Framework is `unknown`, `unknown` when Language is; a secondary stack renders its `Additional` entry before the first `;` as `<language> / <framework>` (`<language> (no framework detected)` when it has no parenthetical, `unknown` when its language is `unknown`), `Base, Meta` turned back into `Base (Meta)` (`Frontend: TypeScript (React, Next.js); build tool pnpm` -> `TypeScript / React (Next.js)`). An `**Engine:**` slot renders `Database`, with the version note or reviewed-file fallback the consumer's own slot defines.
 
 ## Avoid
 

@@ -42,7 +42,7 @@ Prefer higher-tier enforcement. `policy-as-code` is a check that refuses a chang
 
 ### Guardrail Definition
 
-Each row of the Guardrails table carries: a category prefix (`[new]` no rule covers this class, or the replacement of a gate, ADR, or runbook step retired in the same table; `[strengthen]` existing rule too weak; `[automate]` manual rule needs CI enforcement; `[broaden]` rule exists but missed the affected area; `[retire]` rule to remove - superseded by a row in the same table, or obsolete); the Rule (specific, enforceable constraint; on a `[retire]` row, the existing rule being removed, quoted as it stands); Scope (one of `code review`, `CI`, `deployment`, `runtime`, `operations`, `vendor` - where the check runs: an architecture test or lint in a pipeline job is `CI`, a gate evaluated at deploy time is `deployment`, an alert or SLO is `operations`); Enforcement (one value from the tiers table, plus `(automate: ...)` on a checklist or review policy; on a `[retire]` row `remove: <step>`); Failure Class Prevented (the category with the incident sentence or code fact behind it in parentheses, or on a `[retire]` row `superseded by <replacement>`, followed in a pattern review by the incidents it failed on, / `obsolete - <reason>`); Priority.
+Each row of the Guardrails table carries: a category prefix (`[new]` no rule covers this class, or the replacement of a gate, ADR, or runbook step retired in the same table; `[strengthen]` existing rule too weak; `[automate]` manual rule needs an Automated or Structural control; `[broaden]` rule exists but missed the affected area; `[retire]` rule to remove - superseded by a row in the same table, or obsolete); the Rule (specific, enforceable constraint; on a `[retire]` row, the existing rule being removed, quoted as it stands); Scope (one of `code review`, `CI`, `deployment`, `runtime`, `operations`, `vendor` - where the check runs: an architecture test or lint in a pipeline job is `CI`, a gate evaluated at deploy time is `deployment`, an alert or SLO is `operations`); Enforcement (one value from the tiers table, plus `(automate: ...)` on a checklist or review policy; on a `[retire]` row `remove: <step>`); Failure Class Prevented (the category with the incident sentence or code fact behind it in parentheses, or on a `[retire]` row `superseded by <replacement>` / `obsolete - <reason>`; in a pattern review a row whose control failed ends `; failed on <incidents>`); Priority.
 
 Priority assignment: **immediate** - the failure class can recur now with comparable or larger blast radius; **next sprint** - recurrence partially mitigated or blast radius reduced; **quarterly** - hygiene or low blast radius. A `[retire]` row takes its replacement row's priority and takes effect once that replacement is live; an `obsolete` retire is `quarterly`. Priority tracks recurrence risk, not lead time: a contract renegotiation that closes an immediate class is `immediate` with a long lead, and the code-side rows that bound the risk meanwhile sit beside it.
 
@@ -57,7 +57,7 @@ Bad - "be more careful with external service calls": no gate, no check that fail
 Good - an enforceable guardrail row:
 
 ```
-| [new] Every outbound HTTP client type is used only from the adapter package, whose call sites go through the breaker-decorating factory; an architecture test fails the build when any other package imports a client type, or when any class other than that factory calls a client factory or builder or declares a client interface outside the adapter package | CI | architecture test | Cascading failure from external dependency timeout (INC-2104, INC-2291: gateway p99 9s pinned the DB pool) | immediate |
+| [new] Every outbound HTTP client type is used only from the adapter package, whose call sites go through the breaker-decorating factory; an architecture test fails the build when any other package imports a client type, or when any class other than that factory calls the HTTP library's client factory or builder or declares a client interface outside the adapter package | CI | architecture test | Cascading failure from external dependency timeout (INC-2104, INC-2291: gateway p99 9s pinned the DB pool) | immediate |
 ```
 
 ## Output Format
@@ -71,7 +71,7 @@ Consuming workflow skills parse this structure to surface actionable, prioritize
 
 | Rule | Scope | Enforcement | Failure Class Prevented | Priority |
 | ---- | ----- | ----------- | ----------------------- | -------- |
-| {[new] \| [strengthen] \| [automate] \| [broaden] \| [retire]} {specific enforceable constraint; on a [retire] row, the existing rule being removed, quoted} | {code review \| CI \| deployment \| runtime \| operations \| vendor} | {CI gate \| lint rule \| policy-as-code \| architecture test \| framework constraint \| alert \| SLO \| checklist (automate: ...) \| review policy (automate: ...) \| contract term \| remove: <step>} | {failure category (incident sentence or code fact), or `superseded by <replacement>`{; failed on <incidents>} / `obsolete - <reason>` on a retire row} | {immediate \| next sprint \| quarterly} |
+| {[new] \| [strengthen] \| [automate] \| [broaden] \| [retire]} {specific enforceable constraint; on a [retire] row, the existing rule being removed, quoted} | {code review \| CI \| deployment \| runtime \| operations \| vendor} | {CI gate \| lint rule \| policy-as-code \| architecture test \| framework constraint \| alert \| SLO \| checklist (automate: ...) \| review policy (automate: ...) \| contract term \| remove: <step>} | {failure category (incident sentence or code fact), or `superseded by <replacement>` / `obsolete - <reason>` on a retire row}{; failed on <incidents>} | {immediate \| next sprint \| quarterly} |
 
 ### Process Improvements                         {when at least one entry}
 
@@ -87,7 +87,7 @@ Consuming workflow skills parse this structure to surface actionable, prioritize
 ### No Recommendations                           {instead of Guardrails and Process Improvements, when neither has an entry: one sentence}
 ```
 
-`Guardrails That Held` is never omitted: a control that stopped a failure is the only evidence that it earns its cost, and `retire` decisions are otherwise made from friction complaints alone. An incident with no recommendations still produces this section - that is its whole finding.
+`Guardrails That Held` is never omitted: a control that stopped a failure is the only evidence that it earns its cost, and with no recommendations this section is the whole finding.
 
 ## Avoid
 

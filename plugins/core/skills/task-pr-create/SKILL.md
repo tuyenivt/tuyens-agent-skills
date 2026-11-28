@@ -25,7 +25,7 @@ Turns a git diff into a reviewer-ready PR description: title, summary, risk, tes
 | Input                | Required | Source                                          |
 | -------------------- | -------- | ----------------------------------------------- |
 | Git diff / file list | Yes      | `git diff <base>...HEAD`                        |
-| Commit messages      | Yes      | `git log <base>..HEAD --oneline --no-merges`    |
+| Commit messages      | Yes      | `git log <base>..HEAD --no-merges`              |
 | Ticket reference     | No       | Branch name, commit message, or user-supplied   |
 | ADR references       | No       | Commit messages, or a `docs/adr/` or `docs/decisions/` file the diff touches |
 | Related PRs          | No       | Commit messages or user-supplied                |
@@ -77,7 +77,7 @@ If the diff is empty, stop and tell the user. If `git status --porcelain --untra
    Uncommitted work is not described: <n> tracked path(s) with changes, <m> untracked path(s) (an untracked directory counts once). Commit or stash first if it belongs in this PR.
    ```
 
-Extract from above:
+Extract from above, reading commit messages with their bodies (`git log <range> --no-merges --format=%B`, `<range>` being item 2's; `--oneline` prints subjects only):
 
 - **Tickets:** `PROJ-123` and `#123` mentions (a `#<n>` or `owner/repo#<n>` right after `PR ` is a Related PR, not a ticket), and closing directives (`close`, `closes`, `closed`, `fix`, `fixes`, `fixed`, `resolve`, `resolves`, `resolved` - optional colon - before `#<n>` or `owner/repo#<n>`; on GitLab also `closing`, `fixing`, `resolving` and `implement`, `implements`, `implemented`, `implementing`, with `group/project#<n>`; any case on GitHub, while on GitLab every keyword varies only in its first letter - `Closes`, not `CLOSES`; the host is the one `git remote get-url origin` names, and on a host that is neither, only the shared keywords count, first-letter case only), in branch or commits - only a stated directive becomes `Closes`; a bare mention renders `Refs #<n>`
 - **ADRs:** `ADR-`, `docs/adr/`, `docs/decisions/` mentions
@@ -123,7 +123,7 @@ Compose using the Output Format below.
 When the repo ships a PR template - GitHub: a file named `pull_request_template` (any case, `.md` or `.txt`) in the root, `.github/`, or `docs/`, or a `PULL_REQUEST_TEMPLATE/` directory in any of those three places (use its only file, else the one the user names - GitHub selects these only by query parameter); GitLab: `.gitlab/merge_request_templates/Default.md` (any case; else the only file there) - map this description's content into that template's sections and order; a section the template lacks is inserted where its nearest neighbour sits (Risk directly before the house's testing section, Deployment Notes directly after it, Linked Context last); a house What/Why pair takes the Summary's what-bullets and why-bullets respectively, the `Defers` bullet closing the What section (the `Stacked on` line opens whichever section of the pair the template lists first; the `Motivation:` line opens the Why section, after `Stacked on` when both land there), and no content this Output Format requires is dropped. A house checklist keeps its own item wording, still subject to the retain-only-what-the-diff-could-violate rule; add this format's items only where the house has no equivalent. The house template governs headings and their order - including where Risk and the title sit, overriding Output Constraints on order alone; this format governs what each section must contain.
 
 
-Add a **Linked Context** section only if at least one of: ticket reference, ADR reference, related PR, or a requirement or design document the user, branch, or commits name. If none found, omit entirely - no empty placeholders. `Closes <ref>` is for an issue a closing directive names, the reference kept as written (`#<n>`, `owner/repo#<n>`, `group/project#<n>`); it auto-closes only when the PR merges into the default branch, so it is written only when `base_ref` is the default branch - the branch `origin/HEAD` names, or without `origin/HEAD` the only trunk name resolving in the repo (run the Step 2 probe if it has not run); otherwise, or for a bare mention, or when the default branch cannot be determined, write `Refs <ref>`; a tracker key renders as `Ticket: <ID>`, linked `[ID](url)` when a tracker URL is known and bare otherwise.
+Add a **Linked Context** section only if at least one of: ticket reference, ADR reference, related PR, or a requirement or design document the user, branch, or commits name. If none found, omit entirely - no empty placeholders. `Closes <ref>` is for an issue a closing directive names, the reference kept as written (`#<n>`, `owner/repo#<n>`, `group/project#<n>`); it auto-closes only when the PR merges into the default branch, so it is written only when `base_ref` is the default branch - the branch `origin/HEAD` names when `git rev-parse --verify --quiet` confirms it, or without a confirmed one the only trunk name resolving in the repo (run the Step 2 checks that have not run); otherwise, or for a bare mention, or when the default branch cannot be determined, write `Refs <ref>`; a tracker key renders as `Ticket: <ID>`, linked `[ID](url)` when a tracker URL is known and bare otherwise.
 
 ## Output Format
 

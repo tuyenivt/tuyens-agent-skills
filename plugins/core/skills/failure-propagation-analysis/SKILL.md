@@ -58,7 +58,7 @@ Trace the path explicitly across the boundary - the secondary blast radius often
 
 Propagation can be circular and prevent self-healing:
 
-- Pool exhaustion -> liveness probe that needs a connection fails -> the kubelet kills and restarts the container in place (SIGTERM, then SIGKILL after the termination grace period), dropping every in-flight request still unfinished when the process exits - at SIGTERM when the process has no handler and is not PID 1, or its handler exits without draining; at the grace period when its drain outlasts it or, as PID 1 with no handler, it ignores the signal (repeat restarts back off under CrashLoopBackOff) -> the fresh pool exhausts again on the same slow dependency -> the probe fails again
+- Pool exhaustion -> liveness probe that needs a connection fails -> the kubelet kills and restarts the container in place (SIGTERM, then SIGKILL after the termination grace period), dropping every in-flight request still unfinished when the process exits - at SIGTERM when its handler exits without draining, or it has no handler and is a child PID 1 forwards the signal to (tini, dumb-init); at the grace period when its drain outlasts it, when PID 1 is a wrapper that does not forward the signal (a shell that does not `exec`), or, as PID 1 with no handler, it ignores the signal (repeat restarts back off under CrashLoopBackOff) -> the fresh pool exhausts again on the same slow dependency -> the probe fails again
 - Timeout -> client retries -> more load on failing service -> more timeouts
 - Memory pressure -> GC pauses -> request timeouts -> retry storm -> more pressure
 

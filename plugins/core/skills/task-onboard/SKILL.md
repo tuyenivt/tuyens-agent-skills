@@ -236,7 +236,7 @@ From Steps 2-11, produce `## Onboarding Recommendations` - the subsections whose
 
 ## Architecture
 
-**Pattern:** [backend: Layered / Clean/Hexagonal / Modular monolith / Vertical slice / Microservice / Event-driven / None established | frontend: Feature-based / Atomic Design / Route-based / Module-based / Monolith integration / None established - name one per applicable `Stack Type` half]
+**Pattern:** [backend: Layered / Clean/Hexagonal / Modular monolith / Vertical slice / Microservice / Event-driven / None established | frontend: Feature-based / Atomic Design / Route-based / Module-based / Monolith integration / None established - name each that applies, per applicable `Stack Type` half]
 
 **Evidence:** [2-3 paths / naming observations]
 
@@ -288,10 +288,10 @@ From Steps 2-11, produce `## Onboarding Recommendations` - the subsections whose
 
 ### Findings
 
-{Order findings High -> Medium -> Low, then by `Location`. Publish every High; cap Medium and Low together, from every delegate, at the 8 most load-bearing (3 under mode compression; scope focus does not lift the cap), closing the section with the fold line below when anything was folded. Severity: a delegate's `[Must]` ranks High and `[Recommend]` Medium, its label shown beside the tier; a delegate that emits `[Severity: High | Medium | Low]` (complexity-review, ops-observability) keeps that tier and shows no label, nor does a `direct scan` finding, which is High when it risks incorrect behaviour, data loss, or a security hole, or is Step 9's missing bootstrap artifact; Medium when it impairs availability, recovery, or diagnosis; Low otherwise. For each:}
+{Order findings High -> Medium -> Low, then by `Location`. Publish every High; cap Medium and Low together, from every delegate, at the 8 most load-bearing (3 under mode compression; scope focus does not lift the cap), followed by the fold line below when anything was folded. Severity: a delegate's `[Must]` ranks High and `[Recommend]` Medium, its label shown beside the tier; a delegate that emits `[Severity: High | Medium | Low]` (complexity-review, ops-observability) keeps that tier and shows no label, nor does a `direct scan` finding, which is High when it risks incorrect behaviour, data loss, or a security hole, or is Step 9's missing bootstrap artifact; Medium when it impairs availability, recovery, or diagnosis; Low otherwise. For each:}
 
 - **[High | Medium | Low]** [the delegate's label, e.g. `[Must]`, or nothing] - [short label]
-- **Location:** [the delegate's anchor as emitted - `file:line`, a `symbol`, `caller:line -> callee:line`, `cause:line -> symptom:line`, an entry point or layer with other sites in parentheses, or a module or edge; a `Sites:` line's further sites follow in parentheses]  **Signal:** [observed; a guardrail finding appends its `Drift:` value, a complexity finding each Signal group's `Signal:` name and `Measured:` value, in its Refactor Priority order]  **Risk:** [what breaks]  **Source:** [delegate(s) that flagged it, or `direct scan` for a Step 7 finding no delegate produced]
+- **Location:** [the delegate's anchor as emitted - `file:line`, a `symbol`, `caller:line -> callee:line`, `cause:line -> symptom:line`, an entry point or layer with other sites in parentheses, or a module or edge; a `Sites:` line's further sites follow in parentheses]  **Signal:** [observed; a guardrail finding appends its `Drift:` value, a complexity finding each Signal group's `Signal:` name and `Measured:` value, in its Refactor Priority order]  **Risk:** [what breaks]  **Source:** [delegate(s) that flagged it, or `direct scan` for a finding no delegate produced]
 
 [N] further Medium/Low findings folded - [source (count), ... - a delegate name or `direct scan`]   {when anything was folded}
 

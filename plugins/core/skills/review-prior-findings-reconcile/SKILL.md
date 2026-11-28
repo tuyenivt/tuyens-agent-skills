@@ -31,7 +31,7 @@ The consuming workflow passes:
 
 ## Rules
 
-- **Reconciliation is binary per finding: is the specific smell at the cited site still present?** The site is the logical construct the prior line pointed at (the function, the annotation position), not the literal line number - lines shift; a shifted line is noted `now at line <n>`, the cited `file:line` stays verbatim. Yes -> `Still open`. No -> `Addressed`. Cannot tell -> `Needs re-check`. File deleted with no move candidate, or existing only inside the PR, or the row carries no smell -> `Obsolete`; a path whose fate cannot be pinned (several move candidates, never found) -> `Needs re-check`.
+- **Reconciliation is binary per finding: is the specific smell at the cited site still present?** The site is the logical construct the prior line pointed at (the function, the annotation position), not the literal line number - lines shift; a shifted line is noted `now at line <n>`, the cited `file:line` stays verbatim. Yes -> `Still open`. No -> `Addressed`. Cannot tell -> `Needs re-check`. File deleted with no move candidate, or existing only inside the PR, or a `[Praise]` row -> `Obsolete`; a path whose fate cannot be pinned (several move candidates, never found) -> `Needs re-check`.
 - **A fix attempt that does not remove the cited smell is `Still open`**, regardless of whether the file was touched. The commenter may have been addressing another reviewer's feedback or doing unrelated work; only the smell itself decides.
 - **Do not infer causation.** Never link a new finding to a prior one. New smells appear in the workflow's New Findings section with no back-reference.
 - **Parse every row under the prior report's `## High-Impact Findings` heading**, whatever its label. Architecture / Maintainability sections are not - they carry over implicitly via the next round's full Phase E pass on touched files.
@@ -70,9 +70,9 @@ For each prior finding, check `name_status`. It spans the full `base_ref...head_
 | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `untouched`   | Read the file at `head_sha` and run the Step 4 check - the PR does not touch the file, but the base may have moved under it (a rebase after the base absorbed the PR's change, or after a base-side fix). Smell present -> `Still open`, note `file untouched by this PR` when annotated `_(pre-existing)_`. Absent -> `Addressed`, note `reverted to base state` when unannotated, `fixed on the base branch` when annotated. |
 | `impossible`  | `Needs re-check` with note `absent at head but no D row in name_status, inputs inconsistent`. |
-| `pr-internal` | `Obsolete` with note `file existed only inside the PR; a relocated smell is the new-findings pass's to find`. |
+| `pr-internal` | `Obsolete` with note `file existed only inside the PR, a relocated smell is the new-findings pass's to find`. |
 | `ambiguous-move` | `Needs re-check` with the candidate paths in Notes. |
-| `unknown-path` | `Needs re-check` with note `path not found at base or head; verify the cited location`. |
+| `unknown-path` | `Needs re-check` with note `path not found at base or head, verify the cited location`. |
 | `touched`     | Read the file at `head_sha`. Search for the specific smell described in the prior finding. Present -> `Still open`. Absent -> `Addressed`. If the surrounding code restructured enough that presence cannot be determined without speculation -> `Needs re-check`. |
 | `renamed`     | Treat as `touched`; reconcile against the new path. Record original and new path in the row.                                                                                       |
 | `file-gone`   | `Obsolete` with note `file deleted by this PR`.                                                                                                                                                       |

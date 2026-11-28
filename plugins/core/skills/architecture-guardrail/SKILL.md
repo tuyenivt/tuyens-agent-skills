@@ -22,7 +22,7 @@ user-invocable: false
 ## Rules
 
 - Flag only violations that cross an established boundary; ignore style
-- Distinguish intentional refactor from accidental drift - check the commit message and adjacent code; in an audit with no diff, the commit log of the module stands in for the commit message; with no history at all, a divergence no ADR declares has unknown intent and takes the `assumed:` Drift variant; the other Drift selectors under Output Format still apply
+- Distinguish intentional refactor from accidental drift - check the commit message and adjacent code; in an audit with no diff, the commit log of the module stands in for the commit message; with no history at all, a divergence no document declares has unknown intent and takes the `assumed:` Drift variant; the second, third, fifth, and sixth Drift values take precedence over it (Output Format)
 - One structural violation outweighs many cosmetic issues
 - Use the conventions already present in the codebase as the baseline, not a generic ideal. A convention is established when the project's instruction file documents it or, with no documented rule on the point, the majority of sites in the module follow it; a documented rule to the contrary makes the sites that break it violations, not a convention, however many there are
 - When no baseline exists yet (greenfield, first files of a module), the Patterns sections *are* the baseline: flag against universal layering, coupling, and erosion, since the first files set the convention every later one inherits. `Drift:` reads "none observed - establishing the pattern"; a circular dependency or cross-runtime import keeps "n/a - violation independent of convention"
@@ -82,7 +82,7 @@ After `stack-detect`, translate these into the detected ecosystem's vocabulary -
 
 ## Output Format
 
-A violation that is a property of a module or a pair of modules - utils accumulation, a circular dependency, mixed styles - anchors there (`common/utils/ (21 files)`, `orders -> billing -> orders`), not on whichever file happens to be under review. A coupling that runs from a call site to a definition in another file anchors as `caller:line -> callee:line`. The same pattern at several sites, in one file or across files, that one fix resolves (route the calls through the service) is one finding anchored at the first site in path order, then line order, listing the others in the Issue line. Order findings `[Must]` first.
+A violation that is a property of a module or a pair of modules - utils accumulation, a circular dependency, mixed styles - anchors there (`common/utils/ (21 files)`, `orders -> billing -> orders`), not on whichever file happens to be under review. A coupling that runs from a call site to a definition in another file anchors as `caller:line -> callee:line`. The same pattern at several sites, in one file or across files, that one fix resolves (route the calls through the service) is one finding anchored at the first site in path order, then line order, listing the others in the Issue line; the raise-the-convention-once finding (Rules) keeps its module anchor. Order findings `[Must]` first.
 
 ```
 ## Architecture Guardrail Findings
@@ -95,12 +95,12 @@ A violation that is a property of a module or a pair of modules - utils accumula
 
 - Issue: {what boundary or layer was violated}
 - Impact: {coupling or drift consequence}
-- Drift: {how this diverges from the established pattern | "none observed - establishing the pattern" | "n/a - violation independent of convention" | "assumed: <assumption> - author to confirm" | "convention itself is the violation - <n> sites follow it; migration cost: <cost>" | "<stated rationale> (<ADR or commit sha>) - action: record the exception at the site, scope it to <path>, end condition <condition>"}
+- Drift: {how this diverges from the established pattern | "none observed - establishing the pattern" | "n/a - violation independent of convention" | "assumed: <assumption> - author to confirm" | "convention itself is the violation - <n> sites follow it; migration cost: <cost>" | "<stated rationale> (<ADR, commit sha, or the document stating it>) - action: record the exception at the site, scope it to <path>, end condition <condition>"}
 
 ### No Violations Found                         {instead, when none: one sentence stating no violations were detected}
 ```
 
-Drift values: the second when no baseline is visible; the third for a circular dependency or cross-runtime import; the fourth when intent is unclear; the fifth for the raise-the-convention-once finding; the sixth when the divergence is declared (commit message, ADR), and it wins over the second, third, and fifth.
+Drift values: the second when no baseline is visible; the third for a circular dependency or cross-runtime import; the fourth when intent is unclear and none of the second, third, or fifth applies; the fifth for the raise-the-convention-once finding; the sixth when the divergence is declared in writing the review can cite (commit message, ADR, design document, review thread), and it wins over the second, third, and fifth.
 
 The ` - unfamiliar stack, verify against framework docs` suffix is appended to the leading slot, not substituted for it, when the framework was detected but its layer vocabulary (what it calls controllers, services, repositories) is not one the review knows. `unknown` is no detection at all, and universal layering applies. Write `<language> (no framework detected)` when stack-detect reports a known `Language` and `Framework: unknown`. Emit the `monorepo:` suffix when stack-detect's `Additional` carries a secondary stack entry (`Frontend: ...`, `Backend: ...`, not keys such as `Cache:`) or the review finds a second ecosystem's manifest in the one-level-down directories stack-detect checks: the leading slot names the primary, and the list tags every ecosystem judged, primary included, with the directory holding its manifest (`. = Python / FastAPI`, `apps/web = TypeScript / React (Next.js)`). A secondary's value is stack-detect's entry up to its first `;`, rewritten as `<language> / <framework>` (`Frontend: TypeScript (React, Next.js); build tool pnpm` -> `TypeScript / React (Next.js)`); an ecosystem found only by its own manifest is written from that manifest's dependencies, `<language> (no framework detected)` when they name no framework. A finding's path says which vocabulary applied.
 
@@ -112,7 +112,7 @@ Intent:
 
 A finding matching patterns in multiple sections takes the highest intent (Must > Recommend).
 
-Stated intent (commit message, ADR) downgrades only the `Drift:` line, never the violation: an intentional layer violation newly introduced by the code under review is still [Must], and its Drift line carries the action, since the code itself may be correct as written - make the exception explicit and bounded, not undone; a raise-the-convention-once finding stays [Recommend] with the declared Drift variant.
+Stated intent (any source the sixth Drift value accepts) downgrades only the `Drift:` line, never the violation: an intentional layer violation newly introduced by the code under review is still [Must], and its Drift line carries the action, since the code itself may be correct as written - make the exception explicit and bounded, not undone; a raise-the-convention-once finding stays [Recommend] with the declared Drift variant.
 
 Exactly one of `### Violations` and `### No Violations Found` is emitted - consuming skills use the presence of one of them to confirm the check ran.
 

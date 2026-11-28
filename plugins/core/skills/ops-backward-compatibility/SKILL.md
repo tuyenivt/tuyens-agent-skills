@@ -81,7 +81,7 @@ Good - the same rename's Breaking Changes block, under `**Stack:** Java 21 / Spr
 ```
 **Shared library: rename OrderDTO.total -> OrderDTO.totalAmount**
 - Consumers affected: CustomerPortal, ReportingService, MobileAPI (dependents of orderflow-common by registry search; MobileAPI pins `[2,3)`, verify before publishing 3.0); field-level usage unknown - verify before deploy
-- Transition window: until CustomerPortal, ReportingService, and MobileAPI each confirm they read totalAmount; review date six weeks after the provider deploy
+- Transition window: until CustomerPortal, ReportingService, and MobileAPI each confirm they read totalAmount; review date six weeks after the provider deploy (assumed)
 - Migration plan: 1. add totalAmount, keep total (dual-write) - deploy provider; 2. migrate consumers to read totalAmount; 3. stop populating total - verify no reads; 4. remove total next release cycle
 - Dual-write needed: Yes
 - Dual-read needed: No

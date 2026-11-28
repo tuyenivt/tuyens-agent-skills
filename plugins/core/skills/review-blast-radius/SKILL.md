@@ -38,7 +38,7 @@ user-invocable: false
 
 **Data Scope** - what happens to data if the change has a bug. Includes wrong values that downstream consumers persist (e.g., a contract change misread by a consumer that stores the result); such values count as recoverable only when the rollback path reaches the consumer's store (a replay it re-applies idempotently, or a backfill from surviving source data), otherwise Wide.
 - Narrow: read-only or isolated writes, easily corrected
-- Moderate: writes to shared state that a rollback path recovers, in full or within a window (soft delete, audit trail, message replay, deterministic backfill from surviving source data); a backup or PITR is a mitigation (see Mitigations), not a base-level rollback path
+- Moderate: writes to shared state that a rollback path recovers, in full or within a window (soft delete, message replay, deterministic backfill from surviving source data such as an audit trail); a backup or PITR is a mitigation (see Mitigations), not a base-level rollback path
 - Wide: irreversible writes or corruption with no rollback path
 
 **User Scope** - how many users or systems are affected. Breadth, not severity: a trivially wrong but universally visible change is still Wide. Internal systems consuming the changed surface count as users.
