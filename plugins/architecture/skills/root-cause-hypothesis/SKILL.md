@@ -49,8 +49,6 @@ Evidence tiers map onto the modifiers: direct evidence (stack traces, metric tim
 3. While the rounded sum exceeds 95, take 5 off the smallest hypothesis above 0 not yet reduced in this step (ties on the rounded value: the one ranked lower by raw score, then by the tie rule above) - when it belongs to a raw-tied group the tie rule leaves in arbitrary order, take 5 off every unreduced member of that group in the same pass - and repeat; each pass lowers the sum, so this ends.
 4. Move any hypothesis now under 10 into Remaining, naming it in one clause with its raw score, so a reader can see it was scored rather than skipped; the top-ranked one is never moved, whatever its value. Remaining is `100 - (sum of the reported hypotheses)`, never under 5. With no scored candidate at all, emit only `Remaining (100%)` with its unscored clauses and evidence items, and no hypothesis block.
 
-A reported 90 or 95 occurs only when the primary is the sole scored hypothesis (`S <= 95`); with `S > 95` the primary is scaled like every rival and reports at most 80. Reported numbers follow the raw order but not the raw ratios: rounding and the 10% floor compress a crowded field, which is why unscored candidates stay out of `S`.
-
 ### Remaining Bucket
 
 Remaining = probability mass not carried by a reported hypothesis: causes not yet considered, rounding slack, any scored candidate that normalization step 4 moved here, and every unscored candidate. Always present, minimum 5%. List the 2-3 missing evidence items that would enable better hypotheses, and where to get them, whenever Remaining exceeds 40% or every raw score is under 40.
@@ -59,7 +57,7 @@ Consider every mechanism anyone has actually argued for, plus any the evidence p
 
 ### When Evidence Is Thin
 
-Applies when every RAW score is under 40 - the raw score, not the normalized confidence, since normalization can push a well-evidenced hypothesis down for reasons unrelated to its evidence. Propose a causal mechanism, not just the correlation. Consider multiple causal directions: A->B, B->A, or C->both. The Verification field still names the single most discriminating action; the 2-3 evidence items that would raise confidence go under Remaining, which lists them in this case regardless of its own value.
+Applies when every RAW score is under 40 - the raw score, not the normalized confidence, since normalization can push a well-evidenced hypothesis down for reasons unrelated to its evidence. Propose a causal mechanism, not just the correlation. Consider multiple causal directions: A->B, B->A, or C->both - each is a candidate, scored or named unscored in Remaining like any other. The Verification field still names the single most discriminating action; the 2-3 evidence items that would raise confidence go under Remaining, which lists them in this case regardless of its own value.
 
 ## Output
 
@@ -90,7 +88,7 @@ Secondary Hypothesis ({confidence}% confidence, raw {raw}{; order arbitrary - ti
 
 {repeat the block, header included, as `Third Hypothesis`, `Fourth Hypothesis`, ... for every further hypothesis surviving normalization at 10% or more}
 
-Remaining ({remaining}%): {unexplained}{, plus <candidate> (raw <score> | unscored - no signal on its own claim) - <why it was not reported>, one clause per dropped or unscored candidate}
+Remaining ({remaining}%): causes not yet considered{, plus <candidate> (raw <score> | unscored - no signal on its own claim) - <why it was not reported>, one clause per dropped or unscored candidate}
 
 {2-3 evidence items that would raise confidence, with where to get them}
 ```

@@ -84,8 +84,8 @@ Paste prompt (no transport): From Sentry issue 6630114, paste: message, top stac
 ### metric_series
 Source: unavailable
 Tool: datadog
-Filters: service:orders-api
 Window: 2026-09-03T13:31:00Z to 2026-09-03T14:31:00Z
+Filters: service:orders-api
 Needs: metric name
 
 Question: which metric should I pull for orders-api error rate? The dashboard URL aggregates many tiles, so I cannot pick one from it.

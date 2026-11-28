@@ -9,7 +9,7 @@ metadata:
 user-invocable: true
 ---
 
-> **Behavioral directive:** Load `Use skill: behavioral-principles` before executing this workflow. These rules govern every step that follows. Then load `Use skill: stack-detect` - it grounds merge feasibility, target-stack evaluation, and interoperability, and for Shape = Schema it identifies the database engine the Section 3d atomics declare as their input. Engine version and migration tool come from stack-detect's `Database` value or an `Additional` line when declared, else the repository's migration layout, else Section 1's current-state capture. If a delegated skill is unavailable (standalone use), apply the section's inline instructions on judgment and say so in the output. When no codebase is accessible, stack-detect runs on the facts stated in the request or plan under review (recorded on the output's Assumptions line; in Review Mode, among Review Context's reviewer assumptions), architecture-guardrail is skipped with a one-line note since it judges code, and claims needing code verification become discovery tasks under Knowledge gaps (in Review Mode, Evidence questions for the author). Delegated skills supply analysis method, not structure: this skill's Output template is the only output contract - absorb their findings into its fields and never emit their own Output blocks.
+> **Behavioral directive:** Load `Use skill: behavioral-principles` before executing this workflow. These rules govern every step that follows. Then load `Use skill: stack-detect` - it grounds merge feasibility, target-stack evaluation, and interoperability, and for Shape = Schema it identifies the database engine the Section 3d atomics declare as their input. Engine version comes from stack-detect's `Database` value, an `Additional` line, or a reviewed migration or compose image tag, else Section 1's current-state capture; the migration tool from the `Database` value or an `Additional` line, else the repository's migration layout. If a delegated skill is unavailable (standalone use), apply the section's inline instructions on judgment and say so in the output. When no codebase is accessible, stack-detect runs on the facts stated in the request or plan under review (recorded on the output's Assumptions line; in Review Mode, among Review Context's reviewer assumptions), architecture-guardrail is skipped with a one-line note since it judges code, and claims needing code verification become discovery tasks under Knowledge gaps (in Review Mode, Evidence questions for the author). Delegated skills supply analysis method, not structure: this skill's Output template is the only output contract - absorb their findings into its fields and never emit their own Output blocks.
 
 # Architecture Migration -- Staff Edition
 
@@ -261,7 +261,7 @@ Per high-risk scenario: blast radius (Narrow / Moderate / Wide / Critical), miti
 
 ### 7. Verification and Governance
 
-Use skill: `ops-observability` for monitoring patterns. Governance is settled here, not delegated: name the review gate each phase must clear, who signs it off, and the artifact that records it, in the Decision Gates slot. `ops-engineering-governance` is not loaded - like `ops-failure-classification` it is postmortem-scoped and requires an incident to report against.
+Use skill: `ops-observability` for monitoring patterns. Governance is settled here, not delegated: name the review gate each phase must clear, who signs it off, and the artifact that records it, in the Decision Gates slot. `ops-engineering-governance` is not loaded - its output is guardrails and process changes keyed to failure classes, not per-phase decision gates.
 
 A migration dashboard tracks per phase: comparison metrics between old and new paths (latency, error rate, data divergence), traces spanning both, automated reconciliation for data drift, and measurable per-phase success criteria.
 
@@ -396,7 +396,7 @@ Cross-boundary events:
 
 ## 3. {Decomposition | Consolidation | Modernization | Schema Change}
 
-<!-- Decompose: target service inventory (service, responsibility, data owned, owning
+<!-- Decompose: target-shape decision (chosen end state, candidates rejected and why, or the supplied target validated with concerns) + target service inventory (service, responsibility, data owned, owning
      team, communication, consistency) + cadence-gate result + extraction order + the
      communication-model decision (chosen, alternatives, reason, trade-off, reversibility,
      review trigger, risk) + interoperability when the target stack differs.
@@ -454,7 +454,7 @@ Duration:
 <!-- Schema phases are backend-db-migration's Expand / Migrate / Promote / Contract (Apply for
      a single-phase change), Promote widened here to hold the read flip as well as the post-backfill
      DDL - validate, set default, SET NOT NULL - and omitted only when neither remains; each with a step table:
-     | Step | Action | Pre-condition | Lock Risk (grade None - DML only / Low / High / Very High, type, duration, timeout and retry) | Rollback | Validation |
+     | Step | Action | Pre-condition | Lock Risk (grade None - DML only (`backend-db-migration`'s `Low - DML only`) / Low / High / Very High, type, duration, timeout and retry) | Rollback | Validation |
      A compound change runs one cycle per sub-change in dependency order, each cycle's
      phases numbered separately; combine cycles only when steps share a deploy or lock
      window. Insert additional deploy phases and renumber as needed; a purely additive
@@ -542,7 +542,7 @@ Cleanup Plan:
 - [ ] Every phase has a rollback path and a concrete verification gating the next; backup-restore phases flagged
 - [ ] Consumer migration or multi-service deploy ordering addressed
 - [ ] Shape-appropriate risks carry blast radius and mitigation
-- [ ] Verification signals and per-phase success criteria named; cleanup planned
+- [ ] Verification signals and per-phase success criteria named; decision gates carry gate, approver by role and recording artifact; rollback triggers named; cleanup planned
 - [ ] If depth = deep: dependency deep-dive and failure simulation present
 
 ## Avoid

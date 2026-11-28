@@ -67,7 +67,7 @@ Escalating ends this investigation. Fill Request Type, Affected Scope, Blast Rad
 
 ### Step 4 - Verify Expected Behavior
 
-Before concluding "bug", read the code and confirm what the system is *designed* to do. With no repository access at all, the intended behaviour comes from whatever states it - the ticket, a runbook, a design doc - and the Expected line names which source stood in for the code, since a Bug verdict resting on a description rather than a code path is weaker than one resting on the path itself. When the path is unfamiliar, trace it end to end - entry point -> handler -> service -> persistence - and note any framework-implicit behavior that could explain the symptom on its own (transactions and their boundaries, ORM callbacks/signals, async or scheduled execution, retries, caching, default serialization). Check feature flags, config values, A/B assignments, and recent deploys (inaccessible systems: see Rules).
+Before concluding "bug", read the code and confirm what the system is *designed* to do. With no repository access at all, the intended behaviour comes from whatever states it - the ticket, a runbook, a design doc - and the Expected line names which source stood in for the code, since a Bug verdict resting on a description rather than a code path is weaker than one resting on the path itself. When the path is unfamiliar, trace it end to end - entry point -> handler -> service -> persistence - and note any framework-implicit behavior that could explain the symptom on its own (transactions and their boundaries, ORM callbacks/signals, async or scheduled execution, retries, caching, default serialization). A cited change the checkout does not contain means the tree is not the deployed revision: say so in the Expected line's source and carry the unverified reading into Remaining Uncertainty. Check feature flags, config values, A/B assignments, and recent deploys (inaccessible systems: see Rules).
 
 For Alert requests, "expected behavior" means the monitor's intent: compare threshold, evaluation window, and recovery threshold against the observed metric pattern, and check whether the triggering pattern is scheduled or known load.
 
@@ -77,7 +77,7 @@ Use skill: `ops-observability-fetch` for any row whose evidence lives in an APM/
 
 Synthesize what comes back into the `Evidence` bullets with its source named; do not paste raw blocks. A block that comes back needing a parameter is answerable - supply it and refetch; a block with no transport, or whose call errored, makes its check `Not run`; an empty result from a working transport is evidence of absence, not `Not run`.
 
-Where a row names `log-analysis`, hand it the failure window or a held log/trace/issue URL (its required inputs), plus the affected service, which it needs to fetch a `log_window`, and any request ID; fold what it returns into this report: its Key Evidence and Healthy vs Unhealthy deltas into `Evidence`, its trigger, amplifier and causal chain into `Root Finding`, its Log Gaps into `Remaining Uncertainty`.
+Where a row names `log-analysis`, hand it the failure window or a held log/trace/issue URL (its required inputs), plus the affected service and, when only a URL is held, Step 3's Time Window, which it needs to fetch a `log_window`, and any request ID; fold what it returns into this report: its Key Evidence and Healthy vs Unhealthy deltas into `Evidence`, its trigger, amplifier and causal chain into `Root Finding`, its Log Gaps into `Remaining Uncertainty`.
 
 Some evidence these rows call for lives outside all seven capabilities - DB state, role and entitlement records, flag assignments, migration history. Read those from the systems that hold them, or mark the check `Not run` per the Rules.
 
@@ -111,7 +111,7 @@ Where wrong data and a code defect coexist - a stale cache caused by a missing i
 
 ## Output
 
-`Affected Scope` states what you know after the probe and stays consistent with the probe line: an unrun probe cannot yield a confirmed scope, and `None (alert only)` rests on the ticket or monitor stating there is no user-facing impact, not on the probe. A scope the report itself establishes, with the rest unbounded, reads `At least <known scope>, potentially ... more`; a report that establishes users are affected but names and counts none reads `Users affected, count unknown`; `Unknown` is for a report that establishes neither. The probe line reads `Partially run - <which half>` whenever either half (the Step 3 impact-set query: other entities, other runs and downstream consumers, or peer hosts and jobs; or the code-path error check) could not run, whatever the other half found, and `Confirmed N others affected` only when the impact-set half counted them - a ticket cross-reference counts as that half run. Recommended Action holds 1-3 actions: a `False positive / known-condition alert` verdict includes the tune-vs-fix decision as one, and a probe that could not be run contributes its recommended query - under Escalated, appended to the single hand-off action.
+`Affected Scope` states what you know after the probe and stays consistent with the probe line: an unrun probe cannot yield a confirmed scope, and `None (alert only)` rests on the ticket or monitor stating there is no user-facing impact, not on the probe. A scope the report itself establishes, with the rest unbounded because the probe did not bound it, reads `At least <known scope>, potentially ... more`; a report that establishes users are affected but names and counts none reads `Users affected, count unknown`; `Unknown` is for a report that establishes neither. The probe line reads `Partially run - <which half>` whenever either half (the Step 3 impact-set query: other entities, other runs and downstream consumers, or peer hosts and jobs; or the code-path error check) could not run, whatever the other half found, and `Confirmed N others affected` only when the impact-set half counted them - a ticket cross-reference counts as that half run. Recommended Action holds 1-3 actions: a `False positive / known-condition alert` verdict includes the tune-vs-fix decision as one, and a probe that could not be run contributes its recommended query - under Escalated, appended to the single hand-off action.
 
 ```markdown
 ## Investigation: {one-line description}
@@ -122,12 +122,12 @@ Affected Scope: {Single entity | N entities | Single user | N users | Users affe
 
 Blast Radius Probe: {Confirmed isolated | Confirmed N others affected | Potentially affects N others | Partially run - <which half> | Not run | N/A - no entity, peer group, prior run or downstream consumer} - {query/source used, or the one recommended}
 
-Escalation: {Not met | Not met - <criterion> not run | Escalated - <criterion met>; handoff: <symptom>, <scope>, **Stack:** <Language> / <Framework>, <error or stack trace, or Sentry/Datadog/monitor URL held | none held - capture <what> first>}
+Escalation: {Not met | Not met - <criterion> not run | Escalated - <criterion met>; handoff: <symptom>, <scope>, **Stack:** <as stack-detect's Stack slot renders it>, <error or stack trace, or Sentry/Datadog/monitor URL held | none held - capture <what> first>}
 
 Time Window: {first occurrence | first to latest occurrence{, recurring <cadence>}{, continuing} | unknown - <what would establish it>}
 
 ### Expected vs Actual
-- Expected: {what should happen; for alerts, the monitor's intent} - source: {code path <file:line> | monitor definition | <ticket | runbook | design doc> (no code access)}
+- Expected: {what should happen; for alerts, the monitor's intent} - source: {code path <file:line>{, checkout differs from deployed - <what>} | monitor definition | <ticket | runbook | design doc> (no code access)}
 - Actual: {what is happening - may be correct behavior with a miscalibrated monitor}
 - Verdict: {Bug | Working as designed | Config | Data | Permission | False positive / known-condition alert | Insufficient evidence | Escalated - see incident-root-cause}
 

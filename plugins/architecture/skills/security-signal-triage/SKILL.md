@@ -27,7 +27,7 @@ Required: a signal URL, ID, or pasted signal, or for a suspicious access pattern
 
 - Confirm before any rung above 1: scanner noise - sweeps answered 404 or blocked - is the common case, and a revoke or disable on noise is harm this skill caused
 - The signal is read-only: never archive, mute, re-rate, or assign it. A tuning - a detection-rule threshold, a suppression, or an AAP passlist entry (formerly exclusion filter) - is named as an action only on a scanner-noise verdict, and never loosens a rule that matched a real payload, blocked or in monitoring mode
-- Every rung emitted names the owner of its lever from the Step 4 ladder and an ETA in minutes; a lever the code path shows broken is named as broken in the item; only rungs whose When holds are emitted
+- Every rung emitted names the owner of its lever from the Step 4 ladder and an ETA in minutes; a lever the code path shows broken is named as broken in the item, or as an Evidence bullet when its rung is not emitted; only rungs whose When holds are emitted
 - Preserve before a session or token purge (rung 3): it deletes the rows that show what the actor held - snapshot them, and export the actor's log window by IP and by touched account from 60 min before first seen; rotation and disable delete nothing
 - Escalation floor, stated so nothing below it is argued case by case: succeeded access to a revenue or auth path, any data read or export by the actor, a valid credential in the actor's hands, code execution or SSRF reaching an internal host, or an Exploit Prevention detection (a rule naming exploitation), blocked or not, escalates to the security owner now; other blocked attempts and scanner noise never do
 - A check that only an unreachable system would answer is `Not run`, never skipped silently; a row the signal type cannot have (auth on an unauthenticated sweep, qualification on a non-AAP signal) is `n/a`
@@ -36,7 +36,7 @@ Required: a signal URL, ID, or pasted signal, or for a suspicious access pattern
 
 ### Step 1 - Evidence
 
-Use skill: `ops-observability-fetch`: `security_signal` per signal URL or ID; `log_window` for the actor from 60 min before the signal's first event to now, on the targeted service and on the service that authenticates its callers; `trace` when a trace ID is held; `deploy_event` for the targeted service when the endpoint is new or recently changed, since a fresh route is the usual hole. A paste that carries statuses, auth outcomes, or an executed statement is that evidence (`Source: user-paste`), not `Not run`. Synthesize into the Evidence bullets with sources named.
+Use skill: `ops-observability-fetch`: `security_signal` per signal URL or ID; `log_window` for the actor from 60 min before the signal's first event to now, on the targeted service and on the service that authenticates its callers; `trace` when a trace ID is held; `deploy_event` for the targeted service over the 7 days before the first event when the endpoint is new or recently changed, since a fresh route is the usual hole. A paste that carries statuses, auth outcomes, or an executed statement is that evidence (`Source: user-paste`), not `Not run`. Synthesize into the Evidence bullets with sources named.
 
 ### Step 2 - Effect
 
@@ -46,7 +46,7 @@ Use skill: `ops-observability-fetch`: `security_signal` per signal URL or ID; `l
 | --------------------- | -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Qualification and rule | `Qualification: harmful`, or a `Rule` naming exploitation, on a request not marked blocked                                 | `Qualification: safe`                                                                                                                             |
 | Blocking and status   | -                                                                                                                          | every request either marked blocked (`Outcome: blocked`; AAP's block response is configurable, so the mark decides, not the status) or answered 401 or 403 by the auth layer, 302 to login, 404 on a nonexistent path, or 429 |
-| Auth outcome          | a login success for the actor's IP or token after a burst of failures                                                      | failures only                                                                                                                                     |
+| Auth outcome          | a login success for the actor's IP or token after a burst of failures                                                      | failures only, in a source that also records successes                                                                                            |
 | Payload reach         | the payload in an executed statement or outbound URL (a log line, a pasted statement), or data the payload asked for in the response, or another account's data returned to the actor | -                                                                                                                                                 |
 
 `yes` on any effect row. `no` when no row shows effect and one anchor that fits the attack holds: every request blocked or rejected (Blocking row), failures only on a login attack (Auth row), or `Qualification: safe` (AAP rated every trace None successful). `unknown` otherwise - a `-` cell or an unknown qualification never blocks `no`. A blocked Exploit Prevention hit shows no effect but proves the route vulnerable: it is the hole in Step 3 and an escalation trigger. An edge WAF block leaves no trace on the targeted service (the AWS WAF integration surfaces it under service `aws.waf`).
@@ -63,7 +63,7 @@ Good: SQL injection signal from 203.0.113.9; every request marked blocked, one-p
 
 - Source actor: IP, user, or token from the signal and logs; ASN or geography when the signal or paste gives it
 - Targets: endpoints and hosts from the signal; the handler behind each route and the tables or data classes it reads or writes, from the code path when the repo is readable; a route the code path or an Exploit Prevention hit shows exploitable is the hole, named whether or not the actor reached it
-- Accounts: every account the actor authenticated to or read, from the auth and access logs in the window; "none" when no auth succeeded
+- Accounts: every account the actor authenticated to or read, from the auth and access logs in the window; "none" when no auth succeeded and no account's data was returned
 - Data: what those accounts and handlers expose - the data class, not a row count, unless the logs give one
 - Time window: first to last event across the signal and logs; `continuing` when the latest event - the actor's, or the signal's pattern on the targeted endpoint when the actor is unknown - falls in the last 5 minutes of the latest window held (that window's end, not the current time, is the reference) - an activity flag, independent of the verdict, and what Step 4 means by attempts still arriving (with Time window `unknown`, they count as arriving)
 
@@ -87,7 +87,7 @@ Ordered by blast radius on legitimate users; take the lowest rung that stops the
 | 4    | Rotate the secrets the actor could have read                                                                                                                                                   | application, plus the secret's owner | a config, key, or credential among the exposed data                                                                                     |
 | 5    | Disable the targeted route or feature, or the touched accounts                                                                                                                                 | application or product               | a hole usable by any caller who can reach the route, authenticated users included, or abuse rungs 1-3 did not stop; the fix itself is the owning engineer's |
 
-On `Attempted - blocked` and scanner noise no rung above 1 is emitted, and Containment records what already stops the attempt: `existing block holds` when the Blocking row anchors `no` and at least one request was marked blocked, otherwise `no effect - <why>` (a rejection or safe handling), ` - nothing further` appended when the record is the only Containment item. Rung 1 sits beside that record on `Attempted - blocked` while attempts still arrive; noise adds the tuning item (notification-side, the block untouched) with its owner. `Insufficient evidence` with nothing arriving records `nothing further - <what would settle it>`.
+On `Attempted - blocked` and scanner noise no rung above 1 is emitted, and Containment records what already stops the attempt: `existing block holds` when the Blocking row anchors `no` and at least one request was marked blocked, otherwise `no effect - <why>` (a rejection or safe handling), ` - nothing further` appended when the record is the only Containment item. Rung 1 sits beside that record on `Attempted - blocked` while attempts still arrive; noise adds the tuning item (leaving any block in place) with its owner. `Insufficient evidence` with nothing arriving records `nothing further - <what would settle it>`.
 
 ### Step 5 - Escalation
 
@@ -113,7 +113,7 @@ Time window: {first to last event{, continuing} | unknown - <what would establis
 - {each check that could not be run: "Not run - <what was inaccessible>"; a row the signal type cannot have: "n/a - <row>"}
 
 ### Containment
-- [ ] {lever{ (broken: <why> - use <alternative>)} - owner - ETA in minutes | existing block holds{ - nothing further} | no effect - <why>{ - nothing further} | nothing further - <what would settle it> | tune: <threshold, suppression, or passlist entry> - <owner>}
+- [ ] {lever{ (broken: <what fails> - use <alternative, or "none found">)} - owner - ETA in minutes | existing block holds{ - nothing further} | no effect - <why>{ - nothing further} | nothing further - <what would settle it> | tune: <threshold, suppression, or passlist entry> - <owner>}
 
 ### Evidence Preserved
 - [ ] {capture to perform before rung 3 - session or token rows snapshotted, actor log window exported by IP and by account | nothing to preserve - rung 3 not recommended}

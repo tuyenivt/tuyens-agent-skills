@@ -61,7 +61,7 @@ Use skill: `ops-failure-classification` to name the primary failure class; carry
 
 Use skill: `review-blast-radius` to score the dimensions and classify: Narrow | Moderate | Wide | Critical. It is written for prospective change impact, so read its dimensions against realized impact: "what the change would break" becomes "what this incident is breaking". Carry its overall line as written - contract-break parenthetical and two-state form included - appending ` (unverified)` after each level (both levels in the two-state form) when any dimension line it emits carries that marker; carry its Reversibility value as written, two-state form included, with the rationale's `(unverified)` on the value; and its `Mitigation:` line as written, every tagged item with the leading tag first - while that leading tag is `required:`, list the required action as a containment action, replacing the lowest-ranked when three are already listed, and read the level as the unmitigated one. Its per-dimension lines are not reproduced. Blast radius does not revise Severity - the two answer different questions.
 
-Use skill: `failure-propagation-analysis` when two or more components are involved - directly (service calling service) or via a shared resource (DB, queue, cache). A single service exhausting its own pool with no external participant does not qualify; that same pool starving because a slow downstream dependency holds connections does. Carry its path hop by hop, its shared-resource list and its loop-breaker into the Propagation line.
+Use skill: `failure-propagation-analysis` when two or more components are involved - directly (service calling service) or via a shared resource (DB, queue, cache). A single service exhausting its own pool, or locking against itself in its own database, with no external participant does not qualify; that same pool starving because a slow downstream dependency holds connections does. Carry its path hop by hop, its shared-resource list and its loop-breaker into the Propagation line.
 
 Also assess and record on the Contention and Contract Impact line: shared resource contention (DB, cache, queue, pools), API contract impact, data corruption risk.
 
@@ -113,7 +113,7 @@ Affected Services:
 
 - {service}{ (external)}: {degraded (N%) | down | healthy}{ (in window: <state>)}
 
-Propagation: {origin -> <channel>: <component> -> <channel>: <component> ..., one channel per hop with its (unverified) or (response action) marker; fan-out and configuration-decided branches as "; branch <Na>: ..." segments keeping "(branch Nb only)"; a cycle as "-> loops to <component>"; the shared resources on the path with their size and markers; the loop-breaker when a cycle was found}
+Propagation: {origin -> <channel>: <component> -> <channel>: <component> ..., one channel per hop with its (unverified) and (response action) markers; fan-out and configuration-decided branches as "; branch <Na>: ..." segments keeping "(branch Nb only)"; a cycle as "-> loops to <component>"; the shared resources on the path with their size and markers; the loop-breaker when a cycle was found}
 
 Contention and Contract Impact: {shared resources under contention, API contract impact, data corruption risk; "none identified" when clear}
 
@@ -123,7 +123,7 @@ Evidence Transport: {mcp | user-paste | unavailable | mixed} - {which capabiliti
 
 - [ ] {state capture before any restart or redeploy - pool counters, thread and heap state, in-flight counts}
 - [ ] {action} (ETA {N} min, {expected impact}){; then <verification or retry>}{; rollback safe | ; rollback unsafe - <reason> | ; rollback unknown - verify <what> first}{; rungs <list> ruled out - <reason>}
-- [ ] {action} (ETA {N} min, {expected impact}){; then <verification or retry>}
+- [ ] {action} (ETA {N} min, {expected impact}){; then <verification or retry>}{; rollback safe | ; rollback unsafe - <reason> | ; rollback unknown - verify <what> first}
 - [ ] {data repair}
 
 ## Root Cause Hypothesis
@@ -145,7 +145,7 @@ Evidence Transport: {mcp | user-paste | unavailable | mixed} - {which capabiliti
 | ------ | ----------------------- | --- | ---------------------- |
 ```
 
-Evidence Needed and the hypothesis block's Remaining together name 3-5 items whenever metrics, deploy data or scope was missing. The hypothesis block is reproduced verbatim, so add here only the items its Remaining does not name. Prevention Notes holds 1-3 startable-now items; full prevention belongs in the postmortem.
+Evidence Needed and the hypothesis block's Remaining together name 3-5 items whenever metrics, deploy data or scope was missing. The hypothesis block is reproduced verbatim, so its Remaining keeps the items `root-cause-hypothesis` listed there - none when its own trigger did not fire - and Evidence Needed carries the rest. Prevention Notes holds 1-3 startable-now items; full prevention belongs in the postmortem.
 
 ## Self-Check
 

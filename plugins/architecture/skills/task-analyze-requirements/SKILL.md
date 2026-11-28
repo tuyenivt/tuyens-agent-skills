@@ -51,7 +51,7 @@ Collect the entities, states, actors and roles, flows, invariants, and contracts
 
 ### Step 4 - Register and analyze
 
-Use skill: `requirements-analysis` to register every requirement, then run its ambiguity, conflict, completeness, and feasibility patterns against the Step 3 list. When the requirements state or imply a latency, volume, availability, or retention figure, Use skill: `nfr-specification` for the conflicts and infeasible targets among those figures only. Each becomes a Conflict or Infeasible finding citing the row the figure constrains; `nfr-specification`'s output block is not emitted, because design Section 1 owns it.
+Use skill: `requirements-analysis` to register every requirement, then run its ambiguity, conflict, completeness, and feasibility patterns against the Step 3 list. When the requirements state or imply a latency, volume, availability, or retention figure, Use skill: `nfr-specification` for the conflicts and infeasible targets among those figures only. Each becomes a Conflict or Infeasible finding citing each row the figures constrain; a stated figure that constrains no registered row is registered as its own row (Source its section or line) so the finding has an R-ID to cite; `nfr-specification`'s output block is not emitted, because design Section 1 owns it. Check each row against the supplied Constraints as one more conflict source; each finding a constraint bears on is listed on the header's Constraints line after the supplied text.
 
 With a prior analysis, carry its IDs and apply `requirements-analysis`'s re-run rules; name each row the revision drops, and each Implied row the requester declined, on the header's Source line.
 
@@ -83,7 +83,7 @@ The verdict is **Not ready** when any Blocking finding is open, **Ready with def
 
 - **Readiness:** {Ready | Ready with defaults | Not ready} - {the open Blocking Q-IDs | the count of open Defaulted findings | no Blocking or Defaulted finding is open}
 - **Source:** <path | pasted>{ - revision of <prior analysis path | pasted prior analysis>}{; dropped: R<n>, ...}{; declined: R<n>, ...}
-- **Current system:** {codebase read | task-onboard report | description | none - every system fact assumed}
+- **Current system:** {<each source read, strongest first, joined by " + ": codebase read | task-onboard report | description> | none - every system fact assumed}
 - **Constraints:** {<as supplied>{ - bears on Q<n>, ...} | none stated}
 - **Stack:** {<language> / <framework> | <language> (no framework detected) | <stack> (prompt-stated) | unknown}
 - **Blast radius:** {<review-blast-radius's Blast Radius value as printed, any parenthetical included, label dropped> - <the impacted surface in one clause> | n/a - no row has system impact beyond none or UI only}
@@ -114,9 +114,9 @@ Applied internally, never emitted in the deliverable.
 - [ ] Step 1: behavioral-principles loaded
 - [ ] **Step 2:** stack-detect loaded; a request-stated stack honored when detection is `unknown`
 - [ ] **Step 3:** current-system facts gathered from the strongest source available, each with its source
-- [ ] **Step 4:** one outcome per row, each cited; every system fact cited or marked `(assumed)`; precedent searched before each open question; no finding asks for a mechanism; implied rows proposed, not added; severities keyed to impact class; prior IDs carried on a re-run
+- [ ] **Step 4:** one outcome per row, each cited; every system fact cited or marked `(assumed)`; precedent searched before each open question; no finding asks for a mechanism; implied rows proposed, not added; severities keyed to impact class; prior IDs carried on a re-run; nfr-specification loaded when a latency, volume, availability, or retention figure is stated or implied, its block not emitted; dropped and declined rows named on the Source line; a stated figure cited by a Conflict or Infeasible finding and constraining no registered row registered as its own row; each row checked against the supplied Constraints, findings they bear on listed on the Constraints line
 - [ ] **Step 5:** every impacted row names what the design must decide; signal atomics loaded; no atomic output block emitted
-- [ ] **Step 6:** questions and options in the requester's vocabulary; Written for line present
+- [ ] **Step 6:** Question, Options, and Recommended lines in the requester's vocabulary; Written for line present
 - [ ] **Step 7:** verdict follows the open Blocking and Defaulted findings; every R-ID lands in exactly one Handoff line
 
 ## Avoid
