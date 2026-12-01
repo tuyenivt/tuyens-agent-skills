@@ -57,7 +57,7 @@ Use skill: `behavioral-principles`. A subagent loads it too, unless the spawning
 
 Use skill: `stack-detect`. Accept pre-confirmed stack from parent. If not Go, stop and recommend `/task-code-review-observability`.
 
-Versions come from `go.mod` - the Go version from the `go` directive, the HTTP framework / GORM / sqlx from the `require` lines - and override any version a `## Tech Stack` line declared (this step's one departure from `stack-detect`'s instruction-file precedence); in a multi-module repository the module under review decides, its `go.mod` read in place of the detected primary stack. The `Stack` slot is `stack-detect`'s rendering with those versions added - the `go` directive as written, a `require` version without its leading `v` (`Go 1.25.0 / Echo 4.12.0`, `Go 1.25.0 (no framework detected)`), and the writer's `stack` is `go-<framework>` lowercased (`go-gin`, `go-echo`; `go` when there is none). The checks below name Gin constructs; on another framework apply each to that framework's equivalent and skip one that has none. Data access is GORM / sqlx / database/sql, or `mixed - GORM <v> + sqlx <v>` when both are required. Messaging is `Asynq`, `Kafka`, `Asynq + Kafka`, or `none`, from `go.mod`: `hibiken/asynq` for Asynq; `twmb/franz-go`, `IBM/sarama` (`Shopify/sarama` before v1.40.0), `segmentio/kafka-go` or `confluentinc/confluent-kafka-go` for Kafka.
+Versions come from `go.mod` - the Go version from the `go` directive, the HTTP framework / GORM / sqlx from the `require` lines - and override any version a `## Tech Stack` line declared (this step's one departure from `stack-detect`'s instruction-file precedence); in a multi-module repository the module under review decides, its `go.mod` read in place of the detected primary stack. The `Stack` slot is `stack-detect`'s rendering with those versions added - the `go` directive as written, a `require` version without its leading `v` (`Go 1.25.0 / Echo 4.12.0`, `Go 1.25.0 (no framework detected)`), and the writer's `stack` is `go-<framework>` lowercased (`go-gin`, `go-echo`; `go` when there is none). The checks below name Gin constructs; on another framework apply each to that framework's equivalent and skip one that has none. Data access is GORM / sqlx / database/sql, or `mixed - GORM <v> + sqlx <v>` when both are required, or `none` for a service with no database. Messaging is `Asynq`, `Kafka`, `Asynq + Kafka`, or `none`, from `go.mod`: `hibiken/asynq` for Asynq; `twmb/franz-go`, `IBM/sarama` (`Shopify/sarama` before v1.40.0), `segmentio/kafka-go` or `confluentinc/confluent-kafka-go` for Kafka.
 
 ### Step 3 - Resolve Diff and Round
 
@@ -232,7 +232,7 @@ The fence below delimits the template for display only - it is not part of the r
 ## Go Observability Review Summary
 
 - **Stack:** Go <version> / <framework> <version> | Go <version> (no framework detected)
-- **Data Access:** GORM <version> | sqlx <version> | database/sql | mixed - GORM <version> + sqlx <version>
+- **Data Access:** GORM <version> | sqlx <version> | database/sql | mixed - GORM <version> + sqlx <version> | none
 - **Messaging:** Asynq | Kafka | Asynq + Kafka | none
 - **Logging:** slog (JSON) | slog (text) | log (stdlib) | absent
 - **Metrics:** prometheus/client_golang | OTel metrics (Prometheus exporter) | absent

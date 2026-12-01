@@ -73,7 +73,7 @@ Use skill: `stack-detect`. Accept pre-confirmed from parent. If not Go, stop and
 
 Versions come from `go.mod` - the Go version from the `go` directive, the HTTP framework and data-access libraries from the `require` lines - and override any version a `## Tech Stack` line declared (this step's one departure from `stack-detect`'s instruction-file precedence); in a multi-module repository the module under review decides, its `go.mod` read in place of the detected primary stack. The `Stack` slot is `stack-detect`'s rendering with those versions added - the `go` directive as written, a `require` version without its leading `v` (`Go 1.25.0 / Echo 4.12.0`, `Go 1.25.0 (no framework detected)`), and the writer's `stack` is `go-<framework>` lowercased (`go-gin`, `go-echo`; `go` when there is none). The checks below name Gin constructs; on another framework apply each to that framework's equivalent and skip one that has none.
 
-Detect: data access (GORM / sqlx / database/sql / mixed, with versions from the `go.mod` require lines), JWT library (`golang-jwt/jwt` v4 vs v5, `gin-jwt`, `lestrrat-go/jwx`), password hashing (`bcrypt` vs `argon2`).
+Detect: data access (GORM / sqlx / database/sql / mixed, with versions from the `go.mod` require lines, or `none` for a service with no database), JWT library (`golang-jwt/jwt` v4 vs v5, `gin-jwt`, `lestrrat-go/jwx`), password hashing (`bcrypt` vs `argon2`).
 
 ### Step 3 - Resolve Diff and Round
 
@@ -239,7 +239,7 @@ The fence below delimits the template for display only - it is not part of the r
 ## Go Security Review Summary
 
 - **Stack:** Go <version> / <framework> <version> | Go <version> (no framework detected)
-- **Data Access:** GORM <version> | sqlx <version> | database/sql | mixed - <both, named>
+- **Data Access:** GORM <version> | sqlx <version> | database/sql | mixed - <both, named> | none
 - **JWT Library:** golang-jwt/jwt/v5 | golang-jwt/jwt/v4 | gin-jwt | lestrrat-go/jwx | none
 - **Password Hash:** bcrypt | argon2 | weak (<algorithm>) | none | not observable
 - **Authorization:** router-group middleware + ownership checks | inline checks | partial - <where missing> | none

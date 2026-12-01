@@ -89,7 +89,7 @@ Use skill: `behavioral-principles`. A subagent loads it too, unless the spawning
 
 Use skill: `stack-detect`. Accept pre-detected stack from parent. If not Go, stop and recommend `/task-code-review`.
 
-`stack-detect` emits `ORM` and carries other `## Tech Stack` declarations into `Additional`, but no messaging field. Versions come from `go.mod` - the Go version from the `go` directive, the HTTP framework / GORM / sqlx from the `require` lines - and override any version a `## Tech Stack` line declared (this step's one departure from `stack-detect`'s instruction-file precedence); in a multi-module repository the module under review decides, its `go.mod` read in place of the detected primary stack; `Data Access` is GORM / sqlx / database/sql, or `mixed - GORM <v> + sqlx <v>` when both are required; `Messaging` is `Asynq`, `Kafka`, `Asynq + Kafka`, or `none`, from `go.mod`: `hibiken/asynq` for Asynq; `twmb/franz-go`, `IBM/sarama` (`Shopify/sarama` before v1.40.0), `segmentio/kafka-go` or `confluentinc/confluent-kafka-go` for Kafka. Confirm against the wiring in `cmd/api/main.go`. The `Stack` slot is `stack-detect`'s rendering with those versions added - the `go` directive as written, a `require` version without its leading `v` (`Go 1.25.0 / Echo 4.12.0`, `Go 1.25.0 (no framework detected)`), and the writer's `stack` is `go-<framework>` lowercased (`go-gin`, `go-echo`; `go` when there is none).
+`stack-detect` emits `ORM` and carries other `## Tech Stack` declarations into `Additional`, but no messaging field. Versions come from `go.mod` - the Go version from the `go` directive, the HTTP framework / GORM / sqlx from the `require` lines - and override any version a `## Tech Stack` line declared (a departure from `stack-detect`'s instruction-file precedence); in a multi-module repository the module under review decides, its `go.mod` read in place of the detected primary stack; `Data Access` is GORM / sqlx / database/sql, or `mixed - GORM <v> + sqlx <v>` when both are required, or `none` for a service with no database; `Messaging` is `Asynq`, `Kafka`, `Asynq + Kafka`, or `none`, from `go.mod`: `hibiken/asynq` for Asynq; `twmb/franz-go`, `IBM/sarama` (`Shopify/sarama` before v1.40.0), `segmentio/kafka-go` or `confluentinc/confluent-kafka-go` for Kafka. Confirm against the wiring in `cmd/api/main.go`. The `Stack` slot is `stack-detect`'s rendering with those versions added - the `go` directive as written, a `require` version without its leading `v` (`Go 1.25.0 / Echo 4.12.0`, `Go 1.25.0 (no framework detected)`, the value for `net/http` alone too), and the writer's `stack` is `go-<framework>` lowercased (`go-gin`, `go-echo`; `go` when there is none or only `net/http`).
 
 ### Step 3 - Resolve Diff
 
@@ -104,9 +104,9 @@ Read once and reuse:
 - `git log <base>..<head>` - full messages; Phase 0 reads the bodies
 - `git ls-tree -r --name-only <head_ref>` - the file list at head, passed to reconcile on round 2+
 
-**Skip entirely** when invoked as subagent and parent passed handle + pre-read artifacts.
+**Skip these reads** when invoked as subagent and parent passed handle + pre-read artifacts; `current_head_sha` and `current_base_sha` are then the parent's `head_sha` and `base_sha`.
 
-Also capture the current SHAs for the report's checkpoint frontmatter: `current_head_sha = git rev-parse <head_ref>`, `current_base_sha = git rev-parse <base_ref>` (full SHAs).
+Otherwise capture the current SHAs for the report's checkpoint frontmatter: `current_head_sha = git rev-parse <head_ref>`, `current_base_sha = git rev-parse <base_ref>` (full SHAs).
 
 ### Step 3.5 - Decide Round (re-review auto-detect)
 
@@ -172,10 +172,11 @@ If Blast Radius is Wide / Critical, set depth to `deep` and surface promotion in
 Apply atomic skills; each owns canonical patterns:
 
 - Use skill: `go-error-handling` - `%w` wrapping, sentinels, `errors.Is/As`, no log-and-return
-- Use skill: `go-concurrency` - goroutine ownership, `<-ctx.Done()` arms, `errgroup` for required ops, `sync.Mutex` not across I/O
+- Use skill: `go-concurrency` - goroutine ownership, `<-ctx.Done()` arms, `errgroup` for required ops, no blocking send while holding a mutex
 - Use skill: `go-data-access` - `WithContext`, `defer rows.Close()`, `Preload` / `Joins`, transaction boundaries, post-commit dispatch
 - Use skill: `go-gin-patterns` - `ShouldBindJSON` (not `BindJSON`), `binding` tags, response DTO (no raw GORM model in `c.JSON`)
 - Use skill: `go-messaging-patterns` if diff touches Asynq / Kafka
+- Use skill: `go-mcp-patterns` if diff touches MCP tool / resource / prompt registration, a tool schema or tool error mapping, or the MCP endpoint's token verification
 - Use skill: `go-migration-safety` if diff touches `migrations/`. Use skill: `ops-backward-compatibility` for client / in-flight impact
 - **API contract change** - when the diff carries a contract-change signal (a removed / renamed / retyped response-struct field, a changed status code, a new **required** request field or tightened `binding` constraint, a new public route on a `/v1/`-versioned or externally consumed API, a handler returning a raw GORM entity via `c.JSON`, or an edit to a committed OpenAPI / swaggo spec), use skill: `backend-api-guidelines` and use skill: `ops-backward-compatibility`. Judge breakage from the consumer's view ("no external callers" needs a search; when consumption is unknown, treat a `/v1/`-versioned or spec-published surface as externally consumed); responses go through a response DTO, never a raw GORM model; errors follow the project's documented envelope (per `backend-api-guidelines`, stated in the instruction file or the client contract; here an `ErrorResponse` / `SuccessResponse` shape already used across existing endpoints also counts, overriding that definition), otherwise RFC 9457; collections paginated; the committed OpenAPI / swaggo spec matches the code. Each finding names who breaks and how (for a leaked model: what it exposes and who couples to it). Labels map from `backend-api-guidelines`' own tiers: High -> `[Must]`, Medium -> `[Recommend]`, Low -> below the reporting bar, write nothing; the one explicit downgrade is a raw GORM model on an internal-only surface, which stays with the **Response DTO hygiene** check below at `[Recommend]`. A committed spec the diff left disagreeing with the code is Medium. Granularity: one finding per `file:line`, except where `backend-api-guidelines` folds one rule broken identically across N endpoints into a single finding listing all N sites - that fold wins, since the ask is one edit
 
@@ -225,7 +226,6 @@ Use skill: `architecture-guardrail` for layer violations and coupling.
 **Additional AI smells:**
 
 - Redundant mapping layers (`Model -> InternalDTO -> ServiceDTO -> ResponseDTO`)
-- Test verbosity (setup > 30 lines for one assertion; full deep-equal when a few fields would do)
 - DTO noise (identical DTOs reimplemented per endpoint; gratuitous `json:"...,omitempty"`)
 - Comment cruft (restating function names, godoc on private helpers)
 - `interface{}` / `any` proliferation (generics replace most uses; `any` to silence a type bug is a finding)
@@ -308,7 +308,7 @@ Skip on round 1. Otherwise use skill: `review-prior-findings-reconcile` with:
 
 The reconcile skill returns a Markdown table, any note lines, and a tally line. Insert all of it under `## Prior Round Reconciliation` in the report (see Output Format).
 
-**`Still open` and `Needs re-check` rows re-enter `## High-Impact Findings`** as `### [Label] <current file:line> _(carried from round <N>)_` with this round's label and the site where the smell now lives - a round-1 `[Recommend]` that this round's rules make `[Must]`, or a smell that moved from `:38` to `:44`, is published at the current assessment, and a carried `_(pre-existing)_` finding whose line the diff has since modified drops the annotation, and one on a file the name-status does not list gains it, written first, unless a group opens `pre-existing` or `unverified`. A carried row whose smell this round's findings already publish at the same site is not re-added; that existing entry takes `_(carried from round <N>)_` on its heading and `(open since round <N>)` on its Next Steps row. Every carried finding also enters `## Next Steps` suffixed `(open since round <N>)`, ordered by severity alongside this round's findings; no standalone "Carry-Over Open Items" section. The table itself preserves the prior label and `file:line` verbatim (the reconcile skill's own rule): the table is the audit trail, the finding is the ask.
+**`Still open` and `Needs re-check` rows re-enter `## High-Impact Findings`** as `### [Label] <current file:line> _(carried from round <N>)_` with this round's label and the site where the smell now lives - a round-1 `[Recommend]` that this round's rules make `[Must]`, or a smell that moved from `:38` to `:44`, is published at the current assessment, and a carried `_(pre-existing)_` finding whose line the diff has since modified drops the annotation (this wins over `review-prior-findings-reconcile`'s keep-the-group rule), and one on a file the name-status does not list gains it, written first, unless a group opens `pre-existing` or `unverified`. A carried row whose smell this round's findings already publish at the same site is not re-added; that existing entry takes `_(carried from round <N>)_` on its heading and `(open since round <N>)` on its Next Steps row. Every carried finding also enters `## Next Steps` suffixed `(open since round <N>)`, ordered by severity alongside this round's findings; no standalone "Carry-Over Open Items" section. The table itself preserves the prior label and `file:line` verbatim (the reconcile skill's own rule): the table is the audit trail, the finding is the ask.
 
 ### Step 7 - Write Report
 
@@ -344,7 +344,7 @@ The fence below delimits the template for display only - it is not part of the r
 - **Risk Level:** Low | Medium | High | Critical
 - **Blast Radius:** Narrow | Moderate | Wide | Critical     {the atomic's overall line, parenthetical and two-state form included}
 - **Stack:** Go <version> / <framework> <version> | Go <version> (no framework detected)
-- **Data Access:** GORM <version> | sqlx <version> | database/sql | mixed - GORM <version> + sqlx <version>
+- **Data Access:** GORM <version> | sqlx <version> | database/sql | mixed - GORM <version> + sqlx <version> | none
 - **Messaging:** Asynq | Kafka | Asynq + Kafka | none
 - **Scope:** Core | +Sec | +Perf | +Obs | +Rel | Full     {+ escalation and incomplete notes per the fill rules}
 - **Depth:** standard | deep | deep (auto-promoted from standard; Blast Radius: <level>)
@@ -365,17 +365,17 @@ The fence below delimits the template for display only - it is not part of the r
 
 **Watch points:** <what to confirm by hand before reading findings; `None` when there are none>
 
-### Requirement Findings     {when the traceability block does not render; otherwise it sits under that block}
-
-One bullet per requirement finding, each citing the `file:line` and the `## High-Impact Findings` entry that publishes it in full - `[Must] internal/handler/x.go:44 - AC1 partial: no ownership check (see `## High-Impact Findings`, same `file:line`)`; a Partial or Unmet criterion with no finding cites its traceability row instead. The bullet is an index, not a second copy.
-
-### No Requirement Findings     {instead, when there are none - exactly one of the two markers is always emitted}
-
 ## Requirement Traceability     {omit when Phase 0 resolved no source}
 
 | Criterion | Status | Implementation | Proof |
 | --------- | ------ | -------------- | ----- |
-| <id or quoted outcome> | Met \| Partial \| Unmet \| Deferred \| Untraceable | <file:line, or `-`> | <file:line or verification note, or `-`> |
+| <id or quoted outcome> | Met \| Partial \| Unmet \| Deferred \| Untraceable | <file:line, `file:line (pre-existing)`, or `-`> | <file:line or verification note, optionally `(pre-existing)`, or `-`> |
+
+### Requirement Findings     {under the traceability block when it renders, directly under the Change Brief otherwise}
+
+One bullet per requirement finding, each citing the `file:line` and the `## High-Impact Findings` entry that publishes it in full - `[Must] internal/handler/x.go:44 - AC1 partial: no ownership check (see `## High-Impact Findings`, same `file:line`)`; a Partial or Unmet criterion with no finding cites its traceability row instead. The bullet is an index, not a second copy.
+
+### No Requirement Findings     {instead, when there are none - exactly one of the two markers is always emitted}
 
 ## Prior Round Reconciliation     {round 2+ only; omit otherwise}
 

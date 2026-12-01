@@ -29,7 +29,7 @@ Not for: single-file edits, bugfixes, frontend.
 - Design approved before code. Reading ahead is expected: consult STEP 6's atomics before the gate; the *approval* gate holds, not the reading order. When implementation proves an approved decision wrong, change it, and say so in Deviations rather than silently diverging or building the worse design
 - A pre-existing defect is fixed only when the feature cannot compile or cannot run its own path without the fix (a build error, an error mapper never mounted on the route the feature adds); everything else is surfaced under `## Pre-existing Issues`, not repaired
 
-**Envelope precedence.** Every atomic this workflow loads declares its own Output Format (`## API Design`, `## Data Access Design`, `## Migration Plan`, `## Error Design`, `## Messaging Design`, `## Concurrency Design`, `## Test Strategy`, decision tables). They are rule sets here: only this skill's Output Format is emitted, with one exception - `go-testing-patterns`' `Count` format (`funcs / cases`) governs the `## Tests` rows.
+**Envelope precedence.** Every atomic this workflow loads declares its own Output Format (`## API Design`, `## MCP Surface`, `## Data Access Design`, `## Migration Plan`, `## Error Design`, `## Messaging Design`, `## Concurrency Design`, `## Test Strategy`, decision tables). They are rule sets here: only this skill's Output Format is emitted, with one exception - `go-testing-patterns`' `Count` format (`funcs / cases`) governs the `## Tests` rows.
 
 **Every GORM name below is the common case, not the only one.** On a sqlx or `database/sql` project, substitute the equivalent and say you did: `clause.OnConflict{DoNothing: true}` becomes `INSERT ... ON CONFLICT DO NOTHING` on PostgreSQL (`INSERT ... ON DUPLICATE KEY UPDATE id = id` on MySQL, per `go-data-access`'s `Database` switch) with a `RowsAffected` check (on MySQL it tells insert from duplicate only while the DSN leaves `clientFoundRows` at its default `false`), `AutoMigrate` has no analogue, and "no GORM model on the wire" is the general rule that no persistence struct is a response DTO. Gin names read across the same way: on another HTTP framework `go-gin-patterns` returns only its not-applicable line, which is not emitted, so build each contract STEP 7 takes from it in that framework's own API - request binding together with the validation Gin's binder runs - and name the substitution in Deviations.
 
@@ -74,12 +74,13 @@ Ask targeted questions for gaps. Do not guess.
 
 ### STEP 3 - DESIGN (APPROVAL GATE)
 
-Use skill: `go-gin-patterns` for API - skip it entirely when the feature has no HTTP surface. Use skill: `go-data-access` for data layer.
+Use skill: `go-gin-patterns` for API - skip it entirely when the feature has no HTTP surface. Use skill: `go-data-access` for data layer. Use skill: `go-mcp-patterns` when the feature adds or changes an MCP tool, resource or prompt (`go.mod` requires an MCP library).
 
 Present file tree and decisions:
 
 - Open decisions carried from STEP 2, each with its proposed default and the consequence of that default - list these first; the gate exists to settle them
 - Endpoints (method, URI, every status returned, DTOs) - omit for a worker-only feature
+- MCP tools, resources and prompts (name or URI, access requirement, arguments, result, a tool's annotations, error codes) - only for a feature with an MCP surface
 - Schema (indexes, FKs, CHECK, idempotency unique)
 - Service methods, transaction boundaries
 - Error model (sentinels, custom types)
@@ -97,7 +98,7 @@ Use skill: `go-migration-safety`. up/down migrations numbered after the highest 
 
 ### STEP 5 - DATA LAYER
 
-Use skill: `go-data-access`. Use skill: `go-idioms` for ID types (`type UserID int64`), enum fields (`iota` + `Value`/`Scan`), struct tag ordering, and `go:embed` for SQL migrations. Repository interface at the consumer; GORM/sqlx impl with `WithTx`. Configure pool right after open. List reads use keyset pagination (`CursorMeta`), which overrides the offset `List` / `OffsetMeta` defaults in `go-data-access` and `go-gin-patterns` - an offset list kept for an existing endpoint goes in Deviations; the cursor is an opaque encoding of the `ORDER BY` columns, and the repository re-applies the principal scope so a tampered cursor cannot cross owners.
+Use skill: `go-data-access`. Use skill: `go-idioms` for ID types (`type UserID int64`; an existing entity keeps the ID type it has), enum fields (`iota` + `Value`/`Scan`), struct tag ordering, and `go:embed` for SQL migrations. Repository interface at the consumer; GORM/sqlx impl with `WithTx`. Configure pool right after open. List reads use keyset pagination (`CursorMeta`), which overrides the offset `List` / `OffsetMeta` defaults in `go-data-access` and `go-gin-patterns` - an offset list kept for an existing endpoint goes in Deviations; the cursor is an opaque encoding of the `ORDER BY` columns, and the repository re-applies the principal scope so a tampered cursor cannot cross owners.
 
 ### STEP 6 - SERVICE
 
@@ -163,16 +164,17 @@ Run `go build ./...`, `go vet ./...`, `go vet -tags=integration ./...`, `go test
 
 ## Edge Cases
 
-- No persistence: skip STEPs 4-5
+- No persistence: skip STEPs 4-5 and STEP 3's `go-data-access` load
 - Webhook-only: skip CRUD; signature middleware + dedicated handler
 - State transitions: service validation + DB CHECK
 - Idempotency: unique key + upsert-on-conflict + service guard. When the idempotent operation is an **UPDATE**, there is no inserted row to carry the key - add a dedupe carrier (an `inbox` / `processed_events` table keyed on the event id, inserted in the same transaction as the effect) or the redelivery re-runs and, on a state machine, writes a spurious invalid-transition failure
 - Bulk: batch writes + input size limit; one tx when all-or-nothing, tx per chunk when a partial import must be resumable. Resumability needs three things this rule does not name: a durable source the rows are re-read from (the stored payload, staged rows, or a re-fetchable object), a cursor advanced in the same transaction as the chunk, and a claim so two workers cannot resume the same job
-- Worker-only (no HTTP): skip STEP 7 and STEP 3's `go-gin-patterns` load; omit Endpoints from the design and from the output; test the job handler instead of httptest, and read the output's `Handler` count row as the handler-level tests of whatever the entry point is (a task processor, a consumer)
+- MCP surface (an entry point is an MCP tool, resource or prompt): for those entry points `go-mcp-patterns` takes `go-gin-patterns`' place in STEPs 3 and 7, and an HTTP endpoint in the same feature keeps both steps as written. A tool outcome maps to a tool error code from that skill instead of STEP 7's status table, a resource or prompt refusal to the JSON-RPC error it names, and a tool's `idempotency_key` is deduplicated in the service, or by the backend a gateway forwards it to, since the `Idempotency` middleware never sees a tool call. `## Endpoints` carries one row per tool, resource or prompt (`Method` = `tool`, `resource` or `prompt`; `Path` = its name or URI; `Statuses` = its error codes, `JSON-RPC error` for a resource or prompt). Test through an in-memory client session instead of httptest, counted in the `Handler` row
+- Worker-only (no HTTP or MCP surface): skip STEP 7 and STEP 3's `go-gin-patterns` load; omit Endpoints from the design and from the output; test the job handler instead of httptest, and read the output's `Handler` count row as the handler-level tests of whatever the entry point is (a task processor, a consumer)
 
 ## Output Format
 
-While the STEP 3 gate is open the deliverable is the design presentation alone, open decisions first; the sections below are emitted once the design is approved and the code written.
+While the STEP 3 gate is open the deliverable is the design presentation alone, open decisions first; the sections below are emitted once the design is approved and the code written. On a run the instruction self-approves, both are emitted in one deliverable, the presentation first.
 
 ```markdown
 ## Files Generated
@@ -189,12 +191,12 @@ _Omit this whole section for a worker-only feature._
 ## Tests
 [Any row with nothing to count reads `n/a - <reason>`; a func with no subtests counts `1 / 0`, per `go-testing-patterns`]
 - Unit: {funcs / cases}
-- Handler: {funcs / cases} [HTTP handlers; with no HTTP surface, every job / consumer entry point]
-- Jobs: {funcs / cases} [task/consumer handlers; omit the row unless the feature has both an HTTP surface and background work]
+- Handler: {funcs / cases} [HTTP handlers and MCP entry points; with neither surface, every job / consumer entry point]
+- Jobs: {funcs / cases} [task/consumer handlers; omit the row unless the feature has both an HTTP or MCP surface and background work]
 - Integration: {funcs / cases}
 
 ## Migration
-[file names + what they create]
+[file names + what they create; `None` when STEP 4 was skipped]
 
 ## Deviations
 [Every choice that departs from this skill's defaults or from the approved design - the error-map row added, the layout change, the middleware order, a decision reversed during implementation - each with its reason. `None` when there are none. The list surfaced at the STEP 3 gate, written down.]
@@ -216,7 +218,7 @@ Mark a line N/A with its reason when the feature has no matching surface - no HT
 - [ ] STEP 4: migrations numbered after the highest version on base and branch; FKs and filters indexed; CHECK on status; unique index on idempotency keys
 - [ ] STEP 5: repository interface at the consumer with `WithTx`; every GORM-named default adapted to the detected data-access layer, with the substitution stated; list reads keyset-paginated, or an offset list kept for an existing endpoint named in `## Deviations`
 - [ ] STEP 6: errors wrapped with `%w`; constructor injection; `InTx` boundary in the service; jobs dispatched after commit; no side effects inside the closure; transitions validated; external mutations behind a committed intent state
-- [ ] STEP 7: status table applied; per-domain classifiers; request DTO free of privilege-bearing fields; webhook raw body, signature, outside JWT, duplicate-as-200; on another HTTP framework, the substitution named in `## Deviations`
+- [ ] STEP 7: status table applied; per-domain classifiers; request DTO free of privilege-bearing fields; webhook raw body, signature, outside JWT, duplicate-as-200; on another HTTP framework, the substitution named in `## Deviations`; on an MCP surface, `go-mcp-patterns` applied in place of the status table
 - [ ] STEP 8: tests cover happy path, validation, not-found, conflict, timeout, every valid and invalid transition, valid / invalid / missing webhook signature, a duplicate proving the side effect ran once, and another principal's resource
 - [ ] STEP 9: build, vet (both tag sets), and race tests pass - or, when only `-race` cannot run, `go test` passed without it and the race runs are labelled unverified - or, when the integration run could not execute, it is labelled unverified in `## Validation` - or, with no toolchain, the static substitute ran and the delivery is labelled `unverified: not compiled`
 

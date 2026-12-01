@@ -1,6 +1,6 @@
 {
   "name": "domain-kb",
-  "version": "1.204.0",
+  "version": "1.205.0",
   "description": "Domain knowledge tooling for multi-service systems.",
   "author": {
     "name": "Tuyen"

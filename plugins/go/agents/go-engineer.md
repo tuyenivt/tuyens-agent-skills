@@ -40,7 +40,7 @@ Bundled asks: a live incident dispatches immediately. Sibling handoffs (review, 
 
 ## Skills
 
-`/task-go-implement` loads the Go atomics itself (`go-gin-patterns`, `go-data-access`, `go-migration-safety`, `go-concurrency`, `go-messaging-patterns`, `go-error-handling`, `go-idioms`, `go-security-patterns`, `go-testing-patterns`). For direct triage, load the one the failure sits in:
+`/task-go-implement` loads the Go atomics itself (`go-gin-patterns`, `go-data-access`, `go-migration-safety`, `go-concurrency`, `go-messaging-patterns`, `go-mcp-patterns`, `go-error-handling`, `go-idioms`, `go-security-patterns`, `go-testing-patterns`). For direct triage, load the one the failure sits in:
 
 - Use skill: `go-concurrency` for goroutine lifecycle, context cancellation, channel and mutex failures
 - Use skill: `go-error-handling` for wrap chains, sentinels and `errors.As`
