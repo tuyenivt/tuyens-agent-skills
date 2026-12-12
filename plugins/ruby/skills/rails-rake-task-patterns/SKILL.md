@@ -93,7 +93,7 @@ Write the cursor after its batch commits - one transaction per batch, never one 
 
 Loops over independent rows isolate failures: rescue per row, collect errors, log the summary, raise at the end if any failed - one bad record must not abort the remaining 10K. The loop and its rescues live in the service (the task stays a thin wrapper); after a fan-out rewrite the same rule moves to the job.
 
-`update_all` skips callbacks, `touch: true` and `updated_at` - set `updated_at` in the SET list and touch parents in one batched statement when anything reads them. A file-producing task streams to a tempfile and attaches it to the owning record (`rails-active-storage-patterns` owns the service and access), moving that record's state to failed in the rescue; a write backfill on a replicated primary throttles on replica lag between batches (`rails-batch-processing-patterns`).
+A per-row `update!` / `save!` loop fires every callback once per row - `after_commit` jobs, `touch:` and broadcasts turn N rows into N side effects - so a bulk repair bypasses them with `update_all` or budgets for them (`rails-batch-processing-patterns`). `update_all` skips callbacks, `touch: true` and `updated_at` - set `updated_at` in the SET list and touch parents in one batched statement when anything reads them. A file-producing task streams to a tempfile and attaches it to the owning record (`rails-active-storage-patterns` owns the service and access), moving that record's state to failed in the rescue; a write backfill on a replicated primary throttles on replica lag between batches (`rails-batch-processing-patterns`).
 
 ### Dry Run and Production Confirmation
 

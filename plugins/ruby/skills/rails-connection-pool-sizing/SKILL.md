@@ -185,7 +185,7 @@ Available for app: {(max_connections - neighbour) x (1 - headroom) - reserved} =
 
 Web tier: {pods} x {max(workers, 1)} x {threads} = {total}, pool = {N}{ + {N} per other logical database on this server}
 
-Executor / Cable extras: per process {pool - threads} provisioned vs {executor_concurrency + Cable threads} required; fleet {pods x max(workers, 1) x min(required, pool - threads)}
+Executor / Cable extras: per process {pool - threads} provisioned vs {executor_concurrency + Cable threads} required; fleet {pods x max(workers, 1) x min(required, max(pool - threads, 0))}
 
 Worker tier: {pods} x ({processes} x {concurrency | threads + 2 (Solid Queue threads:) | 3-5 (Solid Queue fibers:)}{ + 3 supervisor + 3 per dispatcher + {1 + recurring tasks sharing a tick (+ 1 with dynamic_tasks_enabled), min 2} scheduler (Solid Queue; scheduler only when recurring.yml has tasks or dynamic_tasks_enabled is set)}) = {total}, pool = {N}{ + {N} per other logical database on this server}
 

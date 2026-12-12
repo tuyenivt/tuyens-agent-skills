@@ -65,7 +65,7 @@ A GET is never checked for a CSRF token, and link prefetchers and mail scanners 
 
 A route naming an action its controller lacks answers 404 (`AbstractController::ActionNotFound`) - unless a template of that name exists, which renders - and one naming a controller that does not exist answers 500 (`ActionDispatch::MissingController`) - both at request time, never at boot. `bin/rails routes --unused` (7.1+) lists both kinds and exits 1 when it finds any.
 
-`resources :products` reads `GET /products/card.v2` as id `card`, format `v2`. `resources :products, constraints: { id: %r{[^/]+} }` keeps `card.v2` as the id. Rails anchors a segment constraint itself; one that starts with `\A` or `^`, or ends with `\z` or `$`, raises `ArgumentError` when the routes are drawn - at boot under `eager_load`, on the first request otherwise.
+`resources :products` reads `GET /products/card.v2` as id `card`, format `v2`. `resources :products, only: :show, constraints: { id: %r{[^/]+} }` keeps `card.v2` as the id. Rails anchors a segment constraint itself; one that starts with `\A` or `^`, or ends with `\z` or `$`, raises `ArgumentError` when the routes are drawn - at boot under `eager_load`, on the first request otherwise.
 
 What a wrapper changes, for `resources :orders` inside it:
 
@@ -122,7 +122,7 @@ before_action :set_order,     only: %i[edit update destroy]
 before_action :load_products, only: %i[new edit create update]
 
 def update
-  return redirect_to(@order, alert: "Shipped orders are locked") if @order.shipped?
+  return redirect_to(@order, alert: "Shipped orders are locked", status: :see_other) if @order.shipped?
 
   if @order.update(order_params)
     redirect_to @order, notice: "Saved", status: :see_other

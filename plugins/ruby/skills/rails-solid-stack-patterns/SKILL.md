@@ -25,7 +25,7 @@ user-invocable: false
 - The generator wires Solid Queue and Solid Cache in `production.rb` and Solid Cable in the `production:` entry of `config/cable.yml` only; development stays on `:async` jobs / `:memory_store` / `async` cable and test on `:test` jobs / `:null_store` / `test` cable - an adapter or store line in the environment file (for Cable, the environment's `adapter:` in `cable.yml`) puts an environment on the stack, a `queue.yml` or `cache.yml` entry alone does not; state which environments are on it.
 - Every table is bounded: `clear_finished_jobs_after` (queue), `max_age` plus `max_size` or `max_entries` (cache), `message_retention` with `autotrim` (cable). An unbounded Solid table is a disk-full incident on a schedule.
 - `enqueue_after_transaction_commit = true` on `ApplicationJob` when the queue database is separate from the primary - the enqueue commits on its own connection, so the job can run before the row it needs exists.
-- Solid Queue retries nothing by itself: `retry_on` is the retry channel, `solid_queue_failed_executions` the dead set, and a crash-abandoned job (`ProcessExitError`, `ProcessPrunedError`, `ProcessMissingError`) reaches neither `retry_on` nor `rescue_from` - a `fail_many_claimed.solid_queue` subscriber is the only automatic recovery.
+- Solid Queue retries nothing by itself: `retry_on` is the retry channel, `solid_queue_failed_executions` the dead set, and a crash-abandoned job (`ProcessExitError`, `ProcessPrunedError`, `ProcessMissingError`; `ThreadTerminatedError` under the `async` supervisor) reaches neither `retry_on` nor `rescue_from` - a `fail_many_claimed.solid_queue` subscriber is the only automatic recovery.
 - A worker's queue-database pool is `threads` + 2 (polling and heartbeat); a `fibers:` worker (Solid Queue 1.6+, `config.active_support.isolation_level = :fiber`, the `async` gem) budgets 3-5 per process; a dispatcher budgets 3 (polling, maintenance, heartbeat), the supervisor up to 3 (heartbeat, prune, releasing a crashed fork's jobs) and the scheduler - one per supervisor - 1 heartbeat + 1 per recurring task firing on the same tick (at least 2), + 1 for its reload loop when `dynamic_tasks_enabled`. Its jobs draw `threads` connections from the primary pool as well. Floors: Solid Queue 1.7, Solid Cache 1.0, Solid Cable 4.1; a `Gemfile.lock` below one is a finding naming the bump, and the config is written for the floor.
 
 ## Patterns
@@ -96,7 +96,7 @@ production:
       processes: 1
 ```
 
-Queue order in `queues:` is priority order for that worker. `bin/jobs` validates the file at boot. The Puma plugin (`plugin :solid_queue` in `puma.rb`, gated by `SOLID_QUEUE_IN_PUMA`) forks the supervisor on the web pod - the workers are separate processes with their own pools; `solid_queue_mode :async` (1.3+) runs them as threads in the Puma master and ignores `processes` - the README's own advice is `fork` unless there is a strong reason. Other settings live in `config/environments/*.rb` under `config.solid_queue.*`: `shutdown_timeout` (5 s - keep the orchestrator's grace period above it; on `QUIT` in-flight jobs return to their queues), `process_alive_threshold` (5 min before a silent process is pruned), `preserve_finished_jobs` with `clear_finished_jobs_after` (1 day; the installer adds the hourly recurring clear task), `on_thread_error`, `silence_polling`.
+Queue order in `queues:` is priority order for that worker. `bin/jobs` validates the file at boot. The Puma plugin (`plugin :solid_queue` in `puma.rb`, gated by `SOLID_QUEUE_IN_PUMA`) forks the supervisor on the web pod - the workers are separate processes with their own pools; `solid_queue_mode :async` (1.3+) runs them as threads in the Puma master and ignores `processes` - the README's own advice is `fork` unless there is a strong reason. Other settings live in `config/environments/*.rb` under `config.solid_queue.*`: `shutdown_timeout` (5 s - keep the orchestrator's grace period above it; on `QUIT` in-flight jobs return to their queues; under `async` they stay claimed until pruned and fail with `ProcessPrunedError`), `process_alive_threshold` (5 min before a silent process is pruned), `preserve_finished_jobs` with `clear_finished_jobs_after` (1 day; the installer adds the hourly recurring clear task), `on_thread_error`, `silence_polling`.
 
 Enqueue errors raise `SolidQueue::Job::EnqueueError` rather than the Active Job error, so `perform_later` never returns `false` silently. Incremental adoption: `self.queue_adapter = :solid_queue` on the job classes being moved while `config.active_job.queue_adapter` stays on the old backend.
 
@@ -120,7 +120,8 @@ A job that raises past `retry_on` lands in `solid_queue_failed_executions` and s
 
 ```ruby
 # config/initializers/solid_queue.rb
-CRASH_ERRORS = [SolidQueue::Processes::ProcessExitError, SolidQueue::Processes::ProcessPrunedError, SolidQueue::Processes::ProcessMissingError].freeze
+CRASH_ERRORS = [SolidQueue::Processes::ProcessExitError, SolidQueue::Processes::ProcessPrunedError, SolidQueue::Processes::ProcessMissingError,
+                SolidQueue::Processes::ThreadTerminatedError].freeze   # ThreadTerminatedError: the async supervisor's dead-thread error
 ActiveSupport::Notifications.subscribe("fail_many_claimed.solid_queue") do |event|
   next unless CRASH_ERRORS.any? { |klass| event.payload[:error].is_a?(klass) }
   SolidQueue::FailedExecution.where(job_id: event.payload[:job_ids]).find_each do |failed|
@@ -176,11 +177,13 @@ When authoring, emit this block plus the config it describes. When reviewing, th
 ```
 Component: {Solid Queue | Solid Cache | Solid Cable}
 
+Engine: {stack-detect's Database, verbatim (MySQL 8.0.42 (RDS)) | unknown - read config/database.yml}
+
 Environments: {production only (generator default) | production + staging | every environment including test | <list> - the environment files say which}
 
 Database: {own logical database `<name>` on the primary's server | own server | shares the primary (single-database layout - documented: <reason>) | shares the primary - GAP (no connects_to, undocumented) | not in evidence}
 
-Isolation: {READ COMMITTED via database.yml variables | REPEATABLE READ (default; GAP when lock waits or deadlocks on the queue tables are observed) | n/a (Cache, Cable, or a non-MySQL Database per stack-detect)}
+Isolation: {READ COMMITTED via database.yml variables | REPEATABLE READ (default; GAP when lock waits or deadlocks on the queue tables are observed) | n/a (Cache, Cable, or a non-MySQL Engine)}
 
 Pool budget: {per host running a supervisor (`bin/jobs`, or a web host under the Puma plugin, on top of Puma's own draw): <processes> x (<threads> + 2) per worker entry (3-5 per fibers process) + 3 per dispatcher + 3 supervisor + 2 or more per scheduler (+ 1 with dynamic_tasks_enabled) on the queue database, + <threads> per worker process on the primary; hosts not in evidence - say so | 2 per broadcasting process (writer + autotrim) + 1 per cable-serving process | ActiveRecord::Base pool - the cache shares the primary's connections, + 1 for the expiry thread under `expiry_method: :thread` | own pool on the cache database, sized like the primary's (every thread may read) + 1 for the expiry thread (`expiry_method: :thread`; under `:job` the worker serving `expiry_queue` holds that connection instead) | not computed - GAP}
 

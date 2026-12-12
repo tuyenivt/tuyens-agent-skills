@@ -135,7 +135,7 @@ Response exposure is part of authorization: render through a serializer field al
 
 The scoped-lookup rule also governs an ActionCable `subscribed` block, which is a lookup on a client-supplied identifier by another name - stream from an authorized object, never from a raw `params[:id]`. Channel actions (`receive`, custom methods) are unauthenticated RPC unless you check them individually; `subscribed` authorizes the subscription, not what the socket may then ask for. An over-broad `allowed_request_origins` (`/.*/`, an unanchored regexp, a wildcard list) or `disable_request_forgery_protection = true` is the same `Channel Authorization` pattern, risk `cross-site request forgery`; left unset, Action Cable accepts same-origin only (`allow_same_origin_as_host`, plus localhost in development), which is compliant.
 
-When the credential *is* the link (an emailed tracking URL, a document download), use Rails' signed ids: `record.signed_id(expires_in: 7.days, purpose: :tracking)` and `Model.find_signed!(token, purpose: :tracking)` - the purpose scopes the token to one use, the expiry bounds forwarding, and the token stays replayable until then (single use needs your own nonce table). The verification is the authorization - the one legitimate exception to the rule above: call `skip_authorization` (`skip_policy_scope` on an index) after `find_signed!`, or the base class's `after_action` raises.
+When the credential *is* the link (an emailed tracking URL, a document download), use Rails' signed ids: `record.signed_id(expires_in: 7.days, purpose: :tracking)` and `Model.find_signed!(token, purpose: :tracking)` - the purpose scopes the token to one use, the expiry bounds forwarding, and the token stays replayable until then (single use needs your own nonce table). The verification is the authorization - the one legitimate exception to the rule above: call `skip_authorization` (`skip_policy_scope` on an index) after `find_signed!`, or the base class's `after_action` raises. A tampered or expired token raises `ActiveSupport::MessageVerifier::InvalidSignature`, which Rails answers with 500 - `rescue_from` it to 404.
 
 ### SQL Injection
 
@@ -150,7 +150,7 @@ User.where("name LIKE ?", "%#{User.sanitize_sql_like(params[:q])}%")
 
 ### CSRF
 
-Session controllers: `protect_from_forgery with: :exception` (default). API-only (`ActionController::API`) does not include `RequestForgeryProtection` (nor the session middleware it needs) - use token/JWT auth. Never globally skip the token check on session controllers. The check skips GET and HEAD, so a `get` route whose action writes - or `match ... via: :all` on one - has no forgery protection at all; a write is routed by POST, PATCH, PUT or DELETE (`rails-controller-patterns`, Route Design).
+Session controllers: `protect_from_forgery with: :exception` (default). API-only (`ActionController::API`) does not include `RequestForgeryProtection` - use token/JWT auth. Only `config.api_only = true` drops the cookie and session middleware, so in a full-stack app an `ActionController::API` controller still reads `session`, and one authenticated by it has no CSRF check. Never globally skip the token check on session controllers. The check skips GET and HEAD, so a `get` route whose action writes - or `match ... via: :all` on one - has no forgery protection at all; a write is routed by POST, PATCH, PUT or DELETE (`rails-controller-patterns`, Route Design).
 
 ### Rate Limiting - `rate_limit` and Rack::Attack
 
@@ -163,7 +163,7 @@ class SessionsController < ApplicationController
 end
 ```
 
-A hit raises `ActionController::TooManyRequests` (a 429; `with:` names another handler) and counts in `config.action_controller.cache_store` - the shared-store rule below applies to it too (Solid Cache or Redis, never `:memory_store`). Rack::Attack stays for what no controller sees: a middleware-level IP throttle across every path, a blocklist, and the `Fail2Ban` pattern.
+A hit raises `ActionController::TooManyRequests` on 8.1 (a 429; 7.2 and 8.0 answer `head :too_many_requests`, so a `rescue_from` for it never runs there; `with:` names another handler) and counts in `config.action_controller.cache_store` - the shared-store rule below applies to it too (Solid Cache or Redis, never `:memory_store`). Rack::Attack stays for what no controller sees: a middleware-level IP throttle across every path, a blocklist, and the `Fail2Ban` pattern.
 
 ```ruby
 Rack::Attack.throttle("api/ip", limit: 300, period: 5.minutes) { |req| req.ip if req.path.start_with?("/api/") }
@@ -197,7 +197,7 @@ For a token-only endpoint with no email field, key on IP plus the token's *subje
 
 ### Open Redirect
 
-Rails rejects cross-host `redirect_to` with `UnsafeRedirectError` only when `config.action_controller.raise_on_open_redirects` is true - it defaults to false and is switched on by `load_defaults 7.0`+, so a 7.2 or 8.0 app upgraded on older defaults has no protection at all; on 8.1+ the setting is `action_on_open_redirect` (`:log` by default, which still redirects; `load_defaults 7.0`+ sets `:raise`) and `raise_on_open_redirects` is deprecated. `redirect_to url, allow_other_host: true` opts back out per call site. A path-relative target (`redirect_to "orders"` - no leading `/`, resolved by the browser against the current URL) is a separate 8.1 control, `config.action_controller.action_on_path_relative_redirect` (`:raise` under `load_defaults 8.1`, `:log` otherwise - still redirects), so an allowlist entry always carries its leading `/`. Same-origin open redirects pass either way. Use a path allowlist; exact-match comparison also kills protocol-relative bypasses (`//evil.com`) that naive prefix checks miss:
+Rails rejects cross-host `redirect_to` with `UnsafeRedirectError` only when `config.action_controller.raise_on_open_redirects` is true - it defaults to false and is switched on by `load_defaults 7.0`+, so a 7.2 or 8.0 app upgraded on older defaults has no protection at all; on 8.1+ the setting is `action_on_open_redirect` (`:log` by default, which still redirects; `load_defaults 7.0`+ sets `:raise`) and `raise_on_open_redirects` is deprecated. `redirect_to url, allow_other_host: true` opts back out per call site. A path-relative target (`redirect_to "orders"` - no leading `/`; Rails appends it to the host unseparated, `http://example.comorders`) has its own 8.1 control, `config.action_controller.action_on_path_relative_redirect` (`:raise` under `load_defaults 8.1`; under `:log` open-redirect protection still rejects the mangled host, and with that off too it redirects there), so an allowlist entry always carries its leading `/`. Same-origin open redirects pass either way. Use a path allowlist; exact-match comparison also kills protocol-relative bypasses (`//evil.com`) that naive prefix checks miss:
 
 ```ruby
 ALLOWED = %w[/dashboard /orders /profile].freeze

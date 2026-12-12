@@ -243,7 +243,7 @@ External side effects: {none | per-chunk call with completion flag | post-commit
 
 Throttle: {none - read-only or unreplicated | none - GAP (write backfill or purge on a replicated primary) | per-chunk sleep {N} ms (shared primary, no replica) | replica-lag poll @ {threshold}s (~half the alarm threshold; 1.5 when none is documented) | queue depth cap (fan-out dispatch: pause enqueueing above N ready jobs)}
 
-Memory mitigations: {drop eager-load / narrow columns | jemalloc | MALLOC_ARENA_MAX | pluck cursor | WorkerKiller@N MB | periodic GC.compact | streamed artifact to tempfile/IO | none (short run, bounded RSS)}
+Memory mitigations: {drop eager-load / narrow columns | jemalloc | MALLOC_ARENA_MAX | pluck cursor | WorkerKiller@N MB | periodic GC.compact | streamed artifact to tempfile/IO | jemalloc not in evidence - no Dockerfile or bin/docker-entrypoint in the read set | none (short run, bounded RSS)}
 
 Concurrency cap: {N - the Sidekiq concurrency of the process or capsule that runs this queue (a queue weight does not cap it) | N - Solid Queue threads (or fibers) x processes of the worker that runs this queue | not in evidence - config/sidekiq.yml or config/queue.yml unread | n/a - rake process, one connection}
 

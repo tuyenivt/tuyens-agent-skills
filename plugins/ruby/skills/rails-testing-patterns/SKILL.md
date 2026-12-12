@@ -173,6 +173,7 @@ RSpec.describe "Api::V1::Orders", type: :request do
     it "owner gets 403" do
       post "/api/v1/orders/#{order.id}/fulfill", headers: auth_headers(order.user)
       expect(response).to have_http_status(:forbidden)
+      expect(json_response["error"]).to eq("Forbidden")
     end
   end
 end
@@ -212,8 +213,7 @@ FactoryBot.define do
   end
 end
 
-build_stubbed(:order)
-create(:order, :confirmed, :with_order_items)
+# in a spec: build_stubbed(:order); create(:order, :confirmed, :with_order_items)
 ```
 
 Factory defaults must satisfy the model's callbacks - a `before_validation` that recomputes from an association needs the association present before save (`after(:build) { |o| o.order_items << build(:order_item, order: o) }`, not `after(:create)` - and `order: o`, or the item factory's own `order` builds a second order whose hook builds another item, forever), or the default is overwritten and the record fails validation; under `before_save` the same recompute runs after validation, so the record persists with the overwritten value and nothing raises.

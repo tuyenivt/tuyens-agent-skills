@@ -137,7 +137,7 @@ Don't escalate for jobs that scan rows A and B expecting one snapshot - keep RR 
 
 ```ruby
 ApplicationRecord.transaction(isolation: :read_committed) do
-  ids = WorkItem.where(state: "ready").order(:id).limit(BATCH)
+  ids = WorkItem.where(state: "ready").order(:id).limit(200)
                 .lock("FOR UPDATE SKIP LOCKED").pluck(:id)
   WorkItem.where(id: ids).update_all(state: "claimed")
 end
@@ -148,7 +148,7 @@ end
 On 7.2 and 8.0, passing `isolation:` while any transaction is already open raises `ActiveRecord::TransactionIsolationError`, on every adapter, before Active Record reaches the connection; on 8.1+ a joining call passes only when the outer transaction carries the same level - its own `isolation:`, or an enclosing `ActiveRecord.with_transaction_isolation_level` block (8.1) - and an outer with neither has no level to match, so it still raises, and the fixture case below is ignored instead. The message names which case you hit: "cannot set isolation when joining a transaction" for a plain nested call, "cannot set transaction isolation in a nested transaction" on the savepoint path (`requires_new: true`, or a non-joinable outer transaction - which is what transactional fixtures give you on 7.2 and 8.0). So on 7.2 and 8.0 this error often first appears in specs around code that runs flat in production. Transactional test fixtures wrap each example in a non-joinable transaction, so on 7.2 and 8.0 even a flat `transaction(isolation:)` raises in specs, and on 8.1+ it is validated then silently ignored (the block never runs at that isolation); either way set `self.use_transactional_tests = false` on that spec - flattening does not help. Flattening fixes the nesting in production code, running each chunk in its own isolated transaction:
 
 ```ruby
-slice_ids.each do |slice|
+Account.ids.each_slice(200) do |slice|
   ApplicationRecord.transaction(isolation: :read_committed) do
     Account.where(id: slice).lock("FOR UPDATE").each(&:recompute_balance!)
   end
