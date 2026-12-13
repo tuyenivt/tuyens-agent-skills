@@ -9,7 +9,7 @@ metadata:
 user-invocable: true
 ---
 
-> **Behavioral directive:** Load `Use skill: behavioral-principles` before executing this workflow. These rules govern every step that follows. Then load `Use skill: stack-detect` - the detected stack shapes Sections 3 through 7, 10 and 11 (caching, resiliency, indexing engine, concurrency runtime, observability, capacity, guardrail vocabulary, compatibility, API conventions); when no project context exists, use the stack stated in the request. If a delegated skill is unavailable (standalone use), apply the section's inline instructions on judgment and say so in the output. Delegated skills supply analysis method, not structure: this skill's output contract is the only one - absorb their findings into its sections and never emit their own Output blocks. Two exceptions: Review Mode emits `architecture-review-lens`'s structure, and a loaded house pattern governs headings, order, and metadata slots (Audience and house format, below).
+> **Behavioral directive:** Load `Use skill: behavioral-principles` before executing this workflow. These rules govern every step that follows. Then load `Use skill: stack-detect` - the detected stack shapes Sections 3 through 7, 10 and 11 (caching, resiliency, indexing engine, concurrency runtime, observability, capacity, guardrail vocabulary, compatibility, API conventions); when no project context exists, use the stack stated in the request. If a delegated skill is unavailable (standalone use), apply the section's inline instructions on judgment and say so - in New Design Mode as a Section 1 Assumptions item naming the skill and the section it would have shaped, in Review Mode in the lens's Review Context. Delegated skills supply analysis method, not structure: this skill's output contract is the only one - absorb their findings into its sections and never emit their own Output blocks. Two exceptions: Review Mode emits `architecture-review-lens`'s structure, and a loaded house pattern governs headings, order, and metadata slots (Audience and house format, below).
 
 # Architecture Design -- Staff Edition
 
@@ -118,7 +118,7 @@ The Staff-Level Summary ships at every depth. At `quick`, produce template Secti
 ## Rules
 
 - Boundaries and data ownership first, not classes or endpoints
-- Every component states a primary failure mode and isolation guarantee
+- Every component states a primary failure mode; every module boundary states its failure isolation guarantee
 - Every significant decision states at least one trade-off and one rejected alternative with reason
 - No implementation code; describe components, responsibilities, and interactions
 - Make conflicting constraints explicit; propose resolution options
@@ -141,7 +141,7 @@ Use skill: `nfr-specification` to elicit and structure non-functional requiremen
 
 ### 2. System Context and Boundaries
 
-Use skill: `system-boundary-design` for formal boundary modeling. When the codebase is readable, Use skill: `architecture-guardrail` for the boundary violations it detects there; with documents only it is not loaded, and Section 10's constraints, or at `quick` the Must Not Cross cells, derive from Section 2's boundaries alone; external systems are Communication Model parties, never Module Boundaries rows. Restate each as a forward constraint in Section 10's Architecture Constraints, or at `quick` in the Must Not Cross cell. It emits review findings, not authored rules. Use skill: `review-blast-radius` to size a Shared cell in Boundary Contracts - run as if the boundary's own change were the diff; its overall `Blast Radius:` value only.
+Use skill: `system-boundary-design` for formal boundary modeling. When the codebase is readable, Use skill: `architecture-guardrail` for the boundary violations it detects there; with documents only it is not loaded, and Section 10's constraints, or at `quick` the Must Not Cross cells, derive from Section 2's boundaries alone; external systems are Communication Model parties, never Module Boundaries rows. Restate each as a forward constraint in Section 10's Architecture Constraints, or at `quick` in the Must Not Cross cell. It emits review findings, not authored rules. Use skill: `review-blast-radius` to size a Shared cell in Boundary Contracts - run as if the boundary's own change were the diff; its overall `Blast Radius:` value only, without the contract-break parenthetical; in its two-state form, the mitigated value when the `Mitigation:` line's leading tag is `in-place:`, the unmitigated one when it is `required:`.
 
 For each boundary state: what crosses (data, commands, events), what must NOT cross (domain internals), failure isolation guarantee.
 
@@ -161,7 +161,7 @@ For each data boundary: consistency guarantee, partial-failure behavior, recover
 
 ### 5. Failure and Risk Analysis
 
-Use skill: `ops-failure-classification` for its Failure Type vocabulary only, in the Scenario column - its block, Evidence line included, is not emitted here. Use skill: `failure-propagation-analysis` for cascading paths. Use skill: `review-blast-radius` for impact scope per scenario. Use skill: `ops-resiliency` for mitigation patterns. Use skill: `architecture-concurrency` for concurrency risk.
+Use skill: `ops-failure-classification` for its Failure Type vocabulary only, in the Scenario column - its block, Evidence line included, is not emitted here. Use skill: `failure-propagation-analysis` for cascading paths. Use skill: `review-blast-radius` for impact scope per scenario - its overall value, read as in Section 2. Use skill: `ops-resiliency` for mitigation patterns. Use skill: `architecture-concurrency` for concurrency risk.
 
 For each high-risk scenario: failure mode, blast radius (Narrow / Moderate / Wide / Critical), mitigation. Cover backpressure and retry amplification explicitly - hand-waved retry storms are a common cause of cascading failure.
 

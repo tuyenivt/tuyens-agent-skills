@@ -27,7 +27,7 @@ Required: a signal URL, ID, or pasted signal, or for a suspicious access pattern
 
 - Confirm before any rung above 1: scanner noise - sweeps answered 404 or blocked - is the common case, and a revoke or disable on noise is harm this skill caused
 - The signal is read-only: never archive, mute, re-rate, or assign it. A tuning - a detection-rule threshold, a suppression, or an AAP passlist entry (formerly exclusion filter) - is named as an action only on a scanner-noise verdict, and never loosens a rule that matched a real payload, blocked or in monitoring mode
-- Every rung emitted names the owner of its lever from the Step 4 ladder and an ETA in minutes; a lever the code path shows broken is named as broken in the item, or as an Evidence bullet when its rung is not emitted; only rungs whose When holds are emitted
+- Every rung emitted names the owner of its lever from the Step 4 ladder and an ETA in minutes - the time to apply the lever, marked `(assumed)` when the source gives none; a lever the code path shows broken is named as broken in the item, or as an Evidence bullet when its rung is not emitted; only rungs whose When holds are emitted
 - Preserve before a session or token purge (rung 3): it deletes the rows that show what the actor held - snapshot them, and export the actor's log window by IP and by touched account from 60 min before first seen; rotation and disable delete nothing
 - Escalation floor, stated so nothing below it is argued case by case: succeeded access to a revenue or auth path, any data read or export by the actor, a valid credential in the actor's hands, code execution or SSRF reaching an internal host, or an Exploit Prevention detection (a rule naming exploitation), blocked or not, escalates to the security owner now; other blocked attempts and scanner noise never do
 - A check that only an unreachable system would answer is `Not run`, never skipped silently; a row the signal type cannot have (auth on an unauthenticated sweep, qualification on a non-AAP signal) is `n/a`
@@ -56,7 +56,7 @@ Volume decides nothing about effect; it separates **targeted** (sustained agains
 ```
 Bad:  SQL injection signal from 203.0.113.9 -> Confirmed - uncontained; rotate the DB credentials
 Good: SQL injection signal from 203.0.113.9; every request marked blocked, one-pass sweep across 380 paths
-      -> False positive / scanner noise; containment: existing block holds; tune: suppress notifications for the sweep pattern - detection-rule owner; escalation: Not met - no effect shown
+      -> False positive / scanner noise; containment: existing block holds; tune: suppress notifications for the sweep pattern, detection rule and block unchanged - detection-rule owner; escalation: Not met - no effect shown
 ```
 
 ### Step 3 - Resources and Verdict
@@ -113,7 +113,7 @@ Time window: {first to last event{, continuing} | unknown - <what would establis
 - {each check that could not be run: "Not run - <what was inaccessible>"; a row the signal type cannot have: "n/a - <row>"}
 
 ### Containment
-- [ ] {lever{ (broken: <what fails> - use <alternative, or "none found">)} - owner - ETA in minutes | existing block holds{ - nothing further} | no effect - <why>{ - nothing further} | nothing further - <what would settle it> | tune: <threshold, suppression, or passlist entry> - <owner>}
+- [ ] {lever{ (broken: <what fails> - use <alternative, or "none found">)} - owner - ETA in minutes{ (assumed)} | existing block holds{ - nothing further} | no effect - <why>{ - nothing further} | nothing further - <what would settle it> | tune: <threshold, suppression, or passlist entry> - <owner>}
 
 ### Evidence Preserved
 - [ ] {capture to perform before rung 3 - session or token rows snapshotted, actor log window exported by IP and by account | nothing to preserve - rung 3 not recommended}
@@ -131,7 +131,7 @@ Time window: {first to last event{, continuing} | unknown - <what would establis
 - [ ] Step 2: every row read, marked Not run, or n/a; Access succeeded set from effect rows only; targeted or sweep decided
 - [ ] Step 3: actor, targets, accounts, data classes, hole, and Time window set; Verdict follows the Access succeeded value
 - [ ] Step 4: only triggered rungs emitted, each with lever, owner, and ETA in minutes; rungs above 1 only on a Confirmed verdict; capture item ahead of rung 3
-- [ ] Step 5: Escalation line states the trigger met or the floor not crossed
+- [ ] Step 5: Escalation line states the trigger met, the floor not crossed, or Unknown with what would decide it
 - [ ] Every Not run check reaches Remaining Uncertainty
 
 ## Avoid

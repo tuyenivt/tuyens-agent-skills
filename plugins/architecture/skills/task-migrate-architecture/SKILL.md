@@ -457,8 +457,9 @@ Duration:
      | Step | Action | Pre-condition | Lock Risk (grade None - DML only (`backend-db-migration`'s `Low - DML only`) / Low / High / Very High, type, duration, timeout and retry) | Rollback | Validation |
      A compound change runs one cycle per sub-change in dependency order, each cycle's
      phases numbered separately; combine cycles only when steps share a deploy or lock
-     window. Insert additional deploy phases and renumber as needed; a purely additive
-     change emits one phase, named Apply. -->
+     window. Insert additional deploy phases and renumber as needed; a defaulted column
+     on any path but metadata-only (an online InnoDB rebuild included) emits backend-db-migration's
+     Expand, Migrate and Promote; any other purely additive change emits one phase, named Apply. -->
 
 ### Phase Summary
 

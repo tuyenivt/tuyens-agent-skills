@@ -30,7 +30,7 @@ This procedure is the only method; there is no second scale to reconcile it agai
 
 **Raw score.** Start, then apply every modifier that fits:
 
-- Start at 50 when an observed signal links the suspect to the symptom in time or place (a deploy at onset, errors on one region) and the mechanism is plausible; start at 25 when either is speculative - a pattern match, or an anecdote such as a user report, without observed linkage
+- Start at 50 when an observed signal links the suspect to the symptom in time or place (a deploy at onset, errors on one region) and the mechanism is plausible; start at 25 when either is speculative - resemblance to a known failure pattern, or an anecdote such as a user report, without observed linkage
 - +15 for the first piece of direct evidence at the failure point that bears on this hypothesis's own claim (stack trace there, a resource metric showing saturation, or a query result showing the failed state; the shared symptom's trace or metric scores for none)
 - +10 for each further independent direct signal, at most two (+20). Independent means a different subsystem or a different kind of measurement, not one fact read twice - two cuts of one metric are one signal
 - +10 when an independent pattern matches the mechanism's prediction (e.g., regional error distribution matches a canary rollout order)

@@ -51,7 +51,7 @@ Collect the entities, states, actors and roles, flows, invariants, and contracts
 
 ### Step 4 - Register and analyze
 
-Use skill: `requirements-analysis` to register every requirement, then run its ambiguity, conflict, completeness, and feasibility patterns against the Step 3 list. When the requirements state or imply a latency, volume, availability, or retention figure, Use skill: `nfr-specification` for the conflicts and infeasible targets among those figures only. Each becomes a Conflict or Infeasible finding citing each row the figures constrain; a stated figure that constrains no registered row is registered as its own row (Source its section or line) so the finding has an R-ID to cite; `nfr-specification`'s output block is not emitted, because design Section 1 owns it. Check each row against the supplied Constraints as one more conflict source; each finding a constraint bears on is listed on the header's Constraints line after the supplied text.
+Use skill: `requirements-analysis` to register every requirement, then run its ambiguity, conflict, completeness, and feasibility patterns against the Step 3 list. When the requirements state or imply a latency, volume, availability, or retention figure, Use skill: `nfr-specification` for the conflicts and infeasible targets among those figures only. Each becomes a Conflict or Infeasible finding citing each row the figures constrain; a stated figure a Conflict or Infeasible finding cites and that constrains no registered row is registered as its own row (Source its section or line) so the finding has an R-ID to cite; `nfr-specification`'s output block is not emitted, because design Section 1 owns it. Check each row against the supplied Constraints as one more conflict source; each finding a constraint bears on is listed on the header's Constraints line after the supplied text.
 
 With a prior analysis, carry its IDs and apply `requirements-analysis`'s re-run rules; name each row the revision drops, and each Implied row the requester declined, on the header's Source line.
 
@@ -66,7 +66,7 @@ For each row whose System impact is neither `none` nor `UI only`, name what the 
 | A change to an API, event, export, or report already consumed elsewhere | `ops-backward-compatibility` | `compatible: {Yes \| No \| No (unverified)} - <who is affected>` per row of the atomic's Changes Assessed table (one per discrete change, direction, and consumer class), separated by `; `, opening the row's What the design must decide cell |
 | At least one impacted row, over the impacted rows taken together | `review-blast-radius` | The header's Blast radius line, read as if the impacted surface were the change |
 
-Findings from these atomics land in a finding's Design consequence line or in the Design Consequences table; no atomic output block is emitted.
+Findings from these atomics land in a finding's Design consequence line, in the Design Consequences table, or - for `review-blast-radius` - on the header's Blast radius line; no atomic output block is emitted.
 
 ### Step 6 - Word for the requester
 

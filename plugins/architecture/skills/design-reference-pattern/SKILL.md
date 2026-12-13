@@ -18,7 +18,7 @@ user-invocable: false
 
 - **A reference supplies shape, not substance.** Never carry a fact, entity name, decision, number, or diagram element from a filled reference into the new document. Contamination is this skill's primary failure mode.
 - **House structure wins on shape; required substance is never dropped.** Content the workflow requires that has no house section a reader would look in goes under an appendix heading when the deliverable carries an appendix, else into a clearly named section appended after the last skeleton section - with one line saying why it was added.
-- **Never invent a house pattern.** No usable reference means the built-in template and `Source: built-in`; a reference that was supplied but rejected is still named under `Rejected`, so the caller can see it was considered. A pattern read from fewer than three headings, or whose skeleton carries an `<unseen>` gap, is partial: `Confidence: Low` when no complete reference sits beside it, otherwise a cap on the aspects it contributes.
+- **Never invent a house pattern.** No usable reference means the built-in template and `Source: built-in`; a reference that was supplied but rejected is still named under `Rejected`, so the caller can see it was considered. A pattern read from fewer than three headings, whose skeleton carries an `<unseen>` gap, or from a fragment classified as its nearest kind, is partial: `Confidence: Low` when no complete reference sits beside it, otherwise a cap on the aspects it contributes.
 - **Read narrowly.** Only the supplied references and, at most, one instruction file's pointer section. Do not scan the project for more documents.
 
 ## Patterns
@@ -47,7 +47,7 @@ Extraction differs by kind. Classify before extracting.
 
 For "not a design doc": name which artifact it looks like in `Rejected` and set it aside; fall back to the built-in template only when no valid reference remains. A fragment matching no kind's signals classifies as the nearest kind and caps the aspects it contributes. Status does not change the kind: a complete design still marked Draft is extracted as an approved design is, and its `Source` line adds `(draft)`. Whatever the kind, continue - do not stop the workflow.
 
-Several references that survive Step 1: the most recent approved design wins on depth, tone, diagram tool and types (a template's stated tool counts only where no approved design shows one; Step 1 settles a clash with `Tool:`), a blank template wins on skeleton and metadata slots; with no template, the most recent approved design wins those too. Record any divergence in `Divergence`.
+Several references that survive Step 1: the most recent approved design wins on depth, tone, terminology, diagram tool and types (a template's stated tool counts only where no approved design shows one; Step 1 settles a clash with `Tool:`), a blank template wins on skeleton and metadata slots; with no template, the most recent approved design wins those too. Record any divergence in `Divergence`.
 
 ### The built-in template
 
@@ -90,6 +90,7 @@ House pattern:
   Terminology: {house terms | none observed}
   Tone: {first-person plural | impersonal | passive | none observed}
   Omits: {content the house pattern has no heading for | none}
+  Appendix: {carried | not carried} - {stated by the caller | <the house appendix heading or template instruction that decides it> | no appendix heading or instruction in the pattern}
   Divergence: {one line per disagreement between references or against a Design Docs key | none}
   Other keys: {unrecognized Design Docs keys, verbatim | none}
   Attribution: {one sentence naming every reference followed, or "built-in template"}

@@ -236,7 +236,7 @@ Omit empty sections (Backlog, Spikes, Scope and Risk Flags, Assumptions).
 - [ ] **Tasks:** each has Name, Type (from enum), Description, Traces-to, Depends-on, Size; L/XL and deep-dive-citing tasks cite complexity signals; XL carries Split and sits under Backlog, and a task shipping in waves carries Split whatever its size; team/system named when external; Ops Readiness includes observability/rollback when the design implies them
 - [ ] **Dependencies:** critical path named by hop count with a "why" sentence; spikes cited by `SP<n>` where tasks depend on them
 - [ ] **Flags:** each flag carries a verdict; design gaps surfaced; spikes have Question + Done + Time-box
-- [ ] **Assumptions and Open Questions** populated when the design left decisions open or a task departs from the design's text
+- [ ] **Assumptions and Open Questions (Steps 3-5):** populated when the design left decisions open or a task departs from the design's text
 
 ---
 

@@ -43,9 +43,9 @@ The readers are the people the caller names: a document's own approver or review
 
 | Architecture / Domain | Typical reader | Vocabulary | Diagrams in body | Body budget | Appendix carries |
 | --- | --- | --- | --- | --- | --- |
-| High / High | Peer architect on this system | Raw terms; no current-state recap | 1 | ~1 page | Mechanism detail and rejected alternatives, compactly - this reader asks rather than reads |
+| High / High | Reviewer on this system whose own writing shows architecture fluency (often a peer architect) | Raw terms; no current-state recap | 1 | ~1 page | Mechanism detail and rejected alternatives, compactly - this reader asks rather than reads |
 | Low / High | Long-tenure engineer or promoted lead who now signs off | Gloss once, anchored to a named domain object; never re-explain the domain | 2-3 | ~2 pages | Mechanism detail, NFR figures, rejected alternatives |
-| High / Low | Platform, security, or external architect | Raw terms | 2, current state first | ~2 pages | Domain glossary |
+| High / Low | Reviewer whose own writing shows architecture fluency, from outside this system (often a platform, security, or external architect) | Raw terms | 2, current state first | ~2 pages | Domain glossary |
 | Low / Low | Manager, exec, or stakeholder new to this system | Term plus consequence, in outcome and risk language; no mechanism | 2, current state first, heavily labelled | ~1 page | Everything technical |
 
 Both Low-domain rows gain a current-state section on top of the page figure, per the rule below.

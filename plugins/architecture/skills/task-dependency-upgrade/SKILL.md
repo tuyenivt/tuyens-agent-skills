@@ -92,11 +92,11 @@ State the security status of both versions regardless of whether the upgrade is 
 
 ### Step 6 - Migration Effort Estimate
 
-Aggregate the effort from Step 3 and any compatibility work from Step 4. Total = the largest component effort, bumped one size when two or more components share that size **and that size is M or above**; `None` components are skipped, not counted toward the bump - three S components stay S, since a small config change does not become medium by having three parts - and XL never bumps further; Compatibility resolution reads `None` when the Compatibility Issues table is empty. The Size guidance below profiles the upgrade as a whole and sets a floor for the Total only when the change class it names is actually present - a runtime *major* upgrade is XL; a minor or feature release of the same runtime takes the size its inventory earns; a patch bump is not. It does not classify individual components. Per-dependency verdicts use each dependency's own effort with the batch Risk Level. For multi-dependency requests, for each dependency a `Needs own upgrade` row ships first, and for each hop on a hop-by-hop path, render one breakdown table per dependency (per hop on a hop-by-hop path), then a batch total aggregated from the per-dependency totals by the same rule (XL does not bump further):
+Aggregate the effort from Step 3 and any compatibility work from Step 4. Total = the largest component effort, bumped one size when two or more components share that size **and that size is M or above**; `None` components are skipped, not counted toward the bump - three S components stay S, since a small config change does not become medium by having three parts - and XL never bumps further; Breaking change fixes is the largest effort among the Step 3 changes the table covers (that dependency's or that hop's rows on a per-dependency or per-hop table), bumped by the same rule; Compatibility resolution reads `None` when the Compatibility Issues table is empty. The Size guidance below profiles the upgrade as a whole and sets a floor for the Total only when the change class it names is actually present - a runtime *major* upgrade is XL; a minor or feature release of the same runtime takes the size its inventory earns; a patch bump is not. It does not classify individual components. Per-dependency verdicts use each dependency's own effort with the batch Risk Level. For multi-dependency requests, for each dependency a `Needs own upgrade` row ships first, and for each hop on a hop-by-hop path, render one breakdown table per dependency (per hop on a hop-by-hop path), then a batch total aggregated from the per-dependency totals by the same rule (XL does not bump further):
 
 | Component                | Effort   | Notes                                          |
 | ------------------------ | -------- | ---------------------------------------------- |
-| Breaking change fixes    | None/S/M/L/XL | Per change or aggregate                   |
+| Breaking change fixes    | None/S/M/L/XL | Largest Step 3 effort in this table's scope, bumped by the rule above |
 | Compatibility resolution | None/S/M/L/XL | Transitive conflicts, build tool          |
 | Test and validation      | S/M/L/XL | Test library compat, integration + smoke tests |
 | **Total**                | S/M/L/XL | Combined estimate                              |
@@ -106,7 +106,7 @@ Size guidance:
 - **S**: Config changes only, no API changes, well-supported migration path
 - **M**: A few API changes, one compatibility fix, low test surface impact
 - **L**: Multiple API changes, behavior changes requiring logic review, significant test updates
-- **XL**: Architectural changes, namespace migrations, runtime major upgrade - should be a dedicated epic
+- **XL**: Architectural changes, a namespace migration across most of the codebase (javax -> jakarta; a package move confined to a few call sites is a `rename` at its own size), runtime major upgrade - should be a dedicated epic
 
 ### Step 7 - Risk Assessment
 
@@ -253,7 +253,7 @@ Output header: `# Upgrade Assessment Review` and use the output structure define
 - **Data compatibility**: {whether rollback is clean or requires data handling}
 - **Window**: {how long rollback is feasible post-deploy}
 - **Exposure control**: {feature flag | canary | blue-green | rolling update | one-shot script | big bang (as proposed) - {why nothing finer exists}}
-- **Deploy order**: {component order from dependency-impact-analysis | single deployable}
+- **Deploy order**: {component order from dependency-impact-analysis | <prerequisite> first, then the bump | single deployable}
 - **Point of no return**: {the irreversible step - gate: <verification before it> - backup: <export before it> - roll forward: <the action> | none}
 
 ## Recommended Next Steps
@@ -277,7 +277,7 @@ Output header: `# Upgrade Assessment Review` and use the output structure define
 - [ ] Step 6: per-component efforts aggregated by the stated rule; one table per dependency plus a batch total on multi-dependency requests and when a `Needs own upgrade` row ships first or the path ships hop by hop
 - [ ] Step 7: all four risk factors levelled and the Summary Risk Level derived from them
 - [ ] Step 8: rollback plan addresses data compatibility and exposure control, not just "revert the version"
-- [ ] Step 9: Go/No-Go recommendation is a single enum value, actionable for a spike ticket; per-dependency verdicts and PR sequence given when multi-dependency, when a `Needs own upgrade` row ships first, or when the path ships hop by hop; Recommended Next Steps and Assumptions filled
+- [ ] Step 9: Go/No-Go recommendation is a single enum value, actionable for a spike ticket; per-dependency verdicts and PR sequence given when multi-dependency, when a `Needs own upgrade` row ships first, or when the path ships hop by hop; Recommended Next Steps filled; Assumptions listing every default taken, omitted when none was
 
 ## Avoid
 
