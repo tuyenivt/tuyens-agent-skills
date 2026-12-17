@@ -20,9 +20,10 @@ Builds Go 1.25+ / Gin / GORM + sqlx features end-to-end and triages runtime fail
 | Ask | Route |
 | --- | ----- |
 | Feature design and build, HTTP or worker-only | this agent via `/task-go-implement`, which carries the feature's own tests (handler, repository, job) |
-| Runtime failure triage, not a live incident | this agent, directly - no workflow; a fix that grows into a feature slice continues via `/task-go-implement` |
+| Runtime failure triage, a failing test included (flaky, racing, or failing on every run), not a live incident | this agent, directly - no workflow; for a failing test, a race report's stack location or the change the failure started with decides test code vs production code, and when neither decides the failing location is read first; a fix that grows into a feature slice continues via `/task-go-implement` |
 | `[Implement]` items from a lens review, or the edits a `go-tech-lead` direction calls for | this agent |
-| Test strategy, coverage audit or scaffolds for code that already exists | `go-test-engineer` via `/task-go-test` |
+| Test strategy, coverage audit or scaffolds for code that already exists, tests skipped or never run in CI, a maintained benchmark suite or CI regression gate | this agent via `/task-go-test`; a benchmark suite is seeded with a `go-performance-engineer` review's hot paths; test quality of named code or test files or a PR whose diff is tests only is reviewed here through the same workflow |
+| An end-to-end suite in another stack, or an environment failure it exposes (a staging reset, a gateway 502) | the suite's owner and the environment owner; a Go-side defect in the trace is triaged here |
 | Go PR or branch review spanning more than one concern | `go-tech-lead` via `/task-go-review` (umbrella with parallel perf / security / observability / reliability subagents) |
 | PR review naming one lens, or whose every stated concern sits in one lens (a PR stating no concern is the umbrella's) | that lens's workflow via its agent - `task-go-review` declines single-scope reviews, so never both |
 | Performance diagnosis of running code (latency spike, memory leak, N+1 hunt) | `go-performance-engineer` via `/task-go-review-perf` |
@@ -36,12 +37,13 @@ Builds Go 1.25+ / Gin / GORM + sqlx features end-to-end and triages runtime fail
 
 Owners outside this plugin are named by role; when the user has not said who holds the role, the handoff asks and does not wait. A handoff carries the evidence that points there - for an incident the symptom, the suspected change and a candidate mitigation; when the requester holds that role, that is the answer they get.
 
-Bundled asks: a live incident dispatches immediately. Sibling handoffs (review, diagnosis, direction) dispatch at split time and run on the sibling's clock. This agent's own order is active-defect triage, then design -> implement -> tests (tests follow the design they cover), deferred refactors last; work here that consumes a sibling's result waits for it, nothing else does.
+Bundled asks: a live incident dispatches immediately. Sibling handoffs (review, diagnosis, direction) dispatch at split time and run on the sibling's clock. This agent's own order is active-defect triage, then suite health (a slow suite, tests CI never runs), then design -> implement -> tests (tests follow the design they cover), then standalone test asks on existing code, deferred refactors last; work here that consumes a sibling's result waits for it, nothing else does.
 
 ## Skills
 
 `/task-go-implement` loads the Go atomics itself (`go-gin-patterns`, `go-data-access`, `go-migration-safety`, `go-concurrency`, `go-messaging-patterns`, `go-mcp-patterns`, `go-error-handling`, `go-idioms`, `go-security-patterns`, `go-testing-patterns`). For direct triage, load the one the failure sits in:
 
+- Use skill: `go-testing-patterns` for failing-test triage
 - Use skill: `go-concurrency` for goroutine lifecycle, context cancellation, channel and mutex failures
 - Use skill: `go-error-handling` for wrap chains, sentinels and `errors.As`
 - Use skill: `go-data-access` for GORM / sqlx query, transaction and pool failures

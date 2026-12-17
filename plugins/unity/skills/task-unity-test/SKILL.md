@@ -1,7 +1,7 @@
 ---
 name: task-unity-test
-description: Unity test strategy and scaffolding - EditMode rules coverage, PlayMode limits, seeded determinism, NSubstitute, test asmdefs, batch-mode CI.
-agent: unity-test-engineer
+description: Unity test strategy, scaffolding and review - EditMode rules coverage, PlayMode limits, seeded determinism, NSubstitute, test asmdefs, batch-mode CI.
+agent: unity-engineer
 metadata:
   category: mobile
   tags: [unity, testing, edit-mode, play-mode, unity-test-framework, nsubstitute, determinism, asmdef, ci, workflow]
@@ -21,6 +21,7 @@ Unity-aware test strategy and scaffolding across EditMode and PlayMode, built on
 - Coverage-gap assessment across the rules core and the engine glue
 - Scaffolding tests for an under-covered rules layer, save migration, or screen
 - Test pyramid review
+- Reviewing existing tests - named files, or a PR whose diff is tests only - for false passes, flake, and wrong layers
 - Adding failure-path tests to happy-path-only tests
 - Diagnosing a test that passes locally and fails in CI, or passes alone and fails in a suite
 
@@ -45,7 +46,7 @@ A value that cannot be read, including one whose file is absent, is recorded as 
 
 ### STEP 2 - READ CODE UNDER TEST AND EXISTING TESTS
 
-Ground output in project conventions, not generic templates.
+Ground output in project conventions, not generic templates. On a Suite Review the tests under review are the named test files, the test files covering named code, or on a PR or branch the test files `git diff --name-only <base>...<branch>` lists (`<branch>` the branch under review, `HEAD` when checked out; `<base>` the base the ask names, else the default branch); each is read whole, with the production code it exercises.
 
 Use skill: `unity-architecture-patterns` for the engine-free boundary and the `IClock` / seeded-generator seams this step looks for.
 
@@ -58,7 +59,7 @@ Use skill: `unity-architecture-patterns` for the engine-free boundary and the `I
 
 If no existing tests or CI exist: say so, propose conventions explicitly, and give the STEP 8 invocations as the CI starting point rather than designing a whole pipeline.
 
-**When no engine-free assembly exists**, the rules-layer targets are blocked on creating one - and when no asmdef holds the code under test at all, every P1-P4 target is, since a custom asmdef cannot reference `Assembly-CSharp` - and a whole-project re-layering is not the recommendation. Scope the extraction to the P1-P3 targets (the save DTO and its migration chain, the rules the game is graded on, the monetized paths); P4 targets, and PlayMode tests of types left in `Assembly-CSharp`, stay blocked and are listed as follow-on extraction; the remaining scripts stay in `Assembly-CSharp`. Say which files move. The DTO types and migration steps move; a `JsonUtility` or other engine call stays in the runtime assembly behind them. State the rejected alternative - testing those rules in PlayMode where they currently sit - and why it loses: a domain reload and scene load per run, forever, and ambient time or randomness still cannot be injected. Write the extraction as the first entry in `Gaps to close` (after adding the Test Framework where STEP 1 recorded it `absent`), not as a precondition that stops the deliverable. Scaffolds requested before the extraction exists include the minimal extraction of the types they test - tests cannot compile against code still in `Assembly-CSharp` - and leave the rest of the extraction as the plan. Where the project has no save loader or migration at all, the scaffold defines the first one and says so; it is not presented as extracted code.
+**When no engine-free assembly exists**, the rules-layer targets are blocked on creating one - and when no asmdef holds the code under test at all, every P1-P4 target is, since a custom asmdef cannot reference `Assembly-CSharp` - and a whole-project re-layering is not the recommendation. Scope the extraction to the P1-P3 targets (the save DTO and its migration chain, the rules the game is graded on, the monetized paths); P4 targets, and PlayMode tests of types left in `Assembly-CSharp`, stay blocked and are listed as follow-on extraction; the remaining scripts stay in `Assembly-CSharp`. Say which files move. The DTO types and migration steps move; a `JsonUtility` or other engine call stays in the runtime assembly behind them. State the rejected alternative - testing those rules in PlayMode where they currently sit - and why it loses: a domain reload and scene load per run, forever, and ambient time or randomness still cannot be injected. Write the extraction as the first entry in `Gaps to close` (after adding the Test Framework where STEP 1 recorded it `absent`), not as a precondition that stops the deliverable; a Suite Review alone reports the absence as one `[Recommend]` finding on the asmdef layout. Scaffolds requested before the extraction exists include the minimal extraction of the types they test - tests cannot compile against code still in `Assembly-CSharp` - and leave the rest of the extraction as the plan. Where the project has no save loader or migration at all, the scaffold defines the first one and says so; it is not presented as extracted code.
 
 ### STEP 3 - THE UNITY 2D TEST PYRAMID
 
@@ -209,10 +210,11 @@ Measure rather than guess: run the coverage invocation from STEP 8 scoped to the
 - "What tests are missing?" -> Coverage Assessment
 - "Write tests for X" / "scaffold" -> Test Scaffolds
 - "Why does this test fail in CI / only in a suite?" -> Flake Diagnosis
+- "Review these tests" / a PR whose diff is tests only -> Suite Review
 - "Test strategy" / "test plan" -> Strategy Doc
 - Unclear -> default to Strategy Doc
 
-More than one rule matching is the normal case, not a conflict: produce every deliverable that matched, in this order, separated by `---`: Coverage Assessment -> Flake Diagnosis -> Strategy Doc -> Test Scaffolds. A coverage question against a project with no engine-free assembly always matches both Coverage Assessment and Strategy Doc, because the extraction plan is the answer and only the Strategy Doc holds it. A request that matches only Flake Diagnosis gets only that deliverable, plus the shared opening lines and any `Outside this deliverable` line.
+More than one rule matching is the normal case, not a conflict: produce every deliverable that matched, in this order, separated by `---`: Coverage Assessment -> Flake Diagnosis -> Suite Review -> Strategy Doc -> Test Scaffolds. A coverage question against a project with no engine-free assembly always matches both Coverage Assessment and Strategy Doc, because the extraction plan is the answer and only the Strategy Doc holds it. A request that matches only Flake Diagnosis gets only that deliverable, plus the shared opening lines and any `Outside this deliverable` line.
 
 Where two deliverables share a field, state it once in the deliverable that owns it and reference it from the other rather than restating. The prioritized list and `Coverage targets` are owned by the Strategy Doc: a Coverage Assessment emitted alongside one replaces its `Prioritization` section with a one-line pointer to `Gaps to close`, and its `Coverage targets` line with a pointer to the Strategy Doc's.
 
@@ -225,7 +227,7 @@ The first deliverable opens with these two lines, written once per response; a d
 
 A stopped run (below the floor, or the version unknown with no answer possible) emits the engine line and one sentence saying why, and nothing else.
 
-After the last deliverable, defects seen while reading that no deliverable covers - a production bug, a non-deterministic rule outside the question - are listed under `**Outside this deliverable:**`, one line each: `file:line - defect -> owner` (`task-unity-review` for production code). A production defect a scaffolded or planned test fails on is one of these, and the test stays as written. Any other defect a deliverable already covers is not repeated there; a CI fix goes where the response has a slot for it (`CI harness`, `Gaps to close`, a Flake Diagnosis cause when it is one) and is an Outside line only when it has none. Omit the line when there are none.
+After the last deliverable, defects seen while reading that no deliverable covers - a production bug, a non-deterministic rule outside the question - are listed under `**Outside this deliverable:**`, one line each: `file:line - defect -> owner` (`task-unity-review` for production code). A production defect a scaffolded, planned, or reviewed test fails on or exposes is one of these, and the test stays as written. Any other defect a deliverable already covers is not repeated there; a CI fix goes where the response has a slot for it (`CI harness`, `Gaps to close`, a Flake Diagnosis cause or a Suite Review finding when it is one) and is an Outside line only when it has none. Omit the line when there are none.
 
 Only Test Scaffolds carry the `ran | not run` Verification block; a Flake Diagnosis's Verification line states the proof to run, and the other deliverables carry none.
 
@@ -279,6 +281,21 @@ The Lead finding, when no fast layer exists, says it must be extracted and which
 
 Every cause found gets its own section.
 
+**Suite Review:** every test in the STEP 2 scope judged against STEPS 3-9. Every finding carries exactly one label: `[Must]` when a test can pass while the behaviour it names is broken, fails without a code change (ambient time or randomness, an unbounded wait, static state surviving between tests), cannot compile for its platform, or runs under a harness that reports green regardless (STEP 8); `[Recommend]` otherwise. `[Must]` first, then by file and line. The Verdict reads `Sound` when no finding is `[Must]`; with no finding, no `###` block is emitted.
+
+```markdown
+## Unity Test Suite Review
+
+- **Scope:** {the STEP 2 scope} - {n} test files
+- **Verdict:** {Sound | Unsound - {n} Must / {n} Recommend}
+
+### [{Must | Recommend}] {file:line}
+
+- **Rule:** {the STEP 3-9 rule broken}
+- **Effect:** {what the test fails to catch, or why it fails without a code change}
+- **Fix:** {the change, in the test, its asmdef, or the CI invocation}
+```
+
 **Test Scaffolds:** ready-to-run files using project conventions:
 
 - Right layer for the behaviour - EditMode unless engine behaviour is genuinely under test
@@ -327,7 +344,7 @@ Run the suite for the scaffold's platform (`-testPlatform EditMode` or `PlayMode
 - [ ] Step 1: behavioral-principles loaded
 - [ ] STEP 1: engine version compared numerically to `6000.3.x`, below-floor stopped rather than degraded
 - [ ] STEP 1: Test Framework presence, substitution, domain reload (from `EditorSettings.asset`), and project surfaces recorded in the Project shape line; anything unreadable carried as `unknown`
-- [ ] STEP 2: `.asmdef` layout read; presence or absence of a `noEngineReferences` rules assembly stated, and where absent, the extraction scoped to the P1-P3 targets
+- [ ] STEP 2: `.asmdef` layout read; presence or absence of a `noEngineReferences` rules assembly stated, and where absent, the extraction scoped to the P1-P3 targets (on a Suite Review alone, one `[Recommend]` finding on the asmdef layout)
 - [ ] STEP 2: code under test, existing tests (found by content), and CI configuration read directly
 - [ ] STEP 2: defects outside every deliverable listed under `Outside this deliverable`, not dropped
 
@@ -347,6 +364,11 @@ Run the suite for the scaffold's platform (`-testPlatform EditMode` or `PlayMode
 - [ ] Every flake cause present diagnosed and reported, not just the first; overlapping causes filed separately with the shared fix named
 - [ ] Harness false-green diagnosed against STEP 8 where the symptom is a false pass
 - [ ] Fixes ordered cheapest-unblocking first, with a verification that would now fail on a broken test
+
+**Suite Review:**
+
+- [ ] Scope taken per STEP 2 - named files, the files covering named code, or the `<base>...<branch>` diff - each read whole
+- [ ] Every test judged against STEPS 3-9; each finding labelled `[Must]` or `[Recommend]`, `[Must]` first; the Verdict matches the `[Must]` count
 
 **Scaffolds:**
 

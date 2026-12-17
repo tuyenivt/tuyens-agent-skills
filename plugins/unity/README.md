@@ -57,7 +57,6 @@ Guidance degrades predictably rather than exploding into a full platform matrix.
 | `unity-tech-lead` | Code review, refactoring guidance, and scene/prefab architecture standards. Reviews for engine-free core discipline, composition over inheritance, and asset-layer hygiene. |
 | `unity-performance-engineer` | Frame budget, GC allocation spikes, draw calls and batching, overdraw, texture memory, physics cost, load time, build size. |
 | `unity-security-engineer` | Save tampering, IAP receipt validation, rewarded-ad grant integrity, secrets in builds, IL2CPP exposure limits, SDK data flow, deep links, store privacy. |
-| `unity-test-engineer` | EditMode and PlayMode strategy, engine-free core coverage, determinism with seeded RNG and injected clocks, NSubstitute, test assemblies, CI batch mode. |
 
 ## Workflow Skills
 
@@ -67,7 +66,7 @@ Guidance degrades predictably rather than exploding into a full platform matrix.
 | `task-unity-review` | `unity-tech-lead` | Staff-level review umbrella - Phases A-E; spawns perf and security subagents in parallel. |
 | `task-unity-review-perf` | `unity-performance-engineer` | Performance review for frame budget, GC spikes, batching, overdraw, texture memory, physics, load time, build size. |
 | `task-unity-review-security` | `unity-security-engineer` | Security review for save tampering, IAP and rewarded-ad grant integrity, secrets, SDK data flow, deep links, privacy. |
-| `task-unity-test` | `unity-test-engineer` | Test strategy and scaffolding across EditMode and PlayMode, with determinism, test assemblies, and CI batch mode. |
+| `task-unity-test` | `unity-engineer` | Test strategy, scaffolding and review of existing tests across EditMode and PlayMode, with determinism, test assemblies, and CI batch mode. |
 
 > Unity does not review API contract design - a game client consumes contracts rather than designing them. A finding that the game mishandles a contract stays in-plugin; a finding that the contract itself is wrong hands off to the team owning that service.
 

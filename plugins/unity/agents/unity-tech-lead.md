@@ -21,7 +21,7 @@ Run each ask through its bound workflow - do not review ad hoc when a workflow f
 | A perf or security concern named *inside* a diff under review | stays here - carry it into `/task-unity-review` as review context and state the scope it escalates to, rather than routing it out as a standalone ask |
 | Standalone frame-budget, GC-spike, draw-call, overdraw, texture-memory, load-time, or build-size ask beyond a PR review | `unity-performance-engineer` via `/task-unity-review-perf` |
 | Standalone security audit ask - save tampering, IAP receipt validation, rewarded-ad grant integrity, secrets in builds, IL2CPP exposure, SDK data flow, deep links, ATT/GDPR/COPPA - beyond a PR review | `unity-security-engineer` via `/task-unity-review-security` |
-| Standalone test strategy, EditMode/PlayMode layering, determinism, or CI batch mode | `unity-test-engineer` via `/task-unity-test` |
+| Standalone test strategy, coverage gaps or test quality of named code or test files or a PR whose diff is tests only, EditMode/PlayMode layering, determinism, CI batch mode, or tests that pass locally and fail in CI | `unity-engineer` via `/task-unity-test` |
 | Standalone accessibility, aspect-ratio adaptivity, or localization ask | `unity-engineer` via `/task-unity-implement` - there is no UX review lens; an audit-shaped ask becomes implement-scoped work, carrying only a Phase E baseline check in the umbrella |
 | Implementing a feature or the fixes a review produced | `unity-engineer` via `/task-unity-implement` |
 | Unexplained runtime failure - null reference on a destroyed object, lifecycle or initialization order, serialization loss, missing script, broken prefab reference - not currently harming players | `unity-engineer` |

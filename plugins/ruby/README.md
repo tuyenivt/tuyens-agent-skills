@@ -22,7 +22,6 @@ Claude Code plugin for Ruby / Ruby on Rails projects.
 | `rails-performance-engineer` | ActiveRecord N+1 detection, query tuning, Sidekiq throughput, caching strategy, profiling with rack-mini-profiler.                                                               |
 | `rails-observability-engineer` | Structured logging (lograge/semantic_logger), ActiveSupport::Notifications, Sidekiq tracing, correlation IDs, query_log_tags, Sentry/OTel wiring.                              |
 | `rails-reliability-engineer` | Faraday/Net::HTTP timeouts, Sidekiq idempotency/retries/dead-set, Stoplight circuit breakers, after_commit dispatch, AR pool bounds, graceful degradation and recovery under failure. |
-| `rails-test-engineer`        | RSpec strategies, FactoryBot fixtures, Shoulda-matchers, Sidekiq testing, VCR/WebMock, and test pyramid design.                                                                  |
 
 ## Workflow Skills
 
@@ -34,7 +33,7 @@ Claude Code plugin for Ruby / Ruby on Rails projects.
 | `task-rails-review-security`      | `rails-security-engineer`    | Rails-specific security review: strong params, Devise/JWT, Pundit/CanCanCan, mass assignment, Rails-aware OWASP Top 10. Delegate of `task-code-review-security` when stack is Rails.                                                                                                                                                                                                                     |
 | `task-rails-review-observability` | `rails-observability-engineer` | Rails-specific observability review: `ActiveSupport::Notifications`, `query_log_tags`, `lograge`/`semantic_logger`, Sidekiq middleware tracing, Rack correlation IDs, error-tracker gem wiring. Delegate of `task-code-review-observability` when stack is Rails.                                                                                                                                        |
 | `task-rails-review-reliability`   | `rails-reliability-engineer`   | Rails-specific reliability review: Faraday/`Net::HTTP` timeouts, Sidekiq idempotency/retries/dead-set, `Stoplight` circuit breakers, `after_commit`/outbox dispatch, AR connection-pool bounds, graceful degradation and recovery under partial failure. Delegate of `task-code-review-reliability` when stack is Rails.                                                                               |
-| `task-rails-test`                 | `rails-test-engineer`        | Rails-specific test strategy and scaffolding: RSpec, FactoryBot traits, Shoulda-matchers, Pundit policy specs, Sidekiq job specs.                                                                                                                                                                                                                      |
+| `task-rails-test`                 | `rails-engineer`             | Rails-specific test strategy and scaffolding: RSpec, FactoryBot traits, Shoulda-matchers, Pundit policy specs, Sidekiq job specs.                                                                                                                                                                                                                      |
 
 ## Atomic Skills
 

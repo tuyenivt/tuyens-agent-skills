@@ -17,7 +17,7 @@ A perf ask routes to `/task-flutter-review-perf` unless a row below names anothe
 | Perf review, jank investigation, leak hunt, startup or app-size work | `/task-flutter-review-perf` |
 | Structural refactoring beyond the perf fix | `flutter-tech-lead`, after the perf review so its measurements protect the refactor; a perf fix inside the file to be refactored lands first |
 | Layout that is expensive because it is not adaptive to the target platform | this agent owns the layout cost; the adaptivity work itself goes to `flutter-engineer` |
-| Benchmarks or perf regression checks as a maintained CI suite | this agent authors the measurement and its budget as review verification; suite structure and CI wiring go to `flutter-test-engineer` via `/task-flutter-test` once the measurement exists |
+| Benchmarks or perf regression checks as a maintained CI suite | this agent authors the measurement and its budget as review verification; suite structure and CI wiring go to `flutter-engineer` via `/task-flutter-test` once the measurement exists |
 | Production perf monitoring - in-app traces, dashboards, alert thresholds | the trace code goes to `flutter-engineer`; dashboards and alerting belong to the observability or platform owner, per Handing out of the plugin; this agent names the metrics and budgets worth watching |
 | Build or CI duration (codegen time, pipeline minutes) | not runtime cost: in-repo build configuration goes to `flutter-engineer`, build machines and caching to the platform owner |
 | Server-side latency or payload (the API is slow or oversized, not the client) | the team that deploys that service, or the team's system-architecture owner when it spans more than one, per Handing out of the plugin |

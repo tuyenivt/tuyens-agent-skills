@@ -1,7 +1,7 @@
 ---
 name: task-react-test
 description: React / Next.js test strategy and scaffolding: Vitest, React Testing Library, user-event, MSW, Playwright, Server Components, Server Actions.
-agent: react-test-engineer
+agent: react-engineer
 metadata:
   category: frontend
   tags: [react, typescript, vitest, react-testing-library, msw, playwright, testing, workflow]

@@ -1,7 +1,7 @@
 ---
 name: task-rust-test
-description: Rust / Axum test plan and scaffolding - tokio::test, tower oneshot, sqlx::test, Testcontainers, mockall, proptest, insta, cargo nextest discipline.
-agent: rust-test-engineer
+description: Rust / Axum test plan, scaffolding and review - tokio::test, tower oneshot, sqlx::test, Testcontainers, mockall, proptest, insta, cargo nextest.
+agent: rust-engineer
 metadata:
   category: backend
   tags: [rust, axum, testing, tokio-test, sqlx-test, testcontainers, mockall, proptest, insta, nextest, workflow]
@@ -19,11 +19,12 @@ Rust-aware test strategy and scaffolding using `#[tokio::test]`, `tower::Service
 - Test-coverage gap assessment across layers
 - Scaffolding tests for under-covered handlers / services / repositories / auth
 - Test pyramid review
+- Reviewing existing tests - named files or modules, or a PR whose diff is tests only - for false confidence, flake, and speed
 - Adding boundary tests to happy-path-only tests
 
 **Not for:** test failure debugging, general review (`task-rust-review`).
 
-**Envelope precedence.** Every atomic this workflow loads declares its own Output Format (`rust-testing-patterns`' `## Test Strategy`); they are rule sets here, and only this skill's Output Format is emitted, with one exception - the atomic's `Count` format (`fns / cases`) governs every count this skill writes.
+**Envelope precedence.** Every atomic this workflow loads declares its own Output Format (`rust-testing-patterns`' `## Test Strategy`); they are rule sets here, and only this skill's Output Format is emitted, with two exceptions - the atomic's `Count` format (`fns / cases`) governs every count this skill writes, and a Suite Review emits the atomic's Review engagement whole.
 
 ## Workflow
 
@@ -47,7 +48,7 @@ Every one of these has a slot in the header block (see Output Format).
 
 ### Step 3 - Read Code Under Test + Existing Tests
 
-Ground output in project conventions, not generic templates.
+Ground output in project conventions, not generic templates. On a Suite Review the tests under review are the named test files, the test files covering named code, or on a PR or branch the test files `git diff --name-only <base>...<branch>` lists (`<branch>` the branch under review, `HEAD` when checked out; `<base>` the base the ask names, else the default branch); each is read whole, with the production code it exercises.
 
 - Read each target's module top-to-bottom: `pub` items, request/response types, layers, transaction boundaries, external collaborators
 - Find `#[cfg(test)] mod tests` blocks and `tests/*.rs`; read one existing handler test, one service / repository test, one job test, and `tests/common/mod.rs` - learn layout, mocks, HTTP stubs, auth helpers. Each file directly under `tests/` is its own crate; `tests/common/mod.rs` is the shared-helper form that does not become one
@@ -78,7 +79,7 @@ If exactly one existing test embodies a pattern `Avoid` rejects: write the new t
 
 ### Step 5 - Apply Rust Test Patterns
 
-Use skill: `rust-testing-patterns` for canonical async tests, fixtures, Testcontainers, mocking, and sleep-free synchronization. Notes below cover layer-specific or layout-specific items; where a note and the atomic disagree, the note says so and wins.
+Use skill: `rust-testing-patterns` for canonical async tests, fixtures, Testcontainers, mocking, and sleep-free synchronization (its Review engagement for a Suite Review). Notes below cover layer-specific or layout-specific items; where a note and the atomic disagree, the note says so and wins.
 
 **Adapt every API name below to the stack recorded in Step 2.** The examples are written Axum-sqlx-Postgres-first because that is the common pairing. Another HTTP framework substitutes by role (actix-web: `actix_web::test::init_service` + `call_service` for `oneshot`, `ResponseError` for `IntoResponse`); a check with no equivalent is dropped rather than manufactured into a finding. Say what you substituted.
 
@@ -193,7 +194,7 @@ fn rejects_blank_reason() {
 
 ### Step 8 - Coverage and Prioritization
 
-**Establish the coverage number on every run** - the header's `Coverage` slot is unconditional. Take the first branch available and report which:
+**Establish the coverage number on every run that emits a Coverage Assessment, Strategy Doc or Test Scaffolds** - the header's `Coverage` slot is unconditional, and a Suite Review alone writes `not measured - suite review` in it. Take the first branch available and report which:
 
 1. **Measured:** `cargo llvm-cov` (or `cargo llvm-cov nextest`) when the suite runs.
 2. **Measured by enumeration:** no `#[test]`, `#[tokio::test]`, `#[sqlx::test]` or `#[rstest]` in the tree is 0%, a fact, not an estimate.
@@ -218,7 +219,7 @@ When the highest band points outside the requested scope (P1 names the JWT layer
 
 ### Step 9 - Test Infrastructure Hygiene
 
-Failing boxes are listed under the Coverage Assessment's `Infrastructure` gap line, or the `Prerequisites` of the Strategy Doc or Test Scaffolds.
+Failing boxes are listed under the Coverage Assessment's `Infrastructure` gap line, or the `Prerequisites` of the Strategy Doc or Test Scaffolds; on a Suite Review, a box the reviewed tests or their CI invocation fail is a finding in its `## Findings`.
 
 - [ ] One database server per test binary (a CI service, or under `cargo test` a `OnceCell`-held container URL), a fresh database or rollback per test - never a container per test, never a pool shared across runtimes
 - [ ] Concurrency tests on the multi-thread runtime in CI
@@ -235,13 +236,14 @@ Failing boxes are listed under the Coverage Assessment's `Infrastructure` gap li
 
 | Request | Deliverable |
 | ------- | ----------- |
-| 2+ of the rows below asked for together | All matched, in this order, separated by `---`: Coverage Assessment -> Strategy Doc -> Test Scaffolds |
+| 2+ of the rows below asked for together | All matched, in this order, separated by `---`: Coverage Assessment -> Suite Review -> Strategy Doc -> Test Scaffolds |
 | "Write tests for X" / "scaffold" | Test Scaffolds |
 | "What tests are missing?" / "review coverage" | Coverage Assessment |
+| "Review these tests" / "review test quality" / a PR whose diff is tests only | Suite Review |
 | "Test strategy" / "test plan" | Strategy Doc |
 | Unclear | Strategy Doc |
 
-Whatever the row, when the Step 8 trigger fires (coverage under ~50% or more than 5 gaps) the Coverage Assessment is emitted **as well**, ahead of the others - it is the only deliverable with a `Prioritization` slot. On a combined delivery the header block is emitted once, above the first document's heading, and each template's `<header block>` slot is left out; the documents follow in that order separated by `---`, a later one's `Findings`, `Open decisions` and `Residuals` listing only what is new to it (`as listed above` when nothing is).
+Whatever the row, when Step 8 runs and its trigger fires (coverage under ~50% or more than 5 gaps) the Coverage Assessment is emitted **as well**, ahead of the others - it is the only deliverable with a `Prioritization` slot. On a combined delivery the header block is emitted once, above the first document's heading, and each template's `<header block>` slot is left out; the documents follow in that order separated by `---`, a later one's `Findings`, `Open decisions` and `Residuals` listing only what is new to it (`as listed above` when nothing is).
 
 **Every delivery opens with this header block**, so the Step 2 records and the coverage number always have a home:
 
@@ -258,9 +260,9 @@ Whatever the row, when the Step 8 trigger fires (coverage under ~50% or more tha
 
 **Test framework:** cargo test [+ rstest | proptest | insta] [via cargo nextest]     {append "- proposing <addition>" when one is needed and not vendored}
 
-**Coverage:** <n>% (measured | measured by enumeration | estimated - <method>) | n/a - not implemented
+**Coverage:** <n>% (measured | measured by enumeration | estimated - <method>) | n/a - not implemented | not measured - suite review
 
-**Auth in tests:** test-issued JWT | claims-injecting layer | seeded API key | n/a - service has no auth
+**Auth in tests:** test-issued JWT | claims-injecting layer | seeded API key | n/a - service has no auth | none - the tests mount no auth
 
 **Proposed conventions:** <layout, fixtures, Docker segregation, CI command>     {only when the repo has none to adopt}
 ```
@@ -299,6 +301,8 @@ Whatever the row, when the Step 8 trigger fires (coverage under ~50% or more tha
 4. **P4 - High-churn:** [files with frequent recent commits or bug-fix history]
 5. **P5 - Plumbing:** [pass-through handlers / simple CRUD]
 ```
+
+**Suite Review:** `## Rust Test Suite Review`, the header block (its `Coverage` reading `not measured - suite review` when no other deliverable runs Step 8), then `**Scope:**` (the Step 3 scope and its test-file count), then `**Verdict:**` (`Sound` when no owned finding is `[Must]`, else `Unsound - <n> Must / <n> Recommend`, owned findings only), then `rust-testing-patterns`' Review engagement as that skill defines it (its `**Engine:**` line not emitted: the header's `DB engine / driver` slot, filled at Step 2, stands in for it) - `## Findings`, which is this deliverable's Findings slot and carries production defects as its owned-by blocks, then `## Test Strategy` describing the reviewed tests as they exist - then `**Open decisions:**` and `**Residuals:**` as on the Strategy Doc. On a combined delivery its `## Findings` is still written whole, `None.` when empty.
 
 **Test Scaffolds:** `## Rust Test Scaffolds`, the header block, then `**Prerequisites:**` (what the scaffolds assume - a `tests/common` bootstrap, the Docker segregation, a reachable `DATABASE_URL` or `.sqlx/` data, a dev-dependency feature (`tokio` `test-util`, `tower` `util`), a defect that stops the target being exercised at all (it does not build, it panics on setup) - a defect a test can observe follows Step 3's ignore-and-cite rule instead; `none` when the repo has it), then a file manifest (path, layer, `fns / cases`; a support file - a fake, `tests/common/mod.rs`, a `test_support` module - takes layer `support` and no count; Step 8 priority order when its trigger fired, else request order), then the scaffolds themselves, then `**Findings:**` (non-test defects met while scaffolding, each `file:line` - the ignored contract tests from Step 3, model-migration drift, an unmounted layer; `none` otherwise), then `**Open decisions:**` (as on the Strategy Doc; `none` otherwise), then `**Residuals:**` - prioritized work the request's scope excluded, named so it is not lost. Ready-to-run files using project conventions:
 
@@ -356,14 +360,14 @@ Mark a line N/A with its reason when the routing table did not select that deliv
 
 - [ ] Step 1: behavioral-principles loaded
 - [ ] Step 2: Rust confirmed (else stopped), workspace member named; versions, data access, DB error type, messaging, mock and test framework recorded in the header block
-- [ ] Step 3: code under test + existing tests + setup files read directly; absent ones named; contract-vs-defect tests ignored with the defect cited
+- [ ] Step 3: code under test + existing tests + setup files read directly; absent ones named; contract-vs-defect tests ignored with the defect cited; a Suite Review's scope taken as Step 3 states
 - [ ] Step 4: pyramid stated as three numbers with Property, Job and Contract placed in their bands
 - [ ] Step 5: `rust-testing-patterns` applied; every API name adapted to the detected stack (framework, data-layer error type, transaction injection, queue client); the two stated overrides (custom-rule validator tests, real-worker await) applied as written; a shared container hands out its URL, never a pool
 - [ ] Step 6: boundaries defined - each layer covers what it does best, no duplicated assertions; handler cases include 401 when an auth surface exists, 403 when gated, other-owner for per-owner resources, validation
 - [ ] Step 7: factories over literals; shared via `tests/common` or `test_support` without a dev-dependency cycle
-- [ ] Step 8: coverage number stated with its branch; P1-P5 run when the trigger fires, bands `not determinable` named; out-of-scope bands listed as residuals
-- [ ] Step 9: hygiene boxes checked; failing ones listed under `Infrastructure` or `Prerequisites`
-- [ ] Output: deliverables match the routing row; header block once; every emitted deliverable carries Findings, Open decisions and Residuals (`none` when empty; on a combined delivery a later document lists only what is new), Scaffolds also Prerequisites and the manifest; verification branch taken and stated, delivery labelled `unverified: not compiled` when nothing compiled it
+- [ ] Step 8: coverage number stated with its branch (N/A on a Suite Review alone); P1-P5 run when the trigger fires, bands `not determinable` named; out-of-scope bands listed as residuals
+- [ ] Step 9: hygiene boxes checked; failing ones listed under `Infrastructure` or `Prerequisites`, or on a Suite Review as findings in `## Findings`
+- [ ] Output: deliverables match the routing row; a Suite Review carries Scope, Verdict and the atomic's Review engagement; header block once; every emitted deliverable carries Findings, Open decisions and Residuals (`none` when empty; on a combined delivery a later document lists only what is new, a Suite Review's `## Findings` excepted), Scaffolds also Prerequisites and the manifest; verification branch taken and stated (N/A on a Suite Review alone), delivery labelled `unverified: not compiled` when nothing compiled it
 
 ## Avoid
 

@@ -1,7 +1,7 @@
 ---
 name: task-rails-test
 description: Plan Rails test strategy and scaffold RSpec/FactoryBot/Shoulda/Pundit/Sidekiq specs; assess coverage gaps by risk.
-agent: rails-test-engineer
+agent: rails-engineer
 metadata:
   category: backend
   tags: [ruby, rails, rspec, factorybot, testing, workflow]

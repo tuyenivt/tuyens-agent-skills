@@ -1,7 +1,7 @@
 ---
 name: task-spring-test
-description: "Spring Boot test plan and scaffolding: JUnit 6, @WebMvcTest, @DataJpaTest, Testcontainers, Mockito, Spring Security Test."
-agent: java-test-engineer
+description: "Spring Boot test plan, scaffolding and review: JUnit 6, @WebMvcTest, @DataJpaTest, Testcontainers, Mockito, Spring Security Test."
+agent: java-engineer
 metadata:
   category: backend
   tags: [java, spring-boot, junit, testcontainers, mockito, testing, workflow]
@@ -19,6 +19,7 @@ Spring-aware test strategy and scaffolding for Java / Spring Boot 4.0+.
 - Coverage-gap assessment
 - Scaffolding controller / repository / service / security tests
 - Reviewing pyramid balance or adding boundary tests to happy-path-only suites
+- Reviewing existing tests - named classes or packages, or a PR whose diff is tests only - for false passes, flake, and speed
 
 **Not for:** test failure debugging, code review (`task-code-review`).
 
@@ -47,6 +48,8 @@ Scaffolds must match project conventions, not generic templates. **The project's
 - Context start, one result per check: scan roots (compare the `scanBasePackages` / `@EntityScan` / `@EnableJpaRepositories` roots with the package of every injected type from another module); every injected interface has an implementation; entities match the migrated schema when the test profile or a scaffold runs `ddl-auto: validate`; nothing the declared Framework rejects at startup (6.1+: `@Transactional` on a `@TransactionalEventListener` unless `REQUIRES_NEW` / `NOT_SUPPORTED`); inert on the declared version - Framework 7 `@Retryable` / `@ConcurrencyLimit` without `@EnableResilientMethods`, Boot 3 `spring.http.client.*` keys on Boot 4 (binds nothing - `spring.http.clients.*`), a Jackson 2 `ObjectMapper` bean on Boot 4 (Boot uses its own `JsonMapper`), bare `flyway-core` / `liquibase-core` / `spring-kafka` on Boot 4 (no auto-configuration without the starter or module; `validate` then meets an empty schema). Each blocker fails every context-loading test - Step 7 P0; a test never trusts an inert construct
 
 No existing tests (greenfield, or the target has none): every convention above is undetermined. Choose them and state them in the deliverable's `Conventions` slot.
+
+On a Suite Review the tests under review are the named test files, the test files covering named code, or on a PR or branch the test files `git diff --name-only <base>...<branch>` lists (`<branch>` the branch under review, `HEAD` when checked out; `<base>` the base the ask names, else the default branch); each is read whole, with the production code it exercises.
 
 ### Step 4 - Map the Pyramid
 
@@ -130,13 +133,14 @@ Route on the request's verb, not on project state:
 | Request                                               | Produce             |
 | ----------------------------------------------------- | ------------------- |
 | "What's missing?" / "review coverage" / "audit tests" | Coverage Assessment |
+| "Review these tests" / a PR whose diff is tests only | Suite Review |
 | "Write tests for X" / "scaffold tests"                | Test Scaffolds      |
 | "Test strategy" / "test plan" / new service           | Strategy Doc        |
 | Unclear                                               | Strategy Doc        |
 
-A compound request produces each matched deliverable ("test plan and scaffolding" -> Strategy Doc + Test Scaffolds). When the request targets a whole module or service and the Step 7 estimate lands under ~50%, the Coverage Assessment's `Gaps` content joins the **first** deliverable produced - Test Scaffolds' `Gaps` slot, a Strategy Doc's `Prioritized gaps`, already present in a Coverage Assessment. A request naming flows, classes or a package gets none: Test Scaffolds omit `Gaps`, and a Strategy Doc's `Prioritized gaps` orders the work on the named targets only; a Coverage Assessment keeps its own `Gaps`, scoped to what the request names. In a compound deliverable a later document writes `as above` for content an earlier one already carries.
+A compound request produces each matched deliverable ("test plan and scaffolding" -> Strategy Doc + Test Scaffolds). When the request targets a whole module or service and the Step 7 estimate lands under ~50%, the Coverage Assessment's `Gaps` content joins the **first** deliverable produced other than a Suite Review - Test Scaffolds' `Gaps` slot, a Strategy Doc's `Prioritized gaps`, already present in a Coverage Assessment. A request naming flows, classes, a package or a PR gets none: Test Scaffolds omit `Gaps`, and a Strategy Doc's `Prioritized gaps` orders the work on the named targets only; a Coverage Assessment keeps its own `Gaps`, scoped to what the request names. In a compound deliverable a later document writes `as above` for content an earlier one already carries.
 
-Composed atomics' Output Formats are never emitted: `spring-test-integration`'s Engine goes to `Stack`, its production changes and suite artifacts to `Scaffold notes` (Coverage Assessment: `Fix in this order`; Strategy Doc: production changes to `Prioritized gaps`, suite artifacts to `Tooling`), its `Contexts` line to `Suite hygiene`, its per-class blocks nowhere; its findings, and other atomics' Stack lines and findings, fold into this deliverable's slots.
+Composed atomics' Output Formats are never emitted: `spring-test-integration`'s Engine goes to `Stack`, its production changes and suite artifacts to `Scaffold notes` (Coverage Assessment: `Fix in this order`; Strategy Doc: production changes to `Prioritized gaps`, suite artifacts to `Tooling`; Suite Review: production changes to `Production defects`, suite artifacts to the `Fix` of the finding that needs them), its `Contexts` line to `Suite hygiene`, its per-class blocks nowhere; its findings, and other atomics' Stack lines and findings, fold into this deliverable's slots.
 
 **Coverage Assessment** - the `Blockers`, `Production defects`, `Contract` and `Misuse` lines are omitted when empty:
 
@@ -176,6 +180,32 @@ Composed atomics' Output Formats are never emitted: `spring-test-integration`'s 
 
 1. [by the Step 7 priority ladder, P0 first, rather than by the layer order above]
 2. [...]
+```
+
+**Suite Review** - `spring-test-integration`'s review, in this envelope; the `Production defects` line is omitted when empty. Every finding carries exactly one label: `[Must]` when a test does not compile or start, passes for the wrong reason, is flaky, or cannot catch the regression it names, `[Recommend]` otherwise; `[Must]` first. The Verdict reads `Sound` when no finding is `[Must]`; with no finding, no `###` block is emitted:
+
+```markdown
+## Spring Boot Test Suite Review
+
+**Stack:** Java <version> / Spring Boot <version> / <`spring-test-integration`'s `Engine` value>{ - below the floor (<Boot 3.x | Java < 21 | Boot 3.x and Java < 21>)}
+
+**Scope:** <the Step 3 scope> - <n> test classes
+
+**Verdict:** Sound | Unsound - <n> Must / <n> Recommend
+
+### [Must] <file:line>
+
+Issue: <the rule broken, and the regression the test cannot catch>
+
+Fix: <concrete change>
+
+### [Recommend] <file:line>
+
+<same two fields>
+
+**Production defects:** [code-vs-requirement gaps a reviewed test exposes, each with the test that pins the requirement]
+
+**Suite hygiene:** [Step 8 rows the reviewed classes fail, with their state; `None`]
 ```
 
 **Test Scaffolds** - ready-to-run JUnit files, preceded by this header:
@@ -255,12 +285,12 @@ Then the files themselves:
 - [ ] Step 1: behavioral-principles loaded
 - [ ] Step 2: stack confirmed as Spring Boot; Boot and Java versions read from the build; every emitted construct binds on them
 - [ ] Step 3: code, requirement, tests and test deps read; every context-start check reported
-- [ ] Step 4: percentages derived by the fill rule
+- [ ] Step 4: percentages derived by the fill rule (N/A on a Suite Review alone)
 - [ ] Step 5: `spring-test-integration` and each present construct's atomic loaded; every layer row applied
 - [ ] Step 6: builders / factories over JSON fixtures; flush + clear only for cache or query-count assertions
-- [ ] Step 7: the priority ladder ordered the work, P0 first
+- [ ] Step 7: the priority ladder ordered the work, P0 first (N/A on a Suite Review alone)
 - [ ] Step 8: every row's state in `Suite hygiene`
-- [ ] Deliverable routed on the request verb; every slot filled per its condition; composed atomics' outputs mapped, never emitted
+- [ ] Deliverable routed on the request verb; a Suite Review scoped per Step 3, each finding labelled; every slot filled per its condition; composed atomics' outputs mapped, never emitted
 
 ## Avoid
 

@@ -21,7 +21,6 @@ Claude Code plugin for Rust development.
 | `rust-performance-engineer`   | Tokio task leak and blocking-on-runtime detection, sqlx query tuning, flamegraph profiling, allocation and cloning analysis, connection pool sizing.    |
 | `rust-observability-engineer` | Structured `tracing` logs + spans, OpenTelemetry/OTLP, Prometheus metrics, span propagation across tasks/brokers, tokio-console, graceful shutdown, sentry wiring. |
 | `rust-reliability-engineer`   | `tokio::time::timeout` + tower timeout/retry/concurrency-limit layers, retries with backoff, JoinSet/Semaphore bounding, idempotency + transactional outbox, task-leak & channel-backpressure control, graceful shutdown. |
-| `rust-test-engineer`          | Test strategies with `#[tokio::test]`, tower oneshot handler tests, testcontainers, mockall, proptest, and cargo nextest discipline for Rust/Axum services. |
 
 ## Workflow Skills
 
@@ -33,7 +32,7 @@ Claude Code plugin for Rust development.
 | `task-rust-review-security`        | `rust-security-engineer`      | Security review for Axum JWT/auth, validator DTOs, sqlx parameterization, mass assignment, `unsafe`, secrets, CORS, cargo-audit, OWASP Rust lens. |
 | `task-rust-review-observability`   | `rust-observability-engineer` | Observability review for `tracing`, tracing-opentelemetry, OTel SDK, metrics-exporter-prometheus, tokio-console, sentry, graceful shutdown.       |
 | `task-rust-review-reliability`     | `rust-reliability-engineer`   | Reliability review for tokio/tower timeouts, retries with backoff, JoinSet fan-out, task leaks, bounded channels and backpressure, sqlx pool bounds, idempotency/outbox, graceful shutdown. |
-| `task-rust-test`                   | `rust-test-engineer`          | Test strategy and scaffolding using `#[tokio::test]`, tower `oneshot` handler tests, `#[sqlx::test]` / testcontainers PostgreSQL, mockall, proptest, insta, and cargo nextest. |
+| `task-rust-test`                   | `rust-engineer`               | Test strategy, scaffolding and review of existing tests using `#[tokio::test]`, tower `oneshot` handler tests, `#[sqlx::test]` / testcontainers PostgreSQL, mockall, proptest, insta, and cargo nextest. |
 
 ## Atomic Skills
 

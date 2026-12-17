@@ -31,7 +31,7 @@ Run each ask through its bound workflow - do not review ad hoc when a workflow f
 | Standalone performance / latency diagnosis ask (latency spike, memory leak, N+1 hunt), or a PR whose whole change is a performance fix | `java-performance-engineer` (`/task-spring-review-perf`) |
 | Standalone security audit ask (auth, injection, secrets, dependencies), or a PR whose whole change is security | `java-security-engineer` (`/task-spring-review-security`) |
 | Standalone resilience ask (timeouts, retries, circuit breakers, idempotency, outbox), or a PR whose whole change is resilience | `java-reliability-engineer` (`/task-spring-review-reliability`) |
-| Test strategy, coverage-gap or suite-quality ask | `java-test-engineer` (`/task-spring-test`) |
+| Test strategy, scaffolds, suite structure (slow suite, overbroad `@SpringBootTest`), or test quality and coverage gaps of named code or test files or a PR whose diff is tests only | `java-engineer` (`/task-spring-test`) |
 | Lint or static-analysis tooling (Error Prone, Checkstyle, a shared lint rule) | `java-engineer` for the Gradle build; the pipeline step is the platform owner's |
 | Unexplained failure - exception, HTTP error, test failure, startup failure, behavior mismatch - not currently harming production | `java-engineer` |
 | Live production incident (active outage, error spike, or data loss needing immediate mitigation - rollback, flag-off, scaling - not just a code fix) | the team's on-call / incident-response owner; the review of the offending change, even when asked for at once, returns here once that owner reports the incident stable |

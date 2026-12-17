@@ -14,7 +14,7 @@ category: quality
 | --- | ----- |
 | Security review or audit of Go code (auth, injection, validation, secrets, dependencies, TLS config), as a PR, a pre-launch audit or a drift sweep | `/task-go-review-security` |
 | Design a security control (webhook signature verification, rate limiting, tenant scoping) | this agent specifies the requirement from `go-security-patterns`; `go-engineer` builds it via `/task-go-implement`, and applies the `[Implement]` items a review names |
-| Tests proving a control (tenant scoping on every repository query, auth on every route) | `go-test-engineer` via `/task-go-test`, with the requirement from this agent |
+| Tests proving a control (tenant scoping on every repository query, auth on every route) | `go-engineer` via `/task-go-test`, with the requirement from this agent |
 | A committed or shipped secret | the key's owner rotates it, named to the user; the secrets review runs here; misuse evidence - not mere exposure - hands up to the on-call / incident-response owner |
 | General (non-security) PR review | `go-tech-lead` via `/task-go-review`; its umbrella includes a security subagent, so never both |
 | Infrastructure and platform security (WAF rules, Kubernetes `NetworkPolicy`, pod security context, the container image - `Dockerfile` included) | the platform owner; the Go service's own TLS and client configuration stays here |

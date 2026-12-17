@@ -35,7 +35,7 @@ Workflow skills (`task-*`) orchestrate multiple atomic skills into task-oriented
 | `task-react-review-security`      | XSS via `dangerouslySetInnerHTML`, CSP / nonce, Server Action validation, `NEXT_PUBLIC_` leakage, open redirect, OWASP (React lens)       | `react-security-engineer`    |
 | `task-react-review-observability` | `web-vitals`, Sentry browser SDK + error boundaries, OTel browser, Next.js `instrumentation.ts`, RUM, structured client logging           | `react-observability-engineer` |
 | `task-react-review-reliability`   | Error boundary coverage, retry / backoff and cancellation, optimistic-update rollback, offline and reconnect, hydration and chunk-load failure | `react-reliability-engineer` |
-| `task-react-test`                 | Test strategy / coverage assessment / scaffolds with Vitest + RTL + MSW + Playwright; Server Component testing strategy                   | `react-test-engineer`        |
+| `task-react-test`                 | Test strategy / coverage assessment / scaffolds with Vitest + RTL + MSW + Playwright; Server Component testing strategy                   | `react-engineer`             |
 
 ## Atomic Skills (Reusable Patterns)
 
@@ -72,7 +72,6 @@ Atomic skills provide focused, reusable React patterns. These are hidden from th
 | `react-security-engineer`    | XSS prevention, CSP, auth patterns, Server Action validation           |
 | `react-observability-engineer` | web-vitals RUM, Sentry browser SDK + error boundaries, source maps, OTel, trace propagation |
 | `react-reliability-engineer` | Error boundary placement, retry and cancellation, optimistic rollback, offline and reconnect, chunk-load recovery |
-| `react-test-engineer`        | Testing strategy: React Testing Library, Vitest, MSW, Playwright       |
 
 ## Usage Examples
 

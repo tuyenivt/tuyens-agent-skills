@@ -1,7 +1,7 @@
 ---
 name: task-flutter-test
-description: Flutter test plan and scaffolding - unit, widget, golden, and integration_test layering, mocktail, provider overrides, golden stability in CI.
-agent: flutter-test-engineer
+description: Flutter test plan, scaffolding and review - unit, widget, golden, and integration_test layering, mocktail, provider overrides, golden stability in CI.
+agent: flutter-engineer
 metadata:
   category: mobile
   tags: [flutter, dart, testing, widget-test, golden, integration-test, mocktail, riverpod, workflow]
@@ -21,6 +21,7 @@ Flutter-aware test strategy and scaffolding across unit, widget, golden, and `in
 - Test-coverage gap assessment across layers
 - Scaffolding tests for under-covered screens, state holders, or repositories
 - Test pyramid review
+- Reviewing existing tests - named files, or a PR whose diff is tests only - for weak assertions, flake, and wrong layers
 - Adding failure-path tests to happy-path-only tests
 - Diagnosing goldens that pass locally and fail in CI
 
@@ -51,14 +52,15 @@ Decide the deliverable before reading code, because it decides what to read:
 | "Why does this golden/test fail in CI?" | Diagnosis finding blocks | 1, 2 (the failing test's whole file, its setup, and the CI configuration that runs it), 4, 8 |
 | "Write tests for X" / "scaffold" | Test Scaffolds | all except 7; 7 runs first when test files are sparse - fewer than one test file per two source files under `lib/` - and only orders the files written; it never narrows the targets the user named, and its coverage number lands on the Scaffolds `Coverage:` line |
 | "What tests are missing?" | Coverage Assessment | all |
+| "Review these tests" / a PR whose diff is tests only | Suite Review | 1, 2 (the tests under review, their setup, and the CI configuration that runs them), 4, 8 |
 | "Test strategy" / "test plan", or low coverage with no scaffolds requested | Strategy Doc | all |
 | Unclear | Strategy Doc | all |
 
-For a strategy or coverage request, Step 7 selects the targets and Step 2 then reads them; run Step 7 first and treat its output as Step 2's reading list. A request naming two deliverables runs the union of their steps once, Step 7 first when either needs it first; a request pairing Diagnosis with another deliverable emits the Diagnosis, then the other deliverable as its own run.
+For a strategy or coverage request, Step 7 selects the targets and Step 2 then reads them; run Step 7 first and treat its output as Step 2's reading list. A request naming two deliverables runs the union of their steps once, Step 7 first when either needs it first; a request pairing Diagnosis or a Suite Review with another deliverable emits that one first, then the other deliverable as its own run.
 
 ### Step 2 - Read Code Under Test + Existing Tests
 
-Ground output in project conventions, not generic templates.
+Ground output in project conventions, not generic templates. On a Suite Review the tests under review are the named test files, the test files covering named code, or on a PR or branch the test files `git diff --name-only <base>...<branch>` lists (`<branch>` the branch under review, `HEAD` when checked out; `<base>` the base the ask names, else the default branch); each is read whole, with the production code it exercises.
 
 - Read each target top-to-bottom: the screen's widget tree, its state holder, the repository it depends on, and the failure types it can surface
 - Glob `test/**/*_test.dart` and read one existing widget test, one unit test, one golden test, and any shared setup file - learn the project's finders, pump conventions, fake construction, and override style
@@ -81,7 +83,7 @@ If no existing tests: say so and propose conventions on the `Conventions:` line 
 
 ### Step 4 - Apply Flutter Test Patterns
 
-Use skill: `flutter-testing-patterns` - diagnose mode for a Diagnosis, implement mode otherwise - for canonical finders, pump semantics, golden stability, mocktail usage, and provider overrides. A Coverage Assessment is the implement-mode table with an empty plan: rows for the tests that exist, every missing test a Coverage Gap, defects in existing tests on `Pre-existing:` (an empty plan has no new code, so they are listed whatever the atomic's called-or-read scope, and stay listed when a Strategy Doc or Scaffolds shares the section unless its plan fixes them), and `Fixed in plan: none` - with no plan, the atomic's build-break rule does not apply and a build break is an Infrastructure Gap; a Strategy Doc or Scaffolds describes the state after the plan. In every deliverable, the Coverage Assessment included, a missing test that a production defect blocks (no seam, a state the code never reaches) is that defect's `Pre-existing:` line, not a Coverage Gap or a `Missing Layer` entry. Notes below cover layer-specific items.
+Use skill: `flutter-testing-patterns` - diagnose mode for a Diagnosis, review mode for a Suite Review, implement mode otherwise - for canonical finders, pump semantics, golden stability, mocktail usage, and provider overrides. A Coverage Assessment is the implement-mode table with an empty plan: rows for the tests that exist, every missing test a Coverage Gap, defects in existing tests on `Pre-existing:` (an empty plan has no new code, so they are listed whatever the atomic's called-or-read scope, and stay listed when a Strategy Doc or Scaffolds shares the section unless its plan fixes them), and `Fixed in plan: none` - with no plan, the atomic's build-break rule does not apply and a build break is an Infrastructure Gap; a Strategy Doc or Scaffolds describes the state after the plan. In every deliverable, the Coverage Assessment included, a missing test that a production defect blocks (no seam, a state the code never reaches) is that defect's `Pre-existing:` line, not a Coverage Gap or a `Missing Layer` entry. Notes below cover layer-specific items.
 
 **Unit tests:**
 
@@ -154,7 +156,7 @@ Band from structure, not implementations: the route table, feature directory nam
 
 ### Step 8 - Test Infrastructure Hygiene
 
-Run this against the project. Items that fail or cannot be verified fill the `## Infrastructure Gaps` slot in the Strategy Doc and Coverage Assessment, once, and are not repeated as coverage gaps or as `Pre-existing:` lines - an item that fails because of specific existing tests names them here; items that hold need no line. On a Diagnosis, only the items the files in its reading scope can decide are checked; a failing item that causes the failure files as a finding block, and one that only costs (no Defect value names it) becomes an `Infrastructure:` line; on Scaffolds, apply it silently and raise what blocks the deliverable as an `Infrastructure: <file:line> - <defect>` line after the merged `Fixed in plan`, `Pre-existing`, and `Not read` lines.
+Run this against the project. Items that fail or cannot be verified fill the `## Infrastructure Gaps` slot in the Strategy Doc and Coverage Assessment, once, and are not repeated as coverage gaps or as `Pre-existing:` lines - an item that fails because of specific existing tests names them here; items that hold need no line. On a Diagnosis or a Suite Review, only the items the files in its reading scope can decide are checked (a Suite Review files them as its Output Format says); a failing item that causes the failure files as a finding block, and one that only costs (no Defect value names it) becomes an `Infrastructure:` line; on Scaffolds, apply it silently and raise what blocks the deliverable as an `Infrastructure: <file:line> - <defect>` line after the merged `Fixed in plan`, `Pre-existing`, and `Not read` lines.
 
 - [ ] Fonts loaded deterministically before golden tests
 - [ ] Goldens tagged and run in a job that can be excluded from the fast feedback loop
@@ -169,11 +171,13 @@ Run this against the project. Items that fail or cannot be verified fill the `##
 
 ## Output Format
 
-Step 1b routes the request to one deliverable, or to each deliverable the request names; two or more are emitted in this order, separated by `---`: Coverage Assessment -> Strategy Doc -> Test Scaffolds, and the sections they share (`## Test Plan by Target`, `## Fixed in plan, Pre-existing and Not read`, `## Infrastructure Gaps`) appear once, in the first deliverable that carries them - a table shared by a Coverage Assessment and a Strategy Doc holds the existing rows, the planned rows with `(planned)` after the Target, and the Coverage Gaps that remain after the plan, and the merged lines and the shared `## Infrastructure Gaps` section take the reading of the deliverable that carries a plan - the Strategy Doc, else Scaffolds (a defect or break its plan fixes is `Fixed in plan:`, not an Infrastructure Gap); Scaffolds following another deliverable adds only its files, its `Stack:` and `Files:` lines, `Verified:` and any `Not verified:` lines, and an `Infrastructure:` line for each blocker the shared `## Infrastructure Gaps` section does not already name. Diagnosis stands alone.
+Step 1b routes the request to one deliverable, or to each deliverable the request names; two or more are emitted in this order, separated by `---`: Coverage Assessment -> Strategy Doc -> Test Scaffolds, and the sections they share (`## Test Plan by Target`, `## Fixed in plan, Pre-existing and Not read`, `## Infrastructure Gaps`) appear once, in the first deliverable that carries them - a table shared by a Coverage Assessment and a Strategy Doc holds the existing rows, the planned rows with `(planned)` after the Target, and the Coverage Gaps that remain after the plan, and the merged lines and the shared `## Infrastructure Gaps` section take the reading of the deliverable that carries a plan - the Strategy Doc, else Scaffolds (a defect or break its plan fixes is `Fixed in plan:`, not an Infrastructure Gap); Scaffolds following another deliverable adds only its files, its `Stack:` and `Files:` lines, `Verified:` and any `Not verified:` lines, and an `Infrastructure:` line for each blocker the shared `## Infrastructure Gaps` section does not already name. Diagnosis and Suite Review each stand alone.
 
-Every deliverable carries the Step 1 record in its header (the Strategy Doc after its Objective): `Stack` carries the `pubspec.yaml` constraints (`environment.flutter`, `environment.sdk`) as written, a missing constraint is `unconfirmed`, and `State Management` (with the Riverpod major), `Mocking` (`none yet` when the project has no tests), and `Codegen` (yes | no) follow it - as header bullets in the Coverage Assessment and Strategy Doc, as one `Stack: <constraints>; <state management>; <mocking>; codegen <yes | no>` line in Scaffolds and Diagnosis; navigation, networking client, and persistence store are working context and are not written. Implement-mode atomics end with `Fixed in plan:`, `Pre-existing:`, and `Not read:` lines, `Not read:` naming any file the plan needs that is absent, could not be read, or was not read. The report carries them once, merged across atomics and deduplicated by cited location, under `## Fixed in plan, Pre-existing and Not read`; `<kind>: none` is written for each kind no atomic produced.
+Every deliverable carries the Step 1 record in its header (the Strategy Doc after its Objective): `Stack` carries the `pubspec.yaml` constraints (`environment.flutter`, `environment.sdk`) as written, a missing constraint is `unconfirmed`, and `State Management` (with the Riverpod major), `Mocking` (`none yet` when the project has no tests), and `Codegen` (yes | no) follow it - as header bullets in the Coverage Assessment and Strategy Doc, as one `Stack: <constraints>; <state management>; <mocking>; codegen <yes | no>` line in Scaffolds, Diagnosis and Suite Review; navigation, networking client, and persistence store are working context and are not written. Implement-mode atomics end with `Fixed in plan:`, `Pre-existing:`, and `Not read:` lines, `Not read:` naming any file the plan needs that is absent, could not be read, or was not read. The report carries them once, merged across atomics and deduplicated by cited location, under `## Fixed in plan, Pre-existing and Not read`; `<kind>: none` is written for each kind no atomic produced.
 
 **Diagnosis:** in this order - the `Stack:` line; the `Symptom <n>:` lines and finding blocks from `flutter-testing-patterns`' diagnose mode in that skill's order (blocks for the reported symptoms first, then every other defect seen in the files read, sibling tests in the failing test's file included); its `Also seen:` lines, kept as written except those whose owner is `unowned`, which become `Infrastructure:` lines; its `Not checked:` line; its `Production:` lines; `Infrastructure: <file:line> - <defect>` lines for cost defects no Defect value names (goldens gating the fast job, a suite too slow to run per PR) and for the `unowned` `Also seen:` lines; any `Not read:` line from Step 2 for a file that neither `Not checked:` nor a `<path> (missing)` anchor already names; and a `Verify:` line naming the command that re-runs the failing surface (one per finding when no single command exercises every fix). Nothing else: no strategy doc, no pyramid, no coverage table, and no zero-finding sentinel - diagnose mode emits none, so a clean diagnosis is the `Symptom <n>:` lines stating that the files read cannot cause the symptom, then the closing lines. A defect in shared setup (`flutter_test_config.dart`, a `test/support/` helper, CI configuration) anchors to the file that carries it, or to `<path> (missing)` when the file the fix needs does not exist, and its Test slot names the setup function or CI job. `Not checked:` names checks the files read cannot exercise and in-scope files that could not be read, not files outside the Diagnosis reading scope.
+
+**Suite Review:** in this order, each line its own paragraph - the `Stack:` line; `Scope: <the Step 2 scope> - <n> test files`; `Verdict: Sound` when no block is Blocker or High, else `Verdict: Unsound - <n> Blocker / <n> High / <n> Medium / <n> Low`; `flutter-testing-patterns`' review output as that skill orders it (finding blocks, `Also seen:`, `Not checked:`, `Production:` lines, and `No testing findings.` when there are no blocks); `Infrastructure: <file:line> - <defect>` lines for Step 8 items the reviewed tests or their CI job fail that no Defect value names; any `Not read:` line from Step 2 for a file that neither `Not checked:` nor a `<path> (missing)` anchor already names.
 
 **Coverage Assessment:**
 
@@ -287,6 +291,11 @@ Every deliverable carries the Step 1 record in its header (the Strategy Doc afte
 - [ ] Shared-setup and CI defects anchored to the file that carries them, or to `<path> (missing)`
 - [ ] Cost defects no Defect value names filed as `Infrastructure:` lines
 - [ ] Verification step named for the author to confirm the fix
+
+**Suite Review:**
+
+- [ ] Scope taken per Step 2 - named files, the files covering named code, or the `<base>...<branch>` diff - each read whole with the production code it exercises
+- [ ] In order: `Stack:`, `Scope:`, `Verdict:`, the atomic's review output, `Infrastructure:`, `Not read:`; the Verdict matches the Blocker and High counts
 
 **Scaffolds:**
 

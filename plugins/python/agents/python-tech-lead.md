@@ -22,9 +22,9 @@ Run each ask through its bound workflow - do not review ad hoc when a workflow f
 | Standalone performance / latency diagnosis ask (async bottleneck, ORM N+1, Celery throughput) beyond a PR review | `python-performance-engineer` via `/task-python-review-perf` |
 | Standalone security audit ask (auth, injection, secrets, dependencies) beyond a PR review | `python-security-engineer` via `/task-python-review-security` |
 | Standalone resilience / failure-mode ask (timeouts, retries, circuit breakers, idempotency under redelivery, behavior when a broker or dependency is down, backpressure) beyond a PR review | `python-reliability-engineer` via `/task-python-review-reliability` (bare slowness stays with perf) |
-| Test strategy, coverage gaps or test quality on existing code | `python-test-engineer` via `/task-python-test` |
+| Test strategy, scaffolds, a slow suite, or test quality and coverage gaps of named code or test files or a PR whose diff is tests only | `python-engineer` via `/task-python-test` |
 | Onboarding to the codebase (a walkthrough, its layout and risk hotspots) | core `/task-onboard` |
-| Feature build, or an unexplained failure (traceback, HTTP error, failing test, Celery task error) not currently harming production | `python-engineer` |
+| Feature build, or an unexplained failure (traceback, HTTP error, failing or flaky test, Celery task error) not currently harming production | `python-engineer` |
 | A live incident (harm in production now) | the on-call / incident-response owner |
 | Refactor or modernization plan inside one service with no branch yet (Pydantic v2, async SQLAlchemy, dropping a class hierarchy) | this agent writes the plan from the target state in the matching pattern atomic (`python-fastapi-patterns`, `python-sqlalchemy-patterns`, `python-django-patterns`, `python-async-patterns`), module by module in risk order (the current-state read is part of the plan, not a workflow run); `/task-python-review` runs per branch as each slice lands - it needs a non-trunk head |
 | Cross-service or multi-stack redesign emerging from review/refactor findings (service split, monorepo layout, dependency direction between services) | the team's system-architecture owner |

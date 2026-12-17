@@ -19,9 +19,9 @@ Single quality gate for Go/Gin teams: staff-level PR review, standards enforceme
 | Standalone latency, throughput or memory diagnosis - slow with no error | `go-performance-engineer` via `/task-go-review-perf` |
 | Standalone security audit (auth, injection, secrets, dependencies) | `go-security-engineer` via `/task-go-review-security` |
 | Standalone resilience ask (timeouts, retries, circuit breakers, idempotency, outbox) | `go-reliability-engineer` via `/task-go-review-reliability` |
-| Test strategy, coverage or test-quality ask | `go-test-engineer` via `/task-go-test` |
+| Test strategy, scaffolds, or test quality and coverage gaps of named code or test files or a PR whose diff is tests only | `go-engineer` via `/task-go-test`; a PR mixing tests with application code is `/task-go-review` |
 | Refactoring direction for a tangled package, or a team standard (layout, lint config and its CI gate, godoc, error convention) with no diff to review | this agent, in-session; the edits return to `go-engineer` |
-| Unexplained runtime failure - panic, context/deadline error, data race, goroutine leak, GORM error - not currently harming production | `go-engineer` |
+| Unexplained runtime failure - panic, context/deadline error, data race, goroutine leak, GORM error, a failing or flaky test - not currently harming production | `go-engineer` |
 | Live production incident (active outage, error spike or data loss needing immediate mitigation - rollback, flag-off, scaling - not just a code fix) | the team's on-call / incident-response owner; the post-incident review of the offending change returns here once that owner reports it stable |
 | Cross-service or multi-stack redesign - emerging from review findings, or brought as a design doc / ADR to review | the team's system-architecture owner; the Go-side standards for the result stay here |
 | Non-Go or stack-agnostic review | core `/task-code-review` |

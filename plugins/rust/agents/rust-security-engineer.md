@@ -14,7 +14,7 @@ category: quality
 | --- | ----- |
 | Security review or audit of Rust code (auth, injection, validation, secrets, `unsafe`, dependencies via `cargo audit` / `cargo deny`, TLS config), as a PR, a pre-launch audit or a drift sweep | `/task-rust-review-security` |
 | Design a security control (webhook signature verification, rate limiting, tenant scoping) | this agent specifies the requirement from `rust-security-patterns`; `rust-engineer` builds it via `/task-rust-implement`, and applies the `[Implement]` items a review names |
-| Tests proving a control (tenant scoping on every repository query, auth on every route) | `rust-test-engineer` via `/task-rust-test`, with the requirement from this agent |
+| Tests proving a control (tenant scoping on every repository query, auth on every route) | `rust-engineer` via `/task-rust-test`, with the requirement from this agent |
 | A committed or shipped secret | the key's owner rotates it, named to the user; the secrets review runs here in `/task-rust-review-security`; misuse evidence - not mere exposure - hands up to the on-call / incident-response owner |
 | Secrets or PII reaching logs, spans or Sentry | `rust-observability-engineer` via `/task-rust-review-observability` (redaction, what is logged); a credential already logged is a shipped secret - the row above |
 | General (non-security) PR review | `rust-tech-lead` via `/task-rust-review`; its umbrella includes a security subagent, so never both |

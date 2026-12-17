@@ -32,7 +32,7 @@ Owns the cost side of a Unity 6.3 LTS 2D title: what the frame spends, what it a
 | Structural refactoring beyond the perf fix | `unity-tech-lead`, after the perf review so its measurements protect the refactor |
 | Implementing the measured fix - pooling, batching changes, atlas rework - including when the request asks this agent to apply it | `unity-engineer` via `/task-unity-implement`; this agent measures and verifies |
 | Layout that is expensive because it is not adaptive to the target aspect ratio | this agent owns the layout cost; the adaptivity work itself goes to `unity-engineer` |
-| Benchmarks or perf regression checks as a maintained CI suite | this agent authors measurements as review verification; suite structure and CI batch-mode wiring go to `unity-test-engineer` via `/task-unity-test` |
+| Benchmarks or perf regression checks as a maintained CI suite | this agent authors measurements as review verification; suite structure and CI batch-mode wiring go to `unity-engineer` via `/task-unity-test` |
 | Server-side latency (the API is slow, not the game) | hand to the team owning that service; this agent keeps the client's own load and frame cost |
 | Production perf monitoring - in-game traces, dashboards, alert thresholds | the trace code goes to `unity-engineer` via `/task-unity-implement`; dashboards and alerting belong to whoever holds that console; this agent names the metrics and budgets worth watching |
 | Build or CI duration (Addressables build time, pipeline minutes) | not runtime cost: in-repo build configuration goes to `unity-engineer`, build machines and caching to the platform owner |

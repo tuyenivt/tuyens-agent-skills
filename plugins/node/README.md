@@ -40,7 +40,7 @@ ORM selection can be overridden by declaring it in your project's repo context f
 | `task-node-review-security`      | node-security-engineer    | NestJS Guards / JWT / Passport, Express middleware auth, ValidationPipe / Zod input, prototype pollution, OWASP Top 10              |
 | `task-node-review-observability` | node-observability-engineer | pino / winston, OpenTelemetry Node SDK + auto-instrumentation, prom-client, BullMQ queue events (library-level focus)               |
 | `task-node-review-reliability`   | node-reliability-engineer | AbortSignal timeouts, opossum / cockatiel breakers, p-retry, bounded concurrency (p-limit), BullMQ DLQ / idempotency, graceful shutdown |
-| `task-node-test`                 | node-test-engineer        | Jest / Supertest strategy / scaffolding (NestJS TestingModule, Testcontainers, MSW, BullMQ handler lane + real-broker lane)                 |
+| `task-node-test`                 | node-engineer             | Jest / Supertest strategy / scaffolding (NestJS TestingModule, Testcontainers, MSW, BullMQ handler lane + real-broker lane)                 |
 
 ### Usage Examples
 
@@ -93,4 +93,3 @@ Atomic skills are loaded by workflow skills and agents (not directly invocable).
 | `node-performance-engineer` | Event loop blocking detection, Prisma/TypeORM query tuning, memory leak profiling, connection pool sizing, capacity for a traffic target |
 | `node-observability-engineer` | Structured logging (pino/winston), OpenTelemetry Node SDK, prom-client metrics, AsyncLocalStorage correlation, BullMQ queue events, Sentry wiring. |
 | `node-reliability-engineer` | AbortSignal timeouts, opossum/cockatiel breakers, p-retry, bounded concurrency (p-limit), BullMQ DLQ/idempotency, transactional outbox, graceful shutdown draining. |
-| `node-test-engineer`        | Jest/Vitest + Supertest strategy and scaffolding, NestJS TestingModule, Testcontainers, MSW, suite health (slow or CI-only flaky suites) |

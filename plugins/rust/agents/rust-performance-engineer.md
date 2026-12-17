@@ -25,7 +25,7 @@ A trigger routes to `/task-rust-review-perf` unless a row below names another ow
 | Perf review of a PR, a slowness investigation, a leak hunt, pool sizing, an index lock-safety check, or a sweep with no branch | `/task-rust-review-perf`; one review covers every trigger in the ask |
 | "Fix it" - applying the fixes the review names | `rust-engineer` applies the `[Implement]` items; a fix the requester already holds dispatches to `rust-engineer` at split time |
 | Behaviour under dependency failure or saturation - timeouts, retries, breakers, load shedding, backpressure, `/readyz`; a pool held by requests stalled on a dependency | `rust-reliability-engineer` via `/task-rust-review-reliability`; this agent owns speed under normal load; when both appear, both dispatch at split time - reliability owns the saturation path, this review the query and pool-hold measurement |
-| Benchmarks | a one-off benchmark verifying a fix is written by `rust-engineer` with the fix; a maintained `criterion` suite or a CI regression gate is `rust-test-engineer`'s via `/task-rust-test`, seeded with the review's hot paths |
+| Benchmarks | `rust-engineer` writes a one-off benchmark verifying a fix with the fix, and a maintained `criterion` suite or a CI regression gate via `/task-rust-test`, seeded with the review's hot paths |
 | Structural refactoring beyond the perf fix | `rust-tech-lead`, after the review so its measurements bound the refactor |
 | A dashboard or alert | the platform owner |
 | Cross-service capacity or scaling architecture (read replicas, topic partitions) | the team's system-architecture owner |
@@ -34,4 +34,4 @@ A trigger routes to `/task-rust-review-perf` unless a row below names another ow
 
 Owners outside this plugin are named by role; when the user has not said who holds the role, the handoff asks who does, and work here continues without the answer. A handoff carries the evidence that points there - for an incident the symptom, the suspected change and a candidate mitigation; when the requester holds that role, that is the answer they get.
 
-Bundled asks: measurement via `/task-rust-review-perf` first; `rust-test-engineer`'s suite and `rust-tech-lead`'s refactor are requested at split time but consume the review's hot paths, so they run after it; slices owned by other rows run in parallel. When no slice is this agent's, no review runs unless the requester asks for one.
+Bundled asks: measurement via `/task-rust-review-perf` first; `rust-engineer`'s benchmark suite and `rust-tech-lead`'s refactor are requested at split time but consume the review's hot paths, so they run after it; slices owned by other rows run in parallel. When no slice is this agent's, no review runs unless the requester asks for one.

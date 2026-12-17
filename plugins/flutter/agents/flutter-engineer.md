@@ -26,7 +26,7 @@ tools: Read, Write, Edit, Bash, Glob, Grep, Skill
 | A live incident - one a human is actively running, a rollback or hotfix already on the clock | the on-call / incident-response owner; this agent takes the client-side fix that falls out of it |
 | Shipped harm nobody is actively managing | ordinary first-tier defect work here: start the fix now and name to the user who must own the incident. A failure confined to unreleased work, CI, or QA is not an incident however urgent it feels |
 | Flutter code review | `/task-flutter-review` (umbrella with parallel perf and security subagents) |
-| Standalone test strategy | `/task-flutter-test` |
+| Standalone test strategy, coverage planning, scaffolds, suite structure, review of named code or test files or a PR whose diff is tests only, or goldens that pass locally and fail in CI | this agent via `/task-flutter-test`; a suite outside `flutter_test` and `integration_test` (Appium, a QA end-to-end run), or a failure in the device farm it runs on, is that suite's or environment's owner's by role |
 | Refactoring guidance or smell triage with no diff to review | `flutter-tech-lead` gives the direction; the edits it names come back here |
 | Fixes a lens review named as `[Implement]` items | this agent - `/task-flutter-implement` for a feature-sized change, directly for a local fix |
 | Build and release configuration kept in the repo - flavors, `--dart-define` values, signing and obfuscation settings, CI workflow files | this agent, directly, loading `flutter-build-release` |

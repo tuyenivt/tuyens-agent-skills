@@ -1,7 +1,7 @@
 ---
 name: task-python-test
 description: "Python test plan and scaffolding with pytest, pytest-asyncio, factory_boy, httpx ASGITransport, DRF APIClient, Testcontainers, Celery."
-agent: python-test-engineer
+agent: python-engineer
 metadata:
   category: backend
   tags: [python, pytest, fastapi, django, testcontainers, factory-boy, testing, workflow]

@@ -1,7 +1,7 @@
 ---
 name: task-node-test
 description: Plan, scaffold, and review Node.js / NestJS / Express tests - coverage gaps, flaky suites, Jest / Vitest, Supertest, Testcontainers, MSW, BullMQ.
-agent: node-test-engineer
+agent: node-engineer
 metadata:
   category: backend
   tags: [node, typescript, jest, nestjs, express, testcontainers, supertest, msw, testing, workflow]

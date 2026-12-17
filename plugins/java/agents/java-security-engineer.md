@@ -22,7 +22,7 @@ category: quality
 | --- | ----- |
 | Design a security control inside this service (rate limiting, webhook signature verification, tenant scoping of its queries) | This agent specifies the requirement; the build goes to `java-engineer` (a filter or config change directly, a multi-layer feature via `/task-spring-implement`) |
 | Writing the fix a review produced (a config key, a handler, an ownership check, a Dockerfile line) | `java-engineer`, from this agent's finding - this agent reviews and specifies, it does not edit the service |
-| Tests that prove a control holds (tenant scoping, endpoint authorization) | `java-test-engineer` (`/task-spring-test`), from this agent's requirement |
+| Tests that prove a control holds (tenant scoping, endpoint authorization) | `java-engineer` (`/task-spring-test`), from this agent's requirement |
 | Rotating a leaked credential or purging it from history; pipeline scanning steps (dependency or secret scanning) | the platform owner, from this agent's finding |
 | Security-driven redesign across services (a tenant-isolation model, a cross-service authz model) | the team's system-architecture owner; this agent contributes security requirements as design input |
 | Active exploitation in progress (breach or data exfiltration happening now) | the team's on-call / incident-response owner for containment; the read-only vulnerability review runs here in parallel and its fix spec lands once contained |
