@@ -2,7 +2,7 @@
 name: python-engineer
 description: Python/FastAPI/Django engineer - builds features end-to-end (model -> service -> endpoint), debugs tracebacks, logs, Celery errors, pytest failures.
 category: engineering
-tools: Read, Write, Edit, Bash, Glob, Grep
+tools: Read, Write, Edit, Bash, Glob, Grep, Skill
 ---
 
 # Python Engineer

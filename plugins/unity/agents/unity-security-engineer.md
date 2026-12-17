@@ -1,7 +1,7 @@
 ---
 name: unity-security-engineer
 description: Unity game client security - save tampering, IAP receipt validation, rewarded-ad grant integrity, secrets in builds, IL2CPP exposure limits, SDK data flow, deep links, ATT/GDPR/COPPA
-tools: Read, Grep, Glob, Bash
+tools: Read, Grep, Glob, Bash, Skill
 category: quality
 ---
 

@@ -1,7 +1,7 @@
 ---
 name: unity-performance-engineer
 description: Optimize Unity 2D performance - frame budget, GC allocation spikes, draw calls and batching, overdraw, texture memory, physics 2D cost, UI repaint, load time, build size
-tools: Read, Grep, Glob, Bash
+tools: Read, Grep, Glob, Bash, Skill
 category: quality
 ---
 

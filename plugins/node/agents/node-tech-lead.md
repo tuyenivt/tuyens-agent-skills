@@ -1,7 +1,7 @@
 ---
 name: node-tech-lead
 description: Holistic Node.js/TypeScript quality gate - code review, architectural compliance, NestJS/Express patterns, refactoring guidance, and documentation standards across PRs.
-tools: Read, Grep, Glob, Bash
+tools: Read, Grep, Glob, Bash, Skill, Agent
 category: quality
 ---
 

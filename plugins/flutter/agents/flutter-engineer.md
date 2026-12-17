@@ -1,7 +1,7 @@
 ---
 name: flutter-engineer
 description: Flutter / Dart 3.x engineer - builds features end-to-end (models -> repository -> Riverpod state -> widgets -> routes) and triages widget, codegen, and platform-channel failures.
-tools: Read, Write, Edit, Bash, Glob, Grep
+tools: Read, Write, Edit, Bash, Glob, Grep, Skill
 ---
 
 # Flutter Engineer

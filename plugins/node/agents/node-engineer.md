@@ -2,7 +2,7 @@
 name: node-engineer
 description: Node.js/TypeScript engineer - builds features end-to-end (schema, service, controller, DTO); debugs stack traces, build errors, and Jest failures.
 category: engineering
-tools: Read, Write, Edit, Bash, Glob, Grep
+tools: Read, Write, Edit, Bash, Glob, Grep, Skill
 ---
 
 # Node.js Engineer

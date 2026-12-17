@@ -1,7 +1,7 @@
 ---
 name: flutter-tech-lead
 description: Holistic Flutter/Dart quality gate - code review, architectural compliance, idiomatic Dart enforcement, refactoring guidance, and widget-layer standards across PRs.
-tools: Read, Grep, Glob, Bash
+tools: Read, Grep, Glob, Bash, Skill, Agent
 category: quality
 ---
 

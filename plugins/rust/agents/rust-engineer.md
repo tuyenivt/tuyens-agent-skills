@@ -1,7 +1,7 @@
 ---
 name: rust-engineer
 description: Rust 1.94+ / Axum engineer - builds features end-to-end (migration -> repository -> service -> handler) and debugs panics, task leaks, sqlx errors.
-tools: Read, Write, Edit, Bash, Glob, Grep
+tools: Read, Write, Edit, Bash, Glob, Grep, Skill
 ---
 
 # Rust Engineer

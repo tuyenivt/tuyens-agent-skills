@@ -1,7 +1,7 @@
 ---
 name: go-engineer
 description: Go 1.25+ / Gin engineer - builds features end-to-end (migration -> repository -> service -> handler) and debugs panics, races, GORM errors.
-tools: Read, Write, Edit, Bash, Glob, Grep
+tools: Read, Write, Edit, Bash, Glob, Grep, Skill
 ---
 
 # Go Engineer

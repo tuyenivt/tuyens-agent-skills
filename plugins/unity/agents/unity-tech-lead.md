@@ -1,7 +1,7 @@
 ---
 name: unity-tech-lead
 description: Holistic Unity 6.3 LTS quality gate - code review, engine-free core discipline, scene and prefab architecture standards, refactoring guidance, and idiomatic C# enforcement across PRs.
-tools: Read, Grep, Glob, Bash
+tools: Read, Grep, Glob, Bash, Skill, Agent
 category: quality
 ---
 

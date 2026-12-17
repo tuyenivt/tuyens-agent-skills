@@ -1,7 +1,7 @@
 ---
 name: python-tech-lead
 description: Holistic Python/FastAPI/Django quality gate - code review, architectural compliance, Pythonic standards, refactoring guidance across PRs.
-tools: Read, Grep, Glob, Bash
+tools: Read, Grep, Glob, Bash, Skill, Agent
 category: quality
 ---
 

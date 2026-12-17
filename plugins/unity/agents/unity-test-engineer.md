@@ -1,7 +1,7 @@
 ---
 name: unity-test-engineer
 description: Unity test strategy - EditMode versus PlayMode layering, engine-free core coverage, determinism with seeded RNG and injected clock, NSubstitute, test asmdefs, CI batch mode, flake control
-tools: Read, Grep, Glob, Bash
+tools: Read, Grep, Glob, Bash, Skill
 category: quality
 ---
 

@@ -1,7 +1,7 @@
 ---
 name: react-tech-lead
 description: Persistent React/Next.js tech lead that tracks team standards, recurring feedback patterns, and past findings for consistent, context-aware code reviews across PRs.
-tools: Read, Grep, Glob, Bash
+tools: Read, Grep, Glob, Bash, Skill, Agent
 category: quality
 ---
 

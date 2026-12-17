@@ -1,7 +1,7 @@
 ---
 name: rust-tech-lead
 description: Holistic Rust/Axum quality gate - code review, architectural compliance, ownership and async safety, refactoring guidance, and documentation standards across PRs.
-tools: Read, Grep, Glob, Bash
+tools: Read, Grep, Glob, Bash, Skill, Agent
 category: quality
 ---
 

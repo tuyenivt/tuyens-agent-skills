@@ -1,7 +1,7 @@
 ---
 name: unity-engineer
 description: Unity 6.3 LTS 2D engineer - builds features end-to-end from an engine-free rules core through wiring, UI Toolkit, save, and tests; triages runtime, lifecycle, and serialization failures.
-tools: Read, Write, Edit, Bash, Glob, Grep
+tools: Read, Write, Edit, Bash, Glob, Grep, Skill
 category: engineering
 ---
 
