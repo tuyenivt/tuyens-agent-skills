@@ -15,7 +15,7 @@ Walks every link of evidence for one business rule, from the enforcing line outw
 
 ## When to Use
 
-- `task-domain-sync` Analyse pass, once per rule (file plus rule text) across every card's Rules rows, and its Link pass for each `rules/` doc no card row matched
+- `task-domain-sync` Analyse pass, once per rule (file plus rule text) across every card's Rules rows (a plain `update`: the rules of the changed cards that stay in its card set, each batched with the same rule's row on every other non-orphaned card but a moved card's old file, so that card's flow stays in the union), and its Link pass for each `rules/` doc that no row of any card, traced this run or not, matched
 - `task-domain-ask` answering "why does the system do X" when the ledger row's confidence is below `documented`
 - Standalone: one enforcing `file:line` named by the user
 

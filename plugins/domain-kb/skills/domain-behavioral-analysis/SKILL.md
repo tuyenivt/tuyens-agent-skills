@@ -15,7 +15,7 @@ Reads each repository's history, read-only, and turns it into the evidence table
 
 ## When to Use
 
-- `task-domain-sync` Analyse pass
+- `task-domain-sync` Analyse pass on `init`, `update --full`, and an `update` with a `new` repo (no recorded `sha`), over every repo each time
 - Standalone: one or more repos named by the user; with Targets, sizing a ticket (the files a change drags along and who to involve)
 
 ## Inputs
