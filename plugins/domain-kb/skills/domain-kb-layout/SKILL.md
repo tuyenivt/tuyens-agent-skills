@@ -147,7 +147,7 @@ Scaffold writes these nine files to `_templates/`, each starting with the frontm
 | flow                        | file name without `.md`                                                | `<flow>`, plus `capability:` |
 | caller contract             | file name without `.md`                                                | as named                     |
 | ledger, playbook, debt, surfaces | file name without `.md`; surfaces as `surface-<repo>`             | as named                     |
-| rule row, debt row          | `R-<n>`, `D-<n>`                                                       | column `Id`                  |
+| rule row, debt row          | `R-<n>`, `D-<n>`                                                       | column `Id`; a card Debt item's leading `D-<n>:` |
 | curated doc            | its root-relative path                                                 | none; `title` names it       |
 
 The examples in this file group the refund flow under `payments`, a grouping a project sets through `## Capabilities`; the discovery rule alone would name it by its handler module. Every `Flows` column, every reverse-index value, every `priority.json` key, every ATLAS row, and every flow entry under `Related` that has a card uses `<capability>/<flow>` (a hand-off with no card yet reads `flow to trace: <kind>: <surface>`); ATLAS links it to `capabilities/<capability>/flows/<flow>.md`. A curated doc is referenced by root-relative path everywhere in the generated layer, and by a Markdown link relative to the citing doc inside another curated doc (`../rules/refund-window.md` from `incidents/`, `../tech-debt/orders.md#high---retry-loop` for the item `### High - Retry loop`). Every `file:line` is root-relative under `repos/` (`repos/orders/app/services/refund_service.rb:18`); line numbers refresh only when the file is regenerated. A trigger cell reads `<kind>: <surface>`. A `Surface` slot ends with `- file:line`.
@@ -167,7 +167,7 @@ aliases: []                    # business names this artifact was known by
 ---
 ```
 
-Flow cards append `capability: <capability>`, `verified_by_trace: <true | false>` (`true` only when a runtime trace matched the hop list hop for hop), and `files:`, the root-relative list of every repo file the card cites, which is the card's contribution to `file-to-flow.json`. `freshness: stale` is set only on flow cards. A card carries no `priority` or `ranked_by`: a flow's rank shifts whenever a card is added or the window moves, so it lives only in `_index/priority.json`.
+Flow cards append `capability: <capability>`, `verified_by_trace: <true | false>` (`true` only when a runtime trace matched the hops of the path it took, by `domain-flow-trace`'s comparison), and `files:`, the root-relative list of every repo file the card cites, which is the card's contribution to `file-to-flow.json`. `freshness: stale` is set only on flow cards. A card carries no `priority` or `ranked_by`: a flow's rank shifts whenever a card is added or the window moves, so it lives only in `_index/priority.json`.
 
 ### CLAUDE.md
 

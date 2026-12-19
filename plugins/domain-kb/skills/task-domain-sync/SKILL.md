@@ -125,7 +125,7 @@ Read the curated layer once and point the generated layer at it, in this order, 
 
 ### Step 12 - Verify citations (`init`, `update`; `import` on a synced root)
 
-Read-only. Run the layout's Verify citations pass against the tip this run records (`import`: the recorded `sha`), rewrite ATLAS `## Citation drift` whole from the result, and count it for the summary; no doc is edited. A plain update checks only the citations into a file a repo's Step 5 diff lists or into a `new` repo, plus every citation in a curated doc whose modified time is after `_index/last-sync.md`'s or whose frontmatter `updated` is on or after the recorded `synced` date (every doc when `_index/last-sync.md` is absent); the other rows are carried as they stand, but a row whose doc is gone.
+Run the layout's Verify citations pass against the tip this run records (`import`: the recorded `sha`), rewrite ATLAS `## Citation drift` whole from the result, and count it for the summary; no doc is edited. A plain update checks only the citations into a file a repo's Step 5 diff lists or into a `new` repo, plus every citation in a curated doc whose modified time is after `_index/last-sync.md`'s or whose frontmatter `updated` is on or after the recorded `synced` date (every doc when `_index/last-sync.md` is absent); the other rows are carried as they stand, but a row whose doc is gone.
 
 ### Step 13 - Finalise (`init`, `update`; `import` on a synced root)
 
