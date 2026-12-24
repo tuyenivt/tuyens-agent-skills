@@ -22,16 +22,16 @@ The consuming workflow passes:
 
 | Field            | Source                                                                  |
 | ---------------- | ----------------------------------------------------------------------- |
-| `prior_report`   | Full Markdown body of `review-<head>.md` (frontmatter already parsed) |
+| `prior_report`   | Full Markdown body of `review-<head>.md` (frontmatter already parsed and judged by the workflow; a body without it is still reconciled) |
 | `diff`           | Output of `git diff <base_ref>...<head_ref>` (already read) - the full PR range |
-| `name_status`    | Output of `git diff -M --name-status <base_ref>...<head_ref>` - the same full range; `-M` pins rename detection on, so `diff.renames` config cannot emit `C` rows or turn detection off; an inexact rename past `diff.renameLimit` (exact ones still pair, as do high-similarity moves that keep a unique basename on git 2.32+) or below 50% similarity still arrives as `D`+`A` (Step 2's basename rule) |
+| `name_status`    | Output of `git diff -M --name-status <base_ref>...<head_ref>` - the same full range; `-M` pins rename detection on, so `diff.renames` config cannot emit `C` rows or turn detection off; an inexact rename past `diff.renameLimit` (exact ones still pair, as do high-similarity moves that keep a unique basename on git 2.31+) or below 50% similarity still arrives as `D`+`A` (Step 2's basename rule) |
 | `head_sha`       | `git rev-parse <head_ref>` - every file read in Steps 2-4 uses `git show <head_sha>:<path>` (after the workflow's auto-fetch the checked-out tree may differ) |
 | `base_ref`       | The base `diff` and `name_status` were read against (the precondition handle's `base_ref`) - Step 2 derives `merge_base` from it |
 | `head_files`     | Optional. `git ls-tree -r --name-only <head_sha>`. When absent, probe a single path with `git cat-file -e <head_sha>:<path>`. |
 
 ## Rules
 
-- **Reconciliation is binary per finding: is the specific smell at the cited site still present?** The site is the logical construct the prior line pointed at (the function, the annotation position), not the literal line number - lines shift; a shifted line is noted `now at line <n>`, the cited `file:line` stays verbatim. Yes -> `Still open`. No -> `Addressed`. Cannot tell -> `Needs re-check`. File deleted with no move candidate, or existing only inside the PR, or a `[Praise]` row -> `Obsolete`; a path whose fate cannot be pinned (several move candidates, never found) -> `Needs re-check`.
+- **Reconciliation is binary per finding: is the specific smell at the cited site still present?** The site is the logical construct the prior line pointed at (the function, the annotation position), not the literal line number - lines shift, and when the cited line now holds unrelated code the site is the construct the smell names; on a `Still open` or `Needs re-check` row a shifted line is noted `now at line <n>`, the line the smell check landed on, and the cited `file:line` stays verbatim. Yes -> `Still open`. No -> `Addressed`. Cannot tell -> `Needs re-check`. File deleted with no move candidate, or existing only inside the PR, or a `[Praise]` row -> `Obsolete`; a path whose fate cannot be pinned (several move candidates, never found) -> `Needs re-check`.
 - **A fix attempt that does not remove the cited smell is `Still open`**, regardless of whether the file was touched. The commenter may have been addressing another reviewer's feedback or doing unrelated work; only the smell itself decides.
 - **Do not infer causation.** Never link a new finding to a prior one. New smells appear in the workflow's New Findings section with no back-reference.
 - **Parse every row under the prior report's `## High-Impact Findings` heading**, whatever its label. Architecture / Maintainability sections are not - they carry over implicitly via the next round's full Phase E pass on touched files.
@@ -83,11 +83,12 @@ This is the only judgment-heavy step. The prior finding cites a named smell (e.g
 
 - **Specific tokens** (annotations, function names, literal values): look for the token at the cited site (the same function or construct, wherever it now sits in the file). Present -> `Still open`. Absent -> `Addressed`. For absence smells (`missing @PreAuthorize`, `no rate limit`), the greppable token belongs to the fix, so the mapping inverts: construct now present at the cited site -> `Addressed`, still absent -> `Still open`.
 - **Behavioral smells** (N+1, race condition, transaction misuse): inspect the relevant section of the file. If the pattern that produced the prior finding is structurally still there -> `Still open`. If the code was refactored such that the pattern no longer applies -> `Addressed`. If you cannot decide without running the code -> `Needs re-check`.
+- **Compound smells** (name and phone logged): `Still open` while any part remains.
 - **Do not check whether the fix is correct.** A wrong-but-it-removed-the-smell change is still `Addressed`; what it broke surfaces in the workflow's new-findings pass.
 
 ## Output Format
 
-Emit a single Markdown table, then a blank line, then any Step 1 note lines (missing input, missing section, unparsed heading, count mismatch), each followed by a blank line, then the tally line - this is what the workflow inserts under its own `## Prior Round Reconciliation` heading in the round-2+ report; the heading is the workflow's, not part of this output. Paths are repo-relative, as `name_status` prints them.
+Emit a single Markdown table, then a blank line, then any Step 1 note lines (missing input, missing section, unparsed heading, count mismatch - in that order), each followed by a blank line, then the tally line - this is what the workflow inserts under its own `## Prior Round Reconciliation` heading in the round-2+ report; the heading is the workflow's, not part of this output. Paths are repo-relative, as `name_status` prints them.
 
 ```markdown
 | Round N-1 Finding                          | file:line                | Status         | Notes                          |
@@ -102,11 +103,11 @@ Emit a single Markdown table, then a blank line, then any Step 1 note lines (mis
 Reconciliation: 2 addressed, 3 still open, 0 obsolete, 1 needs re-check.
 ```
 
-The first column is `[<Label>] <smell_summary>`. Status column is one of exactly: `Addressed`, `Still open`, `Obsolete`, `Needs re-check`. The Notes cell carries every note a step assigns to the row, in step order, joined by `; ` (step notes use `,` internally), and is otherwise optional. An empty result is the header and delimiter rows, any Step 1 note lines that apply, and `Reconciliation: 0 addressed, 0 still open, 0 obsolete, 0 needs re-check.`, separated by blank lines.
+In the header, `N-1` is the prior round's number: the prior report's own, else the consuming workflow's `round` minus one, else `1`. The first column is `[<Label>] <smell_summary>`. Status column is one of exactly: `Addressed`, `Still open`, `Obsolete`, `Needs re-check`. The Notes cell carries every note a step assigns to the row, in step order, joined by `; ` (step notes use `,` internally), and is otherwise optional. An empty result is the header and delimiter rows, any Step 1 note lines that apply, and `Reconciliation: 0 addressed, 0 still open, 0 obsolete, 0 needs re-check.`, separated by blank lines.
 
 A renamed file's cell carries `<prior path>:<line> -> <new path>:<line>`, preserving the prior path and line verbatim on the left so rounds stay comparable while the reader sees where the code lives now. The right-side line is where the smell check landed at the new path - the cited construct's current line, or for absence smells the site inspected; repeat the prior line only when no such line can be pinned.
 
-`Still open` and `Needs re-check` rows are unresolved: the workflow carries them into the round's `## High-Impact Findings`, keeping each prior heading's `_(pre-existing)_` group, so the next round reconciles them with the same provenance. `Addressed` and `Obsolete` rows are settled and appear only in this table.
+`Still open` and `Needs re-check` rows are unresolved: the workflow carries them into the round's `## High-Impact Findings`, keeping each prior heading's `_(pre-existing)_` group, a combined `_(pre-existing; ...)_` one written split into `_(pre-existing)_` and the rest, so the next round reconciles them with the same provenance. `Addressed` and `Obsolete` rows are settled and appear only in this table.
 
 Labels in the first column appear **exactly as they were in the prior report**. Round-2 *new* findings use the current intent vocabulary (`[Must]`, `[Recommend]`); mixing in one report during the transition is expected and correct.
 

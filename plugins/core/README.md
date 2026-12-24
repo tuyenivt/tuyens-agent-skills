@@ -165,7 +165,7 @@ Atomics used by the most workflows - highest customization leverage:
 | `backend-api-guidelines`     | `task-code-review`                                                                                                         |
 | `backend-db-indexing`        | `task-code-review-perf`                                                                                                    |
 | `review-blast-radius`        | `task-code-review`                                                                                                         |
-| `review-change-intent`       | `task-code-review` and every `task-*-review` stack umbrella, as Phase 0; not used by the lens workflows                    |
+| `review-change-intent`       | `task-code-review` and every backend and React `task-*-review` umbrella, as Phase 0; not used by the lens workflows          |
 | `review-precondition-check`  | `task-code-review`, `task-code-review-perf`, `task-code-review-security`, `task-code-review-observability`                 |
 | `dependency-impact-analysis` | `task-onboard`                                                                                                             |
 | `review-finding-verify`      | all `task-*-review*` workflows (core + all stack plugins); lens workflows on standalone runs only                          |

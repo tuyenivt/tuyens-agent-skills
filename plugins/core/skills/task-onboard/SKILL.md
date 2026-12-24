@@ -1,6 +1,6 @@
 ---
 name: task-onboard
-description: Onboard to a codebase: bootstrap commands, key files, architecture, conventions, risk hotspots, contribution workflow, first-PR safe zones.
+description: Onboard to a codebase - bootstrap commands, key files, architecture, conventions, risk hotspots, contribution workflow, first-PR safe zones.
 metadata:
   category: code
   tags: [onboarding, architecture, tech-debt, codebase-analysis, patterns, multi-stack]
@@ -25,7 +25,7 @@ Produces a structured codebase map calibrated to the reader's goal so engineer r
 
 | Input             | Required | Notes                                                                       |
 | ----------------- | -------- | --------------------------------------------------------------------------- |
-| Root directory    | Yes      | Current working directory (default) or user path                            |
+| Root directory    | Yes      | Current working directory (default) or user path; a file outside the repository that holds it (a sibling platform repo, a shared contract) is cited as evidence, never mapped or used as a finding's location |
 | Repo context file | No       | `CLAUDE.md` (root or `.claude/`) / `AGENTS.md` / `GEMINI.md` if present - primary stated source |
 | Focus mode        | No       | `first-pr`, `architect-survey`, `full` (default) - controls emphasis        |
 | Scope focus       | No       | Module, service, or concern to prioritize                                   |
@@ -46,7 +46,7 @@ If known pain points are given, investigate each: trace the implicated flow (Ste
 
 Weight shift: section order never changes (the Onboarding Recommendations subsections reorder and gate by mode tag, per that section) and no section is dropped; write the mode's emphasized sections at full depth and compress every section not named in the mode's emphasis list - keep tables and command blocks, reduce prose to one-line notes, trim table bodies to the 1-3 most load-bearing rows. Fixed tables (Stack tooling, Operational Context, Ecosystem and Runtime Topology, Contribution Workflow, Pain Point Findings) are exempt - compress their prose, never their rows. Compression never drops a High-severity Tech Debt finding: publish every High, then fold Medium and Low to the 3 most load-bearing (the cap is 8 whenever Tech Debt is not compressed). Scope focus wins over mode compression for prose and table depth: focused content stays full depth wherever it lands, except the Tech Debt Medium/Low cap, which scope focus does not lift. If the user's stated goal implies a mode but names none, name the assumed mode in the report header and proceed - this workflow modifies nothing, so no confirmation is needed.
 
-**Delegate outputs fold in.** Every atomic a step loads (stack atomic, guardrail, complexity, standards, observability, dependency-impact-analysis) contributes content to the matching report sections with severities and labels preserved; this workflow's template governs final shape, and no atomic's own output envelope is emitted - a delegate's check-ran marker is satisfied by the folded content itself. For Tech Debt ordering, `[Must]` ranks High and `[Recommend]` Medium, the original label kept visible; when several delegates flag the same location, merge into one finding naming each source. A finding that fits both Architecture and Tech Debt lands in Tech Debt, the only section with a findings slot; Architecture carries pattern and evidence only, and `architecture-guardrail`'s Step 4 output folds into Tech Debt the same way. Close Tech Debt with `Checked clean: <delegates that ran and found nothing>` and, when a delegate's scan could not run (`backend-coding-standards` writes `not assessed - <reason>` for its anti-pattern scan while still emitting its Violations), `Not assessed: <delegate scan - reason>`, so a clean delegate is distinguishable from one that never ran or could not run. Fixed tables are floors - append rows the folded content needs (extra tooling rows for Migrations or Lint). A cell the repo positively shows to be absent takes `none - <evidence>`; a cell nothing reveals takes `unknown - not discoverable from the repo`.
+**Delegate outputs fold in.** Every atomic a step loads (stack atomic, guardrail, complexity, standards, observability, dependency-impact-analysis) contributes content to the matching report sections with severities and labels preserved; this workflow's template governs final shape, and no atomic's own output envelope is emitted - a delegate's check-ran marker is satisfied by the folded content itself. For Tech Debt ordering, `[Must]` ranks High and `[Recommend]` Medium, the original label kept visible; when several delegates flag the same defect at the same `file:line` or construct, merge into one finding naming each source. A finding that fits both Architecture and Tech Debt lands in Tech Debt, the only section with a findings slot; Architecture carries pattern and evidence only, and `architecture-guardrail`'s Step 4 output folds into Tech Debt the same way. Close Tech Debt with `Checked clean: <delegates that ran and found nothing>` and, when a delegate's scan could not run (`backend-coding-standards` writes `not assessed - <reason>` for its anti-pattern scan while still emitting its Violations), `Not assessed: <delegate scan - reason>`, so a clean delegate is distinguishable from one that never ran or could not run. Fixed tables are floors - append rows the folded content needs (extra tooling rows for Migrations or Lint). A cell the repo positively shows to be absent takes `none - <evidence>`; a cell nothing reveals takes `unknown - not discoverable from the repo`.
 
 ## Workflow
 
@@ -56,7 +56,7 @@ Use skill: `behavioral-principles`.
 
 ### Step 2 - Detect Stack and Load Atomic
 
-Use skill: `stack-detect` to identify language, framework, build tool, test framework and database / ORM. Async / messaging and IaC / deployment tooling reach `stack-detect` only as `Additional` keys declared in the instruction file: take them from `Additional` when present, since an explicit declaration wins, and otherwise from the manifests and infrastructure files read below. A secondary stack `stack-detect` writes into `Additional` (a fullstack monorepo's `Frontend: TypeScript (React, Next.js); build tool pnpm`) joins the `**Stack:**` slot after the primary, prefixed by its side (`; frontend: TypeScript / React (Next.js)`), and each of its `; build tool` / `; test` segments gets a tooling row prefixed by that side (`Frontend build`, `Frontend test`; `Backend ...` for a `Backend:` entry). The stack surfaces only through the report's `**Stack:**` and `**Engine:**` slots, rendered as `stack-detect` defines them; the tooling table under them is this report's own content - build, test, data access, jobs and deployment tooling, each taken from `stack-detect` when it reports one and otherwise from the manifests and infrastructure files - and the `Detected stack:` block itself is never emitted.
+Use skill: `stack-detect` to identify language, framework, build tool, test framework and database / ORM. Async / messaging and IaC / deployment tooling reach `stack-detect` only as `Additional` keys declared in the instruction file: take them from `Additional` when present, since an explicit declaration wins, and otherwise from the manifests and infrastructure files read below. A secondary stack `stack-detect` writes into `Additional` (a fullstack monorepo's `Frontend: TypeScript (React, Next.js); build tool pnpm`) joins the `**Stack:**` slot after the primary, prefixed by its side (`; frontend: TypeScript / React (Next.js)`), and each of its `; build tool` / `; test` segments gets a tooling row prefixed by that side (`Frontend build`, `Frontend test`; `Backend ...` for a `Backend:` entry). The stack surfaces only through the report's `**Stack:**` and `**Engine:**` slots, rendered as `stack-detect` defines them (with a scope focus in a multi-stack repo, `**Stack:**` lists the stack of the modules it covers first, `**Engine:**` names their database, from the nearest instruction file or else those modules' manifest, and the unprefixed tooling rows describe them); the tooling table under them is this report's own content - build, test, data access, jobs and deployment tooling, each taken from `stack-detect` when it reports one and otherwise from the manifests and infrastructure files - and the `Detected stack:` block itself is never emitted.
 
 Read repo context file (`CLAUDE.md` at root or `.claude/`, `AGENTS.md`, `GEMINI.md`) plus build manifests (`package.json`, `build.gradle`, `go.mod`, `pyproject.toml`, `Gemfile`, `*.csproj`, `pom.xml`, `Cargo.toml`, `mix.exs`) to fill gaps. A stack-detect `unknown` may be upgraded from direct repo evidence (pytest from a root `conftest.py` no manifest lists); mark it Inferred.
 
@@ -80,11 +80,12 @@ State explicitly what was *declared* vs *inferred* from file presence.
 
 ### Step 3 - Map Repository Structure
 
-Explore top-level layout as checked out; the header's `Branch` slot reads `git branch --show-current` (Git 2.22+; `detached at <short sha>` when it exits 0 and prints nothing, `none - not a git checkout` when it fails with `not a git repository`, `unknown - <git's error>` on any other failure) and names the default branch (Step 11) when it differs. Identify entry points (`main`, `app`, `server`, `index`, `Program.cs`, `Application.java`), module layout (by domain / layer / feature), configuration files (env, secrets, flags), migration files and tooling, test structure, infrastructure files (`Dockerfile`, `docker-compose.yml`, CI configs, Helm, Terraform).
+Explore top-level layout as checked out; the header's `Branch` slot reads `git branch --show-current` (Git 2.22+; `detached at <short sha>` when it exits 0 and prints nothing, `none - not a git checkout` when it fails with `not a git repository`, `unknown - <git's error>` on any other failure) and names the default branch (Step 11) whenever its value is not that branch's name. Identify entry points (`main`, `app`, `server`, `index`, `Program.cs`, `Application.java`), module layout (by domain / layer / feature), configuration files (env, secrets, flags), migration files and tooling, test structure, infrastructure files (`Dockerfile`, `docker-compose.yml`, CI configs, Helm, Terraform).
 
 Produce a **directory map** (top 2-3 levels, one-line annotations per significant directory) plus:
 
 - **Where to look first** - 2-3 high-leverage directories for early reading
+- **Missing from the checkout** - source the code references but the checkout lacks, when any
 - **Safe to skip initially** - vendored deps, generated code, large fixtures, deprecated modules. Generated or gitignored artifacts left by earlier tooling (prior review reports, build output) are evidence about tooling, not about the code - never cite one as a finding's source
 
 ### Step 4 - Identify Architecture Pattern
@@ -136,7 +137,7 @@ Scan for:
 
 - **Structural:** god classes/modules; layer violations; circular deps; dead code.
 - **Consistency:** mixed architectural patterns; duplicate concerns (two HTTP wrappers); inconsistent error handling; inconsistent logging.
-- **Operational:** missing tests on critical paths; no migration rollback; hardcoded config/secrets; missing health checks.
+- **Operational:** missing tests on critical paths; retries or consumers without idempotency, shared writes without a guard; no migration rollback; hardcoded config/secrets; missing health checks.
 - **Complexity hotspots:** files over `complexity-review`'s calibrated size threshold for the stack (default 200-300 lines); deeply nested conditionals; high-churn areas from `git log`.
 
 **Common pitfalls** for the new engineer: skipped/disabled tests (`skip`, `xit`, `@Disabled`, `t.Skip`, `pytest.mark.skip`, files named `flaky`); high TODO/FIXME density; module-level side effects (`init()`, top-level imports with effects, framework auto-registration); legacy modules pending deprecation; slow tests excluded from default CI; documentation that contradicts the code (a README or incident doc naming a call the code does not make); other gotchas the repo documents outside first-run setup (`CONTRIBUTING.md`, `docs/`), cited.
@@ -163,7 +164,7 @@ Read `README.md`, `CONTRIBUTING.md`, `Makefile`, `Justfile`, `docker-compose.yml
 - **Smoke check** - health endpoint, default port, login URL, local default credentials; when no health endpoint exists, give the closest verifiable check (framework status command, a known route) - never invent an endpoint.
 - **Common first-run failures** - documented gotchas (port conflicts, native deps, Apple Silicon notes).
 
-If a step is required but undocumented (e.g., code reads `DATABASE_URL` but no `.env.example`), flag as a documentation gap rather than inventing values. When no bootstrap artifact exists at all, list the commands the manifests imply, each marked `(undocumented)`, and raise the absence as a High documentation finding in Tech Debt.
+If a step is required but undocumented (e.g., code reads `DATABASE_URL` but no `.env.example`), flag as a documentation gap rather than inventing values. When no bootstrap artifact exists at all, or the only one names commands the repo does not define, list the commands the manifests imply, each marked `(undocumented)`, and raise the missing or unusable artifact as a High documentation finding in Tech Debt.
 
 ### Step 10 - Ecosystem and Runtime Topology
 
@@ -192,7 +193,7 @@ Capture the path from edit to merge. Read `README.md`, `CONTRIBUTING.md`, `CODEO
 - **Communication channels** - Slack/Teams/mailing list referenced in repo - cite source, do not invent.
 - **Common rejection reasons** - patterns visible in `CONTRIBUTING.md`, PR template, lint configs, recent merged PRs. Cite source.
 - **Reference example PRs** - linked from `README`, `CONTRIBUTING`, or PR template; otherwise `unknown - not discoverable from the repo` (do not invent PR numbers).
-- **First-PR safe zones** - cross-reference Step 7 hotspots. List 2-3 well-tested, low-churn, narrow-blast areas; list 2-3 areas to avoid first. When the repo cannot honestly supply that many (nothing is tested), list what qualifies and say why the rest does not.
+- **First-PR safe zones** - cross-reference Step 7 hotspots. List 2-3 well-tested, low-churn, narrow-blast areas; list 2-3 areas to avoid first. An untested area never qualifies as safe. When the repo cannot honestly supply that many, list what qualifies and say why the rest does not; when nothing qualifies, the table takes one row, `none - <why>`, and Mission Framing and the First-PR Playbook's step 2 name a first test for the narrowest area instead.
 
 Use skill: `dependency-impact-analysis` when the user names a specific candidate change for their first PR, to estimate blast radius; a bare file name becomes the smallest plausible change to that file's public surface, stated in the rationale; a stated change already present on the checked-out branch is named as such in the rationale's first sentence and analysed as the candidate anyway; a module-level scope focus alone does not trigger it. Its Impact rows fold into the First-PR Safe Zones / Avoid rationale for that candidate, whose area sits in Safe Zones only when it is well-tested, low-churn and narrow-blast, else in Avoid; its migration, deployment-order, and cross-team notification sections are not emitted (this report maps, it does not plan). A clean result is named in `Checked clean:`.
 
@@ -202,10 +203,10 @@ From Steps 2-11, produce `## Onboarding Recommendations` - the subsections whose
 
 ## Output Format
 
-```markdown
+````markdown
 # Codebase Onboarding Report
 
-**Mode:** [focus mode]{ (assumed)} | **Scope focus:** [module, `<team or area> -> <modules>` when the user named a team or area, or none] | **Pain points:** [list, or none] | **Branch:** [`git branch --show-current` output (Git 2.22+); `detached at <short sha>` when it exits 0 and prints nothing; `none - not a git checkout` when it fails with `not a git repository`; `unknown - <git's error>` on any other failure; `(default: <name>)` appended when it differs from the Contribution Workflow default branch, `(default: unknown)` when that row is unknown]
+**Mode:** [focus mode]{ (assumed)} | **Scope focus:** [module, `<team or area> -> <modules>` when the user named a team or area, or none] | **Pain points:** [list, or none] | **Branch:** [`git branch --show-current` output (Git 2.22+); `detached at <short sha>` when it exits 0 and prints nothing; `none - not a git checkout` when it fails with `not a git repository`; `unknown - <git's error>` on any other failure; `(default: <name>)` appended whenever the value is not the Contribution Workflow default branch's name, `(default: unknown)` when that row is unknown]
 
 ## System Summary
 
@@ -213,8 +214,8 @@ From Steps 2-11, produce `## Onboarding Recommendations` - the subsections whose
 
 ## Stack
 
-- **Stack:** [stack-detect's Stack slot rendering, versions kept as detected (`Go 1.25 / Gin`)] - [Declared | Inferred, Inferred when any part of the rendering was]{; [frontend | backend]: [the secondary stack's rendering] - [Declared | Inferred]}
-- **Engine:** [stack-detect's Engine slot rendering (`PostgreSQL 16.4`) - Declared | Inferred; `unknown - not discoverable from the repo` when undetected]
+- **Stack:** [stack-detect's Stack slot rendering, versions kept as detected (`Go 1.25 / Gin`), the scope focus's stack first per Step 2] - [Declared | Inferred, Inferred when any part of the rendering was]{; [frontend | backend]: [each other stack's rendering] - [Declared | Inferred]}
+- **Engine:** [stack-detect's Engine slot rendering (`PostgreSQL 16.4`), or the scope focus's database per Step 2 - Declared | Inferred; `unknown - not discoverable from the repo` when undetected]
 
 | Tooling     | Technology              | Source              |
 | ----------- | ----------------------- | ------------------- |
@@ -231,6 +232,8 @@ From Steps 2-11, produce `## Onboarding Recommendations` - the subsections whose
 [directory map - top 2-3 levels with one-line annotations]
 
 **Where to look first:** [2-3 paths with reason]
+
+**Missing from the checkout:** [referenced source that is absent, and what references it]   {when any}
 
 **Safe to skip initially:** [vendored, generated, fixtures, deprecated]
 
@@ -288,7 +291,7 @@ From Steps 2-11, produce `## Onboarding Recommendations` - the subsections whose
 
 ### Findings
 
-{Order findings High -> Medium -> Low, then by `Location`. Publish every High; cap Medium and Low together, from every delegate, at the 8 most load-bearing (3 under mode compression; scope focus does not lift the cap), followed by the fold line below when anything was folded. Severity: a delegate's `[Must]` ranks High and `[Recommend]` Medium, its label shown beside the tier; a delegate that emits `[Severity: High | Medium | Low]` (complexity-review, ops-observability) keeps that tier and shows no label, nor does a `direct scan` finding, which is High when it risks incorrect behaviour, data loss, or a security hole, or is Step 9's missing bootstrap artifact; Medium when it impairs availability, recovery, or diagnosis; Low otherwise. For each:}
+{Order findings High -> Medium -> Low, then by `Location`. Publish every High; cap Medium and Low together, from every delegate, at the 8 most load-bearing (3 under mode compression; scope focus does not lift the cap), followed by the fold line below when anything was folded. Severity: a delegate's `[Must]` ranks High and `[Recommend]` Medium, its label shown beside the tier; a delegate that emits `[Severity: High | Medium | Low]` (complexity-review, ops-observability) keeps that tier and shows no label, nor does a `direct scan` finding, which is High when it risks incorrect behaviour, data loss, or a security hole, or is Step 9's missing or unusable bootstrap artifact; Medium when it impairs availability, recovery, or diagnosis; Low otherwise. For each:}
 
 - **[High | Medium | Low]** [the delegate's label, e.g. `[Must]`, or nothing] - [short label]
 - **Location:** [the delegate's anchor as emitted - `file:line`, a `symbol`, `caller:line -> callee:line`, `cause:line -> symptom:line`, an entry point or layer with other sites in parentheses, or a module or edge; a `Sites:` line's further sites follow in parentheses]  **Signal:** [observed; a guardrail finding appends its `Drift:` value, a complexity finding each Signal group's `Signal:` name and `Measured:` value, in its Refactor Priority order]  **Risk:** [what breaks]  **Source:** [delegate(s) that flagged it, or `direct scan` for a finding no delegate produced]
@@ -364,7 +367,7 @@ From Steps 2-11, produce `## Onboarding Recommendations` - the subsections whose
 
 | Concern                | Details |
 | ---------------------- | ------- |
-| Default branch         | [`git symbolic-ref --short refs/remotes/origin/HEAD` with the `origin/` prefix dropped, else the branch CI, `CONTRIBUTING`, or `README` treat as the merge target; `unknown - not discoverable from the repo` if neither resolves] |
+| Default branch         | [`git symbolic-ref --short refs/remotes/origin/HEAD` with the `origin/` prefix dropped, else the branch CI, `CONTRIBUTING`, `README`, or the repo context file treat as the merge target; `unknown - not discoverable from the repo` if neither resolves] |
 | Branching              | [naming rules; direct-push restrictions when CI or docs show them] |
 | PR requirements        | |
 | CODEOWNERS             | [`none - <evidence>` if absent] |
@@ -392,14 +395,14 @@ From Steps 2-11, produce `## Onboarding Recommendations` - the subsections whose
 
 ### Mission Framing {first-pr}
 
-- **Realistic first-PR targets:** [grounded in safe zones - small bug fix in low-churn module, logging improvement, missing test, config tweak]
+- **Realistic first-PR targets:** [grounded in safe zones - small bug fix in low-churn module, logging improvement, missing test, config tweak; a first test for the narrowest area when Safe Zones reads `none`]
 - **Suggested timeline:** [based on CI duration / review cadence]
 - **What good looks like here:** [cite reference example PRs or describe expected size/shape]
 
 ### First-PR Playbook {first-pr, full}
 
 1. Run locally (Local Quickstart); confirm smoke check.
-2. Pick from First-PR Safe Zones; verify ownership against CODEOWNERS.
+2. [Pick from First-PR Safe Zones | Write a first test for <the narrowest area>, when Safe Zones reads `none`]; verify ownership against CODEOWNERS.
 3. Reproduce existing behavior (run tests, hit endpoint or screen).
 4. Trace the code path using Key Patterns.
 5. Make minimal change; add or adjust tests in existing style.
@@ -417,7 +420,7 @@ Areas to study before broader work: why it matters; suggested reading path.
 ## Summary
 
 3-5 bullets: architectural strengths; primary risk areas; recommended first-PR target (if Focus first-pr); biggest knowledge gaps for first week.
-```
+````
 
 ## Self-Check
 

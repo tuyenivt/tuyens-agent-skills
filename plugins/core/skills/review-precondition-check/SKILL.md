@@ -1,6 +1,6 @@
 ---
 name: review-precondition-check
-description: Gate code review workflows: clean tree, non-trunk branch, resolve base/head pair, surface prior-round checkpoint for re-review. Local git.
+description: Gate code review workflows - clean tree, non-trunk branch, resolve base/head pair, surface prior-round checkpoint for re-review. Local git.
 metadata:
   category: review
   tags: [review, git, pull-request, local-git, gating, checkpoint, re-review]
@@ -14,7 +14,7 @@ user-invocable: false
 - Step 0 of any code review workflow (`task-code-review` and every `task-code-review-*` scoped lens) before risk or finding analysis.
 - Whenever a free-form invocation argument (a PR number, a branch name, or nothing) must be turned into a confirmed `(base_ref, head_ref)` pair the workflow can diff against.
 
-This skill **gates only**: it emits ref names and copies through a prior checkpoint, computing no diff and no SHA; the consuming workflow runs `git diff <base>...<head>` and `git log <base>..<head>`. Review is **PR-shaped only**: a feature branch or fetched PR ref vs its base. Working trees, commit ranges, and single commits are out of scope - hotfixes and cherry-picks must go through a PR.
+This skill **gates only**: it emits ref names and copies through a prior checkpoint, computing no diff and adding no SHA of its own; the consuming workflow runs `git diff <base>...<head>` and `git log <base>..<head>`. Review is **PR-shaped only**: a feature branch or fetched PR ref vs its base. Working trees, commit ranges, and single commits are out of scope - hotfixes and cherry-picks must go through a PR.
 
 ## Inputs
 
@@ -46,7 +46,7 @@ Trunk list: `main`, `master`, `develop`, `trunk`. Match is exact-name (case-inse
 
 Existence checks use `git rev-parse --verify --quiet <ref>` (exit status), and pattern lookups use `git for-each-ref <pattern>` judged by non-empty output - its exit status is 0 either way.
 
-Whenever the head (Step 2) or the base (Step 4) resolves as `refs/heads/<name>`, also verify `refs/tags/<name>`. When both exist, git resolves the bare name to the tag first, so that ref (`head_ref` or `base_ref`; `head_short_name` stays `<name>`) is emitted as `heads/<name>` and the note `Head <name> matched both a local branch and a tag; resolved to branch.` (`Base <name> ...` for the base) is added.
+Whenever the head (Step 2) or the base (Step 4) resolves as `refs/heads/<name>`, the current branch included, also verify `refs/tags/<name>`. When both exist, git resolves the bare name to the tag first, so that ref (`head_ref` or `base_ref`; `head_short_name` stays `<name>`) is emitted as `heads/<name>` and the note `Head <name> matched both a local branch and a tag; resolved to branch.` (`Base <name> ...` for the base) is added.
 
 ### Step 1 - Working tree must be clean
 
@@ -56,7 +56,7 @@ git status --porcelain
 
 When the command fails with `fatal: not a git repository` (exit 128), stop with `Not a git repository. Run the review from inside the repository.`
 
-Ignore lines whose path is a repository-root `review-*.md` file, untracked (`??`) or modified (` M`, a committed checkpoint the last round rewrote) - they are this workflow's own checkpoints and get no note, and porcelain paths are always repository-root-relative. If any other line remains, stop with this message followed by those lines:
+Ignore lines whose path is a repository-root `review-*.md` file, untracked (`??`), added, or modified, staged or not (`A `, `AM`, `M `, ` M`, `MM`: a committed checkpoint the last round rewrote, or one caught by `git add -A`) - they are this workflow's own checkpoints and get no note, and porcelain paths are always repository-root-relative. If any other line remains, stop with this message followed by those lines:
 
 ```text
 Working tree is not clean. Review compares committed code, so uncommitted changes are out of scope.
@@ -70,7 +70,7 @@ Apply the Argument Modes table. The result is `head_ref` (a short name the consu
 
 - No argument: `git symbolic-ref -q HEAD` with the leading `refs/heads/` stripped (`--short` prints `heads/<name>` when a tag shares the name). Failure means detached `HEAD`: stop with `HEAD is detached. Pass an explicit branch or pr-<N> ref.` Otherwise `head_short_name` = `current_branch` = the stripped name, and `head_ref` is the same name unless the collision check above applies.
 - `pr-ref`: verify `refs/heads/<verbatim argument>`, then `refs/heads/pr-<N>`. Neither exists: print the fetch instructions below and stop. `head_short_name` = the branch that resolved, and `head_ref` is the same name unless the collision check above applies.
-- `<branch>`: verify `refs/heads/<arg>`; else `refs/remotes/<arg>`; else `git for-each-ref "refs/remotes/*/<arg>"` (one match: use it; several: ask the user which remote). None resolves: stop with `Branch <arg> not found locally or on any remote. Push or fetch it, then re-run.` `head_ref` is the matched ref without `refs/heads/` or `refs/remotes/` (`feature/x`, `origin/feature/x`), or `heads/<name>` when the collision check above applies. `head_short_name` is `<arg>` when it resolved under `refs/heads/` or through `refs/remotes/*/<arg>`, and `<arg>` minus its first `<remote>/` segment when it resolved as `refs/remotes/<arg>` (`origin/feature/x` -> `feature/x`); `head_is_remote: true` when it resolved under `refs/remotes/`, otherwise `false` (always `false` for no argument and `pr-ref`).
+- `<branch>`: verify `refs/heads/<arg>`; else `refs/remotes/<arg>`; else `git for-each-ref "refs/remotes/*/<arg>"` (one match: use it; several: ask the user which remote). None resolves: stop with `Branch <arg> not found locally or on any remote. Push or fetch it, then re-run.` `head_ref` is the matched ref without `refs/heads/` or `refs/remotes/` (`feature/x`, `origin/feature/x`), or `heads/<name>` when the collision check above applies. `head_short_name` is `<arg>` when it resolved under `refs/heads/` or through `refs/remotes/*/<arg>`, and `<arg>` minus its first `<remote>/` segment when it resolved as `refs/remotes/<arg>` (`origin/feature/x` -> `feature/x`); `head_is_remote: true` when it resolved under `refs/remotes/`, otherwise `false` (always `false` for no argument and `pr-ref`). When it is `true` and `refs/heads/<head_short_name>` resolves to another SHA, add the note `Reviewed <head_ref>; local <head_short_name> points at a different commit.`
 
 Fetch instructions for a missing PR ref (`<N>` is substituted; `<source-branch>` stays literal for the user to fill):
 
@@ -112,15 +112,17 @@ Switch to your feature branch and re-run, or pass an explicit feature branch or 
 
 If the workflow forwarded `base`: resolve via `refs/heads/<base>`, then `refs/remotes/<base>`, then `refs/remotes/*/<base>` (one match: use it; several: ask the user which remote); record `base_source: explicit-override`. Not subject to the trunk fail-fast (that rule applies to the head). If it does not resolve, stop with `Base <base> not found locally or on any remote. Push or fetch it, then re-run.` - never fall back to a trunk.
 
-Otherwise, when this head has a valid prior checkpoint (Step 6's filename and validity rules, read here) whose `base_ref` still resolves, reuse that `base_ref`: a later round reviews the range the earlier one did. Record `base_source: prior-checkpoint` and add the note `Base <base_ref> reused from the round <N> checkpoint; pass --base <branch> to review against another.`
+Otherwise, when this head has a valid prior checkpoint (Step 6's filename and validity rules, read here) whose recorded `base_ref` still passes `git rev-parse --verify`, reuse that `base_ref`: a later round reviews the range the earlier one did. Record `base_source: prior-checkpoint` and add the note `Base <base_ref> reused from the round <N> checkpoint; pass --base <branch> to review against another.`
 
 Otherwise, auto-detect in order:
 
-1. `git symbolic-ref -q refs/remotes/origin/HEAD`. If it prints a ref, strip `refs/remotes/` (giving `origin/main`) and verify the result still resolves - `origin/HEAD` is set at clone time (and by `git fetch` from Git 2.48 when missing) and, under the default `remote.origin.followRemoteHEAD`, is not moved when the remote deletes its default branch; the check catches that deletion only once `git fetch --prune` has removed the stale remote-tracking ref, which otherwise keeps resolving. Resolved: use it; record `base_source: origin-head`. Not set, or its target no longer resolves: continue to 2.
+1. `git symbolic-ref -q refs/remotes/origin/HEAD`. If it prints a ref, strip `refs/remotes/` (giving `origin/main`) and verify the result still resolves - `origin/HEAD` is set at clone time (and by `git fetch` from Git 2.48 when missing) and, under the default `remote.origin.followRemoteHEAD`, is not moved by a plain fetch when the remote deletes its default branch; the check catches that deletion only once `git fetch --prune` has removed the stale remote-tracking ref, which otherwise keeps resolving (some versions, Git 2.49 and 2.51 among them, re-point `origin/HEAD` at the new default on that prune instead). Resolved: use it; record `base_source: origin-head`. Not set, or its target no longer resolves: continue to 2.
 2. Otherwise probe `main`, `master`, `develop`, `trunk`, each as `refs/heads/<name>` then `refs/remotes/origin/<name>` (a trunk whose local branch was deleted still tracks remotely). Exactly one name resolves: use it; record `base_source: trunk-fallback`. Two or more resolve: ask the user which is the base; record `base_source: user-prompted`.
 3. If none resolve, ask the user which branch is the base; record `base_source: user-prompted`.
 
-Record `base_ref` as a short name (`origin/main`, `phase-01`), never `refs/...`. If `base_ref` - minus its first `<remote>/` segment when it resolved under `refs/remotes/`, or its `heads/` prefix in the collision case - equals `head_short_name`, stop with `Base <base_ref> is the review target itself. Nothing to diff; pass --base <branch>.` When `base_source` is `trunk-fallback` or `user-prompted`, add a note naming the probe or answer that chose it.
+The prompt is `Which branch is the base of <head_short_name>? <the candidates, comma-separated, or "none found">`, and the answer resolves as a forwarded `base` does.
+
+Record `base_ref` as the short name of the ref that resolved (`phase-01`; `origin/main` when it resolved under `refs/remotes/`), never `refs/...`. If `base_ref` - minus its first `<remote>/` segment when it resolved under `refs/remotes/`, or its `heads/` prefix in the collision case - equals `head_short_name`, stop with `Base <base_ref> is the review target itself. Nothing to diff; pass --base <branch>.` When `base_source` is `trunk-fallback` or `user-prompted`, add a note naming the probe or answer that chose it.
 
 When auto-detect was used and `mode` is `pr-ref`, add a note reminding the user that PRs opened against a non-trunk base must pass `--base <branch>` - otherwise the diff will include unrelated commits.
 
@@ -169,7 +171,7 @@ If the file exists, read the leading YAML frontmatter (delimited by `---` lines 
 | `prior_head_sha` | no - copy through when present (absent on a round-1 checkpoint) |
 | `pr_url`         | no - copy through when present                                 |
 
-If the file lacks a frontmatter block, lacks `---` delimiters, or any required field is missing or unparseable, treat as legacy: emit `prior_checkpoint: legacy` (a single literal value), add a `notes` entry naming the reason (`prior checkpoint: no frontmatter`, `missing <field>`, `unparseable <field>`, `branch mismatch`, `report_type mismatch`), and continue. The workflow uses this signal to overwrite the legacy report at `report_path` with a fresh round-1 run.
+If the file lacks a frontmatter block, lacks `---` delimiters, or any required field is missing or unparseable, treat as legacy: emit `prior_checkpoint: legacy` (a single literal value), add a `notes` entry naming the reason (`prior checkpoint: <reason>`, the reason one of `no frontmatter`, `missing <field>`, `unparseable <field>`, `branch mismatch`, `report_type mismatch`), and continue. The workflow uses this signal to overwrite the legacy report at `report_path` with a fresh round-1 run.
 
 If frontmatter is valid, emit the block in the handle (see Output Format below). Do not resolve SHAs against the live repository, do not check reachability, do not compare to the current head - those checks belong to the consuming workflow.
 

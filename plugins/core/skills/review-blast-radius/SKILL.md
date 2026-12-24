@@ -19,13 +19,13 @@ user-invocable: false
 
 ## Rules
 
-- Focus on what breaks if the change is wrong, not on whether it is wrong.
-- Assess code, data, and user dimensions independently. A diff carrying several unrelated changes is still one assessment: each dimension takes the highest level any change in the diff reaches, and the rationale names the change that set it (both, when two changes tie).
+- Focus on what breaks if the change is wrong, not on whether it is wrong. Breakage confined to the rollout window (old instances querying a dropped column) is `ops-release-safety`'s, not a level here.
+- Assess code, data, and user dimensions independently. A diff carrying several unrelated changes is still one assessment: each dimension takes the highest level any change in the diff reaches, and the rationale names the change that set it (each one, when several tie).
 - Overall classification: `Critical` when either Critical condition holds (see Overall Classification), otherwise the maximum across dimensions.
 - If a feature flag or backup materially reduces the effective radius, state both the unmitigated and mitigated levels.
 - When the consumer set cannot be enumerated (shared library or engine, callers in repos you cannot see, a third-party package whose behaviour you cannot read), classify each affected dimension at the highest level a named failure mode supports and mark that rationale `(unverified)`. Mark the Reversibility rationale `(unverified)` when the rollback path it names (backup, PITR, replay retention) is not confirmed to cover the change and is not already listed as a `required:` mitigation; `Irreversible` names no rollback path and takes no rollback-path marker; an `(unverified)` from an unenumerable consumer set or an unwritten artifact still applies. A named failure mode requires a mechanism you can state in the rationale, not mere possibility; the overall line still reaches Critical only through one of its two conditions. A control proven unreachable (the value is read by no code, or read into a value nothing then uses) is not unenumerable: the dimension is `N/A`. An artifact the change describes but does not yet contain (an unwritten script) is assessed on its described behaviour, marked `(unverified)`.
-- A confidentiality exposure is sized like any other failure: Data Narrow (no stored value is wrong or destroyed), User Scope by whose data is exposed, Reversibility Irreversible once the data has left the system (an export, an email, a third-party copy); its severity is a security review's.
-- A contract is behavior as well as shape: changing defaults, semantics, or error behavior of a surface consumed outside the repository is a contract break for Critical purposes when existing callers relying on the documented or long-standing behavior would misbehave without a code change on their side; when those callers cannot be inspected, the break is `(unverified)` and still counts for Critical. Telemetry (log fields, metric names) is such a surface only where a named consumer parses it - an alert rule, a dashboard query, a pipeline.
+- A confidentiality exposure is sized like any other failure: Data Narrow (no stored value is wrong or destroyed), User Scope by whose data is exposed, Reversibility Irreversible once the data has left the system (an export, an email, a third-party copy, a response someone else's tenant read); its severity is a security review's.
+- A contract is behavior as well as shape: changing defaults, semantics, or error behavior of a surface consumed outside the repository is a contract break for Critical purposes when existing callers relying on the documented or long-standing behavior would misbehave without a code change on their side; when those callers cannot be inspected, the break is `(unverified)` and still counts for Critical. Telemetry (log fields, metric names) is such a surface only where a named consumer outside the repository parses it - an alert rule, a dashboard query, a pipeline; one inside it counts in Code Scope.
 
 ## Patterns
 
@@ -34,7 +34,7 @@ user-invocable: false
 **Code Scope** - who directly or transitively depends on the changed code; for a dependency bump, the code paths that call its changed surface; a one-shot script that changes no service code is Narrow (the script) and its effects are sized under Data; the level a definition yields holds only when the consumer set is known, otherwise the unenumerable-consumer rule applies.
 - Narrow: single feature, single consumer
 - Moderate: multiple features or consumers within one service
-- Wide: shared library, core module, or cross-service contract
+- Wide: shared library, core module, or cross-service contract (a queue or task between processes built from one codebase, an API and its worker, is Moderate)
 
 **Data Scope** - what happens to data if the change has a bug. Includes wrong values that downstream consumers persist (e.g., a contract change misread by a consumer that stores the result); such values count as recoverable only when the rollback path reaches the consumer's store (a replay it re-applies idempotently, or a backfill from surviving source data), otherwise Wide.
 - Narrow: read-only or isolated writes, easily corrected
@@ -63,9 +63,9 @@ Wide data scope on a core model implies code scope expansion across every API th
 
 ### Mitigations
 
-A mitigation is a safeguard that changes a printed level, now or once its required action is done; a safeguard that would change no level is not a mitigation and is not listed:
-- Feature flag off: Wide code becomes Narrow until flipped, and no other dimension moves - only when code branches on the flag; a flag defined but never read, or read into a value nothing branches on, is a `required:` mitigation until wired, and a flag only a deploy can flip (a value in code) is `in-place:` with its safeguard text naming the deploy (`in-place: feature flag off (flip requires a deploy)`)
-- A backup taken before the change runs, or PITR confirmed to cover it (a base backup that finished before the change plus an unbroken WAL or binlog archive from the backup's start position): Data Wide becomes Moderate and an Irreversible destruction or corruption becomes Conditional (PITR yields a clone at a timestamp to copy the old values back from - a manual repair, not a row-level undo)
+A mitigation is a safeguard that changes a printed level, now or once its required action is done; a safeguard that would change no level is not a mitigation and is not listed - when the change still needs it (an alert selector to update, a consumer to notify, a backup that covers one of two tied causes), the rationale of the dimension it protects ends `; needs: <action>`:
+- Feature flag off: Wide code becomes Narrow until flipped, and neither another dimension nor Reversibility moves - only when code branches on the flag; a flag defined but never read, or read into a value nothing branches on, is a `required:` mitigation until wired, and a flag only a deploy can flip (a value in code) is `in-place:` with its safeguard text naming the deploy (`in-place: feature flag off (flip requires a deploy)`)
+- A backup taken before the change runs (a scheduled one once its last run is confirmed), or PITR confirmed to cover it (a base backup that finished before the change plus an unbroken WAL or binlog archive from the backup's start position): Data Wide becomes Moderate and an Irreversible destruction or corruption becomes Conditional (PITR yields a clone at a timestamp to copy the old values back from - a manual repair, not a row-level undo)
 - A mitigation covering one change in a multi-change diff moves only the levels that change set
 
 ## Output Format
@@ -75,20 +75,20 @@ Callers parse the `Blast Radius:` line. Always produce all five lines, blank-lin
 ```
 Blast Radius: {Narrow | Moderate | Wide | Critical}{ (contract break: <surface consumed outside the repo>{, unverified})}
 
-Code: {Narrow | Moderate | Wide | N/A} ({1-sentence rationale}{ (unverified)})
+Code: {Narrow | Moderate | Wide | N/A} ({1-sentence rationale}{ (unverified)}{; needs: <action>})
 
-Data: {Narrow | Moderate | Wide | N/A} ({1-sentence rationale}{ (unverified)})
+Data: {Narrow | Moderate | Wide | N/A} ({1-sentence rationale}{ (unverified)}{; needs: <action>})
 
-User: {Narrow | Moderate | Wide | N/A} ({1-sentence rationale}{ (unverified)})
+User: {Narrow | Moderate | Wide | N/A} ({1-sentence rationale}{ (unverified)}{; needs: <action>})
 
 Reversibility: {Recoverable | Conditional | Irreversible} ({1-sentence rationale}{ (unverified)})
 
 Mitigation: {in-place: | required:} {the safeguard and, for required:, the action that makes it count}    {only when a mitigation exists}
 ```
 
-Any of the level slots may take the two-state form `{level} (unmitigated) -> {level} (with {mitigation})` described below. The overall line's parenthetical is present exactly when Critical comes from a contract break, so the reader can trace a Critical that no dimension line shows; several broken surfaces are comma-separated inside one parenthetical, with `unverified` once when any of them is. In the two-state form the parenthetical follows each Critical it explains, the mitigated side listing only the breaks that survive: `Critical (unmitigated) (contract break: <surface>) -> Critical (with <mitigation>) (contract break: <surface>)`.
+Any of the level slots may take the two-state form `{level} (unmitigated) -> {level} (with {mitigation})` described below. The overall line's parenthetical is present exactly when a contract break holds, whether or not Wide data does too, so the reader can trace a Critical that no dimension line shows; several broken surfaces are comma-separated inside one parenthetical, with `unverified` once when any of them is. In the two-state form the parenthetical follows each Critical it explains, the mitigated side listing only the breaks that survive: `Critical (unmitigated) (contract break: <surface>) -> Critical (with <mitigation>) (contract break: <surface>)`.
 
-`N/A` dimensions are skipped when taking the maximum; when every dimension is `N/A`, the overall line is `Narrow`. Read-only changes are Data: Narrow unless a downstream consumer persists wrong returned values; a confidentiality exposure stays Data Narrow (see Rules). Use `N/A` only when a dimension genuinely has no path to impact (Data: N/A for a docs-only or pure copy change).
+`N/A` dimensions are skipped when taking the maximum; when every dimension is `N/A`, the overall line is `Narrow`. Read-only changes are Data: Narrow unless a downstream consumer persists wrong returned values; a confidentiality exposure stays Data Narrow (see Rules). Use `N/A` only when a dimension genuinely has no path to impact (Data: N/A for a docs-only or pure copy change, or a log-output change that exposes nothing and that no named consumer parses).
 
 When a mitigation changes a level, write every line it changes - each affected dimension line, the Reversibility line, and the overall line - in the two-state form, so the mitigated overall value is re-derivable from the printed mitigated values (Critical-by-contract-break survives mitigation unless the mitigation removes the break). Lines the mitigation does not change stay single-state. The `Mitigation:` tag is `in-place:` (the safeguard already works) or `required:` (an action must be taken first); with several mitigations, list each with its own tag, and the line's leading tag is `required:` until every required action is done. Callers gate on the mitigated (second) value only when the leading tag is `in-place:`; on `required:`, gate on the unmitigated (first) value - the printed mitigated value states what completing the actions buys.
 
