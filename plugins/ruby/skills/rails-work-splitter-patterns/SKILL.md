@@ -1,6 +1,6 @@
 ---
 name: rails-work-splitter-patterns
-description: Split batch work across Rake/Sidekiq: modulo shards, SKIP LOCKED cursors, shards table, fan-out with leader lock and push_bulk.
+description: "Split batch work across Rake/Sidekiq: modulo shards, SKIP LOCKED cursors, shards table, fan-out with leader lock and push_bulk."
 metadata:
   category: backend
   tags: [ruby, rails, sidekiq, rake, batch, mysql, concurrency]
@@ -77,11 +77,14 @@ class DrainQueueJob
         ids = WorkItem.where(state: "ready").where("attempts < ?", MAX_ATTEMPTS).order(:id).limit(BATCH)
                       .lock("FOR UPDATE SKIP LOCKED").pluck(:id)   # index (state) covers the equality filter + ORDER BY id (InnoDB appends the PK); `attempts <` is checked on each fetched row
         WorkItem.where(id: ids)
-                .update_all(["state = 'claimed', claimed_at = ?, attempts = attempts + 1", Time.current])
+                .update_all(["state = 'claimed', claimed_at = ?", Time.current])
         ids
       end
       break if claimed.empty?
-      claimed.each { |id| process_one(id) }
+      claimed.each do |id|
+        WorkItem.where(id: id).update_all("attempts = attempts + 1")   # charge the item, not the batch
+        process_one(id)
+      end
     end
   end
 end
@@ -91,7 +94,7 @@ MySQL under default `REPEATABLE READ`: wrap the claim in per-transaction `:read_
 
 The claim transaction must run flat. `isolation:` raises `TransactionIsolationError` inside any open transaction (8.1+ excepts a joining call at the outer transaction's own explicit level, and the fixture case below), and that is Active Record raising before it reaches the adapter. Transactional test fixtures wrap each example in a non-joinable transaction, so on 7.2 and 8.0 even a flat `transaction(isolation:)` raises in specs, and on 8.1+ it is validated then silently ignored (the claim never runs at READ COMMITTED); either way set `self.use_transactional_tests = false` on that spec - flattening does not help.
 
-A per-key lease can also be claimed by compare-and-set - `UPDATE leases SET owner = ?, claimed_at = NOW() WHERE lease_key = ? AND (owner IS NULL OR claimed_at < ?)`, owning it only when one row changed. That is a guarded UPDATE, not `lock_version`.
+A per-key lease can also be claimed by compare-and-set - `UPDATE leases SET owner = ?, claimed_at = ? WHERE lease_key = ? AND (owner IS NULL OR claimed_at < ?)` (bind `Time.current` for `claimed_at`: `NOW()` is the MySQL session time zone, the cutoff Rails binds is UTC), owning it only when one row changed. That is a guarded UPDATE, not `lock_version`.
 
 Two non-negotiables for any claim shape:
 
@@ -104,9 +107,9 @@ stale.where("attempts >= ?", DrainQueueJob::MAX_ATTEMPTS).update_all(state: "fai
 stale.update_all(state: "ready", claimed_at: nil)
 ```
 
-Size the staleness threshold above the worst-case gap between `claimed_at` writes. `DrainQueueJob` stamps one `claimed_at` for all `BATCH` rows and processes them serially with no heartbeat, so its bound is whole-claim time, `BATCH x per-item` - or re-stamp `claimed_at` per item, or claim batches small enough that whole-batch time stays under the threshold. Size it per-item and the reaper resets the unprocessed tail of a live batch, which a second worker then redoes. The shards table below heartbeats per batch, so there the bound is one batch plus any throttle sleep inside the loop; a lag-aware wait that can outlast the threshold must heartbeat while it waits. A threshold shorter than a slow-but-live worker reaps it mid-work, and on the ordered per-key shape that breaks ordering.
+Size the staleness threshold above the worst-case gap between `claimed_at` writes. `DrainQueueJob` stamps one `claimed_at` for all `BATCH` rows and processes them serially with no heartbeat, so its bound is whole-claim time, `BATCH x per-item` - or re-stamp `claimed_at` on the batch's still-unprocessed rows as each item starts, or claim batches small enough that whole-batch time stays under the threshold. Size it per-item and the reaper resets the unprocessed tail of a live batch, which a second worker then redoes. The shards table below heartbeats per batch, so there the bound is one batch plus any throttle sleep inside the loop; a lag-aware wait that can outlast the threshold must heartbeat while it waits. A threshold shorter than a slow-but-live worker reaps it mid-work, and on the ordered per-key shape that breaks ordering.
 
-Count attempts in the claim UPDATE (as above) and mark a row `failed` past its budget - a poison item that kills its worker is otherwise reaped and re-claimed forever. A separate sweep deletes `done` rows past the retention window - `WorkItem.where(state: "done").where("claimed_at < ?", retention.ago).delete_all`, keyed on the stamp the claim `update_all` writes (`update_all` never bumps `updated_at`, so with an `update_all` done flip a long-queued row would be swept the moment it finishes); claimed queue rows otherwise accumulate forever, and the per-run `backfill_shards` rows get the same sweep on `completed_at`. A per-item failure inside a shard (one PDF fails to render, one source file is missing) is recorded - an `error_count` plus a `failed_ids` JSON column on the shard, or a failures table keyed by run - and the shard still completes; only a loop that raises consumes a shard retry, and the finalizer's report sums the per-item failures.
+Count an attempt as each item starts (as above), not in the batch claim UPDATE - there a poison item at the head spends its unprocessed neighbours' budget too - and mark a row `failed` past its budget - a poison item that kills its worker is otherwise reaped and re-claimed forever. A separate sweep deletes `done` rows past the retention window - `WorkItem.where(state: "done").where("claimed_at < ?", retention.ago).delete_all`, keyed on the stamp the claim `update_all` writes (`update_all` never bumps `updated_at`, so with an `update_all` done flip a long-queued row would be swept the moment it finishes); claimed queue rows otherwise accumulate forever, and the per-run `backfill_shards` rows get the same sweep on `completed_at`. A per-item failure inside a shard (one PDF fails to render, one source file is missing) is recorded - an `error_count` plus a `failed_ids` JSON column on the shard, or a failures table keyed by run - and the shard still completes; only a loop that raises, or a claim the reaper resets, consumes a shard retry, and the finalizer's report sums the per-item failures.
 
 ### (c) Shards Table
 
@@ -281,9 +284,9 @@ In review or diagnosis mode, numbered findings precede the blocks, each citing t
 
 Every block field holds the corrected value, except a field the reviewed code violates: it holds `<observed> - GAP -> <corrected>` (`none - GAP -> <corrected>` when the code has nothing there), and when the enum value that matches already carries a `GAP`, `FIX` or `BLOCKER` marker in any spelling (` - GAP`, `(GAP)`, `(FIX)`, `(BLOCKER)`, a trailing parenthetical included), that value is the observed half and ` -> <corrected>` follows it. The marker applies to every field, whether or not its enum lists a `GAP` value; a field whose value is several named or `+`-joined parts marks only the violated part.
 
-A violation that belongs to no block - process or deploy config, a schema defect, a sibling skill's concern, a bug seen in passing - is a numbered finding with no block, naming the file and, for a sibling's concern, the owning skill. A violation whose block unit the code lacks (no client class, no transaction, no channel class) gets a block for the unit the fix introduces, its name suffixed `(proposed)`. When the request's premise or a document contradicts the code or schema, the code wins: say so in a finding and proceed on what the code shows.
+A violation that belongs to no block - process or deploy config, a schema defect, a sibling skill's concern, a bug seen in passing - is a numbered finding with no block, naming the file and, for a sibling's concern, the owning skill. A violation whose block unit the code lacks (no client class, no transaction, no channel class) gets a block for the unit the fix introduces, its name suffixed `(proposed)`, every field the corrected value with no GAP marker (the finding carries the violation). When the request's premise or a document contradicts the code or schema, the code wins: say so in a finding and proceed on what the code shows.
 
-A request to add code, or to change code the request does not ask you to judge, is build mode: every block field holds the corrected value and no GAP marker (an enum value's own marker is dropped), and a pre-existing violation the change touches is still a numbered finding. A request that names existing code to assess is review mode, and one that reports a symptom or incident in it is diagnosis mode, which follows the review-mode rules; both hold even when the request also asks for the fix.
+A request to add code, or to change code the request does not ask you to judge, is build mode: every block field holds the corrected value and no GAP marker (an enum value's own marker is dropped), and a pre-existing violation the change touches is still a numbered finding, placed and labelled as in review mode. A request that names existing code to assess is review mode, and one that reports a symptom or incident in it is diagnosis mode, which follows the review-mode rules; both hold even when the request also asks for the fix.
 
 A scaffolded but unwired idiom (a shards table no job reads) is a finding against the pick-one-idiom rule; a shards table missing the pattern's columns or indexes is a finding naming each one. `Coordination`, `Idempotency` and `Throttling` each list every mechanism that applies, joined with ` + ` (the shards-table shape uses a leader lock for seeding + a row lock per claim + a lease ownership guard). `Parallelism` names every binding cap - quantified caps tightest first, unquantified ones after, marked `unquantified`. The `Reaper` threshold T is at least the gap between `claimed_at` writes (one batch plus throttle with a heartbeat, whole-claim time without). `Throttling: none` is a GAP for a backfill against a replicated or shared database.
 

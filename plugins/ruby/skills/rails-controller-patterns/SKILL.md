@@ -27,7 +27,7 @@ Strong params, scoped lookups, CSRF posture, mount authentication and rate limit
 - Resources nest one level.
 - In a server-rendered app, a redirect answering `PATCH`, `PUT` or `DELETE` carries `status: :see_other`, and a form re-rendered on failure carries `status: :unprocessable_content`.
 - `flash.now` accompanies `render`; `flash` / `notice:` / `alert:` accompany `redirect_to`.
-- Every path through an action ends on exactly one `render` / `redirect_to` / `head`; an early one is written `return redirect_to(...)`.
+- Every path through an action sends exactly one response - a `render` / `redirect_to` / `head`, the implicit render of the action's own template, or a `Live` stream; an early one is written `return redirect_to(...)`.
 - A template rendered by a second action (`render :edit` from `update`) reads data loaded by a `before_action` both actions share.
 - Every controller method that is not an action is `private`.
 - A param from the path, the query string or a form is a String - cast it before comparing or branching.
@@ -63,7 +63,7 @@ The first matching route wins, in declaration order. The app's `config/routes.rb
 
 A GET is never checked for a CSRF token, and link prefetchers and mail scanners follow GET links, so a `get` route that writes runs with no forgery protection and without the user clicking. `via: :all` opens the same action to GET.
 
-A route naming an action its controller lacks answers 404 (`AbstractController::ActionNotFound`) - unless a template of that name exists, which renders - and one naming a controller that does not exist answers 500 (`ActionDispatch::MissingController`) - both at request time, never at boot. `bin/rails routes --unused` (7.1+) lists both kinds and exits 1 when it finds any.
+A route naming an action its controller lacks answers 404 (`AbstractController::ActionNotFound`) - unless a template of that name exists, which renders (not on an `ActionController::API` controller without `jbuilder`) - and one naming a controller that does not exist answers 500 (`ActionDispatch::MissingController`) - both at request time, never at boot. `bin/rails routes --unused` (7.1+) lists both kinds and exits 1 when it finds any.
 
 `resources :products` reads `GET /products/card.v2` as id `card`, format `v2`. `resources :products, only: :show, constraints: { id: %r{[^/]+} }` keeps `card.v2` as the id. Rails anchors a segment constraint itself; one that starts with `\A` or `^`, or ends with `\z` or `$`, raises `ArgumentError` when the routes are drawn - at boot under `eager_load`, on the first request otherwise.
 
@@ -101,7 +101,7 @@ Rails.application.routes.default_url_options = { host: "shop.example.com", proto
 Rails.application.routes.url_helpers.order_url(order)
 ```
 
-A mailer, job or service has no request to take a host from. With none configured, a `_url` helper raises `ArgumentError: Missing host to link to!` - when the mail job runs, not in the request that enqueued it. `routes.default_url_options` serves mailers and `routes.url_helpers` alike; `config.action_mailer.default_url_options` serves mailers only, so a job that builds a URL still raises. The generated `production.rb` sets that mailer option to `{ host: "example.com" }` - a placeholder that sends every mailed link to example.com until it is replaced.
+A mailer, job or service has no request to take a host from. With none configured, a `_url` helper raises `ArgumentError: Missing host to link to!` - when the mail job runs, not in the request that enqueued it. `routes.default_url_options` serves `routes.url_helpers`, and mailers too while `config.action_mailer.default_url_options` is unset; that mailer option serves mailers only and wins there, so a job that builds a URL still raises when it is the only one set. The generated `production.rb` sets it to `{ host: "example.com" }` - a placeholder that sends every mailed link to example.com until it is deleted or replaced, even with the routes option set.
 
 ### Response Contract
 
@@ -144,11 +144,11 @@ def load_products = @products = Product.order(:name)
 def order_params  = params.expect(order: [:note, :product_id])
 ```
 
-Turbo Drive accepts two answers to a form submission: a redirect, or a 4xx / 5xx whose body it renders. A 200 is neither - the page does not change and the form looks frozen. A 302 is followed with the original verb unless that verb was POST; only a 303 turns `PATCH`, `PUT` and `DELETE` into `GET`, so a 302 after `destroy` issues `DELETE /orders`. The Rails 8.1 scaffold emits exactly these statuses.
+Turbo Drive accepts two HTML answers to a non-GET form submission: a redirect, or a 4xx / 5xx whose body it renders. An HTML 200 is neither - the page does not change and the form looks frozen; a Turbo Stream body (`format.turbo_stream`) is applied whatever its status. A 302 is followed with the original verb unless that verb was POST; only a 303 turns `PATCH`, `PUT` and `DELETE` into `GET`. `turbo-rails` sends those verbs as `POST` plus `_method`, so its 302 still lands on `GET /orders`; a client that sends the real verb (`fetch`) follows a 302 after `destroy` with `DELETE /orders`. The Rails 8.1 scaffold emits exactly these statuses.
 
 `render` and `redirect_to` set the response and return; the action keeps running. A guard extracted into a helper cannot end the action from inside - its call site reads `return if performed?`; in a `before_action` the render itself halts the chain. `render :edit` renders the template only: the `edit` action and its callbacks do not run.
 
-An action that reaches its end without a response renders its own template. With no template, a browser `GET` for HTML answers 406 (`ActionController::MissingExactTemplate`) and every other request - JSON, XHR, any non-GET - answers `204 No Content`: an API action that lost its `render` reports success with an empty body. Write `head :no_content` when that is the intent.
+An action that reaches its end without a response renders its own template. With no template, a browser `GET` for HTML answers 406 (`ActionController::MissingExactTemplate`) and every other request - JSON, XHR, any non-GET - answers `204 No Content`: an API action that lost its `render` reports success with an empty body. An `ActionController::API` controller with no `jbuilder` in the bundle answers 204 to every such request, template or not. Write `head :no_content` when that is the intent.
 
 ### Action Surface and Param Types
 
@@ -182,7 +182,7 @@ skip_before_action :authenticate_user!, raise: false
 skip_before_action :authenticate_user!, only: :show
 ```
 
-Callbacks run in declaration order, the parent class's before the subclass's; `prepend_before_action` puts one ahead of the inherited chain (a webhook signature check ahead of authentication). A `before_action` that renders or redirects halts the chain and the action. An `after_action` does not run when the action raises. A callback loads a record, authorizes, or sets request context; a write, an enqueue or an outbound call belongs in the action or its service.
+`before_action` callbacks run in declaration order, the parent class's before the subclass's, and `after_action` callbacks in the reverse order; `prepend_before_action` puts one ahead of the inherited chain (a webhook signature check ahead of authentication). A `before_action` that renders or redirects halts the chain and the action. An `after_action` does not run when the action raises. A callback loads a record, authorizes, or sets request context; a write, an enqueue or an outbound call belongs in the action or its service.
 
 ### Streaming
 
@@ -199,11 +199,11 @@ class ExportsController < ApplicationController
 end
 ```
 
-`Live` runs the action in a child thread while the Puma thread serves the body until the stream closes. Rails closes the stream itself only when the action raises; on a normal return an unclosed stream holds the connection and its Puma thread open. A write after the client has gone raises `ActionController::Live::ClientDisconnected`. A download from a `Live` controller is `send_stream(filename: "orders.csv", type: "text/csv") { |stream| ... }`, which sets `Content-Disposition` and closes the stream itself. Each open stream occupies one Puma thread for its whole life, so `Live` is for a bounded body (an export, a progress feed that ends); open-ended push is Turbo Streams over Action Cable (`rails-actioncable-patterns`).
+`Live` runs the action in a child thread while the Puma thread serves the body until the stream closes. Rails closes the stream itself when the action raises or answers with `render` / `redirect_to` / `head`; an action that writes to `response.stream` and returns without closing it holds the connection and its Puma thread open. A write after the client has gone raises `ActionController::Live::ClientDisconnected`. A download from a `Live` controller is `send_stream(filename: "orders.csv", type: "text/csv") { |stream| ... }`, which sets `Content-Disposition` and closes the stream itself. Each open stream occupies one Puma thread for its whole life, so `Live` is for a bounded body (an export, a progress feed that ends); open-ended push is Turbo Streams over Action Cable (`rails-actioncable-patterns`).
 
 ## Output Format
 
-Authoring: emit the block, then the code for every file it names; `Route Form` lists every applying value, `+`-joined, and `Routes`, `Responses` and `Callbacks` take one line per route, action and callback. Reviewing: numbered findings first, each citing the violated rule and `file:line`; the consuming workflow owns the finding envelope (label, severity), and invoked standalone, order `[Must]` first and label each finding `[Must]` when it risks incorrect behaviour, data loss, or a security hole, `[Recommend]` otherwise. Then emit the block as the target state: every field holds the corrected value, and a field the reviewed code violates holds `<observed> - GAP -> <corrected>` (`none - GAP -> <corrected>` when the code has nothing there). A request that names existing code to assess is review mode, and one that reports a symptom or incident in it is diagnosis mode, which follows the review-mode rules; both hold even when the request also asks for the fix. A request to add code, or to change code the request does not ask you to judge, is authoring: every block field holds the corrected value with no GAP marker, and a pre-existing violation the change touches is still a numbered finding, emitted before the block in the review-mode envelope.
+Authoring: emit the block, then the code for every file it names; `Route Form` lists every applying value, `+`-joined, and `Routes`, `Responses` and `Callbacks` take one line per route, action and callback; an action with several failure paths lists each after `failure ->`, joined with `and`. Reviewing: numbered findings first, each citing the violated rule and `file:line`; the consuming workflow owns the finding envelope (label, severity), and invoked standalone, order `[Must]` first and label each finding `[Must]` when it risks incorrect behaviour, data loss, or a security hole, `[Recommend]` otherwise. Then emit the block as the target state: every field holds the corrected value, and a field the reviewed code violates holds `<observed> - GAP -> <corrected>` (`none - GAP -> <corrected>` when the code has nothing there). A request that names existing code to assess is review mode, and one that reports a symptom or incident in it is diagnosis mode, which follows the review-mode rules; both hold even when the request also asks for the fix. A request to add code, or to change code the request does not ask you to judge, is authoring: every block field holds the corrected value with no GAP marker, and a pre-existing violation the change touches is still a numbered finding, emitted before the block in the review-mode envelope.
 
 `Surface` is read from the base class: `ActionController::API` (or `config.api_only`) is API, `ActionController::Base` is server-rendered. On an API surface the `:see_other`, re-render and flash rules do not apply and its `Responses` statuses come from `rails-exception-handling`. A fact outside the read set - the controller a route names, the routes for a reviewed controller, `default_url_options` - gets one line, `Not in evidence: <fact> - read <file>`, and its field takes `not in evidence`. An observation a sibling skill owns (an unscoped lookup, a permitted ownership key, an unguarded mount) gets one line naming the skill.
 
@@ -216,7 +216,7 @@ Routes:
 Route Form: {resources with only: | singular resource | noun sub-resource | member / collection | verb + path | glob, last and /rails/ excluded}
 
 Responses:
-  {controller#action: success -> <redirect 303 | redirect 302 (answers POST) | render <status> | head <status>>; failure -> <render :template 422 + flash.now | guard redirect + alert | raises, answered by the rescue ladder | n/a - API>}
+  {controller#action: success -> <redirect 303 | redirect 302 (answers POST) | render <status> | head <status> | stream 200>; failure -> <render :template 422 + flash.now | guard redirect + alert | raises, answered by the rescue ladder | none - no failure branch | n/a - API (statuses per `rails-exception-handling`)>}
 
 Callbacks:
   {Controller: callback -> <only: actions | all actions> | None}

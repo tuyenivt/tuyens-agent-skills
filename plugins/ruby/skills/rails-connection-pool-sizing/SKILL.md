@@ -1,6 +1,6 @@
 ---
 name: rails-connection-pool-sizing
-description: Connection pool sizing: Puma + Sidekiq + CLI vs MySQL max_connections, deploy peaks, RDS Proxy / ProxySQL.
+description: "Connection pool sizing: Puma + Sidekiq + CLI vs MySQL max_connections, deploy peaks, RDS Proxy / ProxySQL."
 metadata:
   category: backend
   tags: [ruby, rails, database, mysql, connections, ops]
@@ -19,9 +19,9 @@ user-invocable: false
 
 ## Rules
 
-- Each AR-calling thread checks out one connection - count threads, not pods.
+- Each AR-calling thread checks out one connection - count threads, not pods. Since 7.2 a model query holds it only for the query, while an open transaction or a `lease_connection` / raw `connection` call pins it to the thread - the thread count is the worst case the pool is sized for.
 - Per-process `pool == max_threads_in_that_process` (+ executor/Cable extras when `load_async` / ActionCable share the process - see Headroom; a Solid Queue `threads:` worker adds 2 on its queue database, a `fibers:` worker starts at 3-5 per process).
-- Deployment-wide sum stays under DB `max_connections` with headroom: 15% only when the deploy peak is bounded and has been observed (a surge knob exists - `maxSurge`, bounded at any value, `100%` included, at 2x; ECS `maximumPercent`; Kamal `boot: limit:` - and someone measured the overlap's connections; a documented surge figure or duration is the bound, not the measurement); 25% otherwise - unmeasured, no surge knob (Capistrano, ASG), or an instance shared with analytics or another application. A neighbouring application on the same server is subtracted explicitly: its budget (or its measured draw) comes off `max_connections` before the headroom, not out of it. `available_for_app = (max_connections - neighbour) * (1 - headroom) - reserved_for_cli - reserved_for_ops`, and both steady state *and* deploy peak must fit under it.
+- Deployment-wide sum stays under DB `max_connections` with headroom: 15% only when the deploy peak is bounded and has been observed (a surge knob exists - `maxSurge`, bounded at any value, `100%` included, at 2x; ECS `maximumPercent`; ASG instance refresh `MaxHealthyPercentage`; Kamal `boot: limit:` - and someone measured the overlap's connections; a peak clipped at `max_connections` measures nothing, and a documented surge figure or duration is the bound, not the measurement); 25% otherwise - unmeasured, no surge knob (Capistrano, an ASG blue/green swap), or an instance shared with analytics or another application. A neighbouring application on the same server is subtracted explicitly: its budget (or its measured draw) comes off `max_connections` before the headroom, not out of it. `available_for_app = (max_connections - neighbour) * (1 - headroom) - reserved_for_cli - reserved_for_ops`, and both steady state *and* deploy peak must fit under it.
 - Rolling deploys hold old + new pool simultaneously - size for the peak.
 - A long-running query holds the connection for its full duration.
 - Never tune `pool` without re-deriving the deployment-wide total.
@@ -34,6 +34,8 @@ user-invocable: false
 ```
 # Steady-state app draw. Reserved (CLI + ops) is NOT added here - it is subtracted
 # from max_connections to get available_for_app, so counting it twice under-provisions.
+# A tier draws its threads again on every other logical database on this server its
+# requests or jobs query (queue, cache, cable) - add that term to the tier's line.
 total =
     (puma_pods * max(puma_workers, 1) * puma_threads) # web; single mode (workers 0) is 1 process
   + (puma_pods * max(puma_workers, 1) * extras)       # executor + Cable threads (Headroom)
@@ -73,7 +75,7 @@ max_connections: 25  # threads=5
 max_connections: <%= ENV.fetch("RAILS_MAX_THREADS") { 3 } %>   # the 8.1 key; legacy pool: is still read without warning - never both (a pool: that differs from max_connections:, or pool: beside min_connections:, raises "Ambiguous configuration")
 ```
 
-8.1 adds three siblings to `max_connections`: `min_connections` (a floor the pool keeps open - those connections count in the steady-state sum, not just at peak), `keepalive` (on by default: idle connections are pinged every 600 s so a proxy or server idle timeout does not drop them - set it below the shortest idle timeout on the path, RDS Proxy or ProxySQL included) and `max_age` (recycle a connection N seconds after it was opened - total lifetime, not idle time). None changes the cap; `max_connections` remains the per-process number every formula above uses.
+8.1 adds three siblings to `max_connections`: `min_connections` (a floor the pool keeps open - those connections count in the steady-state sum, not just at peak), `keepalive` (default 600 s: a connection idle that long is pinged so a proxy or server idle timeout does not drop it - at the defaults it never fires, since `idle_timeout` closes idle connections above `min_connections` at 300 s first, so it matters for the connections `min_connections` keeps or when `idle_timeout` is 0 or longer; set it below the shortest idle timeout on the path, RDS Proxy or ProxySQL included) and `max_age` (recycle a connection N seconds after it was opened - total lifetime, not idle time). None changes the cap; `max_connections` remains the per-process number every formula above uses.
 
 ### Headroom for non-request work
 
@@ -145,7 +147,8 @@ SHOW GLOBAL STATUS LIKE 'Max_used_connections';   -- high-water mark since resta
 | ---------------------------------------------------- | ------------------------------------ |
 | `ActiveRecord::ConnectionTimeoutError`               | In-process pool exhausted            |
 | MySQL 1040 `Too many connections` (`ActiveRecord::ConnectionNotEstablished` at connect; `Mysql2::Error` / `Trilogy::BaseError` underneath) | DB `max_connections` reached |
-| MySQL 2006 / 2013 `server has gone away` / `Lost connection` (`Mysql2::Error`; `Trilogy::EOFError` / `Trilogy::ConnectionClosed` on trilogy; `ActiveRecord::ConnectionFailed` after Rails' reconnect retry) | Network blip, DB restart, a proxy/NAT/load-balancer idle timeout, an oversized packet (`max_allowed_packet`); `wait_timeout` only when `database.yml` overrides the session value Rails sets |
+| MySQL 2006 / 2013 `server has gone away` / `Lost connection` (`Mysql2::Error`; `Trilogy::EOFError` / `Trilogy::ConnectionClosed` on trilogy; `ActiveRecord::ConnectionFailed` when Rails does not retry or the retry fails) | Network blip, DB restart, a proxy/NAT/load-balancer idle timeout, an oversized packet (`max_allowed_packet`) |
+| MySQL 4031 `The client was disconnected by the server because of inactivity` (8.0.24+; `Mysql2::Error` / `Trilogy::BaseConnectionError`; `ActiveRecord::ConnectionFailed` likewise) | `wait_timeout` expired - only when `database.yml` overrides the session value Rails sets |
 
 ### Reserved budget
 
@@ -157,7 +160,7 @@ Easy to forget; commonly what pushes a deploy over:
 - Backup tools (`mysqldump`, `mysqlsh` dump utilities, `xtrabackup`)
 - Schema tools (`gh-ost` heartbeat, `pt-online-schema-change`, `liquibase`)
 
-Reserve 5 connections; 10 when a backup, ETL or online schema tool (gh-ost, pt-osc) is named in the read set; when the consumers are enumerated (4 consoles, an 8-connection reporting script), reserve their sum.
+Reserve 5 connections; 10 when a backup, ETL or online schema tool (gh-ost, pt-osc) is named in the read set; when the consumers are enumerated (4 consoles, an 8-connection reporting script), reserve their sum, or 5 when the sum is lower.
 
 ### Fork resets
 
@@ -170,7 +173,7 @@ Active Record resets connections in forked children itself (`ForkTracker`), so a
 
 ## Output Format
 
-A question the request asks ("is it safe?", "do we need a proxy?") gets a one-line answer above the blocks. The Gemfile decides the worker tier's shape (`sidekiq` or `solid_queue`); a README that says otherwise is a one-line contradiction above the blocks. Two sources disagreeing on `max_connections`: a parameter group or a measured `SHOW VARIABLES` value wins over the instance-class table; state both. A build request with no `config/puma.rb` or `config/database.yml` yet assumes the generator defaults (`threads 3`, one Puma process per pod - the generated `puma.rb` sets no `workers`, and Puma reads `WEB_CONCURRENCY` as the `workers` default only when it is set), states the assumption, and follows the blocks with the `puma.rb` and `database.yml` lines the sizing implies in one fenced block; a proposal on an existing config ends the same way, with the changed `puma.rb` / `database.yml` / `queue.yml` lines. `Available for app` gates steady state and deploy peak alike. In `Executor / Cable extras`, provisioned equal to required is correct, provisioned below required is the GAP that causes timeouts, provisioned above required is a mis-sized pool. `Worker tier` names any job that holds a connection for minutes. `Cron / rake` counts every schedule that can be running at the same moment (a 10-minute job and a daily one whose runs coincide are two; a CronJob at `concurrencyPolicy: Allow` whose run can outlast its interval counts twice); ad-hoc console and ops live in Reserved. `Deploy peak` is ~2x when the rollout has no surge knob (Capistrano, ASG, Kamal without `boot: limit:`) or no manifest is in scope; a Kubernetes Deployment with no `strategy` block takes the default `maxSurge: 25%`, `maxUnavailable: 25%` - a proposed tier with no manifest takes ~2x on its own while existing tiers keep the surge form. In `Result`, the mis-sized-pool value combines with any outcome, and the multiplexer threshold is ~200 backend processes at peak; a connection held across an external call (an HTTP request inside a transaction or `lock!`) is its own `Result` value, since every stalled thread holds one connection for the partner's timeout. One block per database server (a read replica on its own host is its own budget; a documented replica no process connects to gets one line, no block); logical databases sharing a server (queue, cable, cache) fold into its block, each tier line summing every pool that tier's processes hold on it. A proposal (N pods -> M) gets one block per state, the as-configured state first when its pools are mis-sized; an incident's fix is a proposal, so it gets the same second block. Two independent symptoms get two `Result:` lines. A field whose evidence is outside the reviewed files is `not in evidence` plus the file to read.
+A question the request asks ("is it safe?", "do we need a proxy?") gets a one-line answer above the blocks. The Gemfile decides the worker tier's shape (`sidekiq` or `solid_queue`); a README that says otherwise is a one-line contradiction above the blocks. Two sources disagreeing on `max_connections`: a parameter group or a measured `SHOW VARIABLES` value wins over the instance-class table; state both. A build request with no `config/puma.rb` or `config/database.yml` yet assumes the generator defaults (`threads 3`, one Puma process per pod - the generated `puma.rb` sets no `workers`, and Puma reads `WEB_CONCURRENCY` as the `workers` default only when it is set), states the assumption, and follows the blocks with the `puma.rb` and `database.yml` lines the sizing implies in one fenced block; a proposal on an existing config ends the same way, with the changed `puma.rb` / `database.yml` / `queue.yml` lines. `Available for app` gates steady state and deploy peak alike. In `Executor / Cable extras`, provisioned equal to required is correct, provisioned below required is the GAP that causes timeouts, provisioned above required is a mis-sized pool. `Worker tier` names any job that holds a connection for minutes. `Cron / rake` counts every schedule that can be running at the same moment (a 10-minute job and a daily one whose runs coincide are two; a CronJob at `concurrencyPolicy: Allow` whose run can outlast its interval counts twice); ad-hoc console and ops live in Reserved. `Deploy peak` is ~2x when the rollout has no surge knob (Capistrano, an ASG blue/green swap, Kamal without `boot: limit:`) or no manifest is in scope; a Kubernetes Deployment with no `strategy` block takes the default `maxSurge: 25%`, `maxUnavailable: 25%` - a proposed tier with no manifest takes ~2x on its own while existing tiers keep the surge form. In `Result`, the mis-sized-pool value combines with any outcome, and the multiplexer threshold is ~200 backend processes at peak; a connection held across an external call (an HTTP request inside a transaction or `lock!`) is its own `Result` value, since every stalled thread holds one connection for the partner's timeout. One block per database server (a read replica on its own host is its own budget; a documented replica no process connects to gets one line, no block); logical databases sharing a server (queue, cable, cache) fold into its block, each tier line summing every pool that tier's processes hold on it. A proposal (N pods -> M) gets one block per state, the as-configured state first when its pools are mis-sized; an incident's fix is a proposal, so it gets the same second block. `Result:` is one line per outcome value that applies, so two independent symptoms get two lines. A field whose evidence is outside the reviewed files is `not in evidence` plus the file to read.
 
 ```
 Engine: MySQL on {RDS / Aurora / self-hosted, instance class | hosting not in evidence - where to read it}
@@ -183,17 +186,17 @@ Reserved (CLI + ops): {N}
 
 Available for app: {(max_connections - neighbour) x (1 - headroom) - reserved} = {value}; neighbour = {0 - no other application or schema on this server | N - its budget or measured draw (`performance_schema.threads` by user or schema) | not in evidence - compute at 0, name where to measure, and state the break-even draw (`Result` is judged on that figure)}
 
-Web tier: {pods} x {max(workers, 1)} x {threads} = {total}, pool = {N}{ + {N} per other logical database on this server}
+Web tier: {pods} x {max(workers, 1)} x ({threads}{ + {threads} per other logical database on this server the requests query}) = {total}, pool = {N}{ + {N} per other logical database on this server}
 
 Executor / Cable extras: per process {pool - threads} provisioned vs {executor_concurrency + Cable threads} required; fleet {pods x max(workers, 1) x min(required, max(pool - threads, 0))}
 
-Worker tier: {pods} x ({processes} x {concurrency | threads + 2 (Solid Queue threads:) | 3-5 (Solid Queue fibers:)}{ + 3 supervisor + 3 per dispatcher + {1 + recurring tasks sharing a tick (+ 1 with dynamic_tasks_enabled), min 2} scheduler (Solid Queue; scheduler only when recurring.yml has tasks or dynamic_tasks_enabled is set)}) = {total}, pool = {N}{ + {N} per other logical database on this server}
+Worker tier: {pods} x ({processes} x ({concurrency | threads + 2 (Solid Queue threads:) | 3-5 (Solid Queue fibers:)}{ + {concurrency | threads} per other logical database on this server its jobs query (the primary, for Solid Queue)}){ + 3 supervisor + 3 per dispatcher + {1 + recurring tasks sharing a tick (+ 1 with dynamic_tasks_enabled), min 2} scheduler (Solid Queue; scheduler only when recurring.yml has tasks or dynamic_tasks_enabled is set)}) = {total}, pool = {N}{ + {N} per other logical database on this server}{; holds a connection for minutes: {job}}
 
 Cron / rake: {peak parallel scheduled app processes} = {total}
 
 Steady-state total: {web + extras fleet + worker + cron} - each tier at its own tier line's per-process figure x processes, capped per process and per database at that database's pool (web and extras share the Puma process's pool: min(threads + required extras, pool)) - an oversized pool is a mis-sizing finding, not draw
 
-Deploy peak (rolling): {steady x (1 + maxSurge) | steady x maximumPercent / 100 (ECS) | steady x (1 + maxSurge) + draining pods | steady + booting hosts' share (Kamal boot: limit) | ~2x full overlap | measured} - computed per tier when tiers differ in surge, then summed
+Deploy peak (rolling): {steady x (1 + maxSurge) | steady x maximumPercent / 100 (ECS; `MaxHealthyPercentage` for an ASG instance refresh) | steady x (1 + maxSurge) + draining pods | steady + booting hosts' share (Kamal boot: limit) | ~2x full overlap | measured} - computed per tier when tiers differ in surge, then summed
 
 Result: {within budget | not decidable - `max_connections` not in evidence; fits from {N} | within budget, multiplexer not yet warranted | within budget on paper, symptom unexplained - suspects in check order | within budget, connections held across an external call - {call site}; fix: move the call out of the transaction / lock and bound its timeout (`rails-http-client-patterns`) | a per-process pool is mis-sized - {tier} pool {N} -> {N} | exceeds by {N} - mitigation: {raise max_connections or larger instance | multiplexer (RDS Proxy / ProxySQL) | reduce threads | maxSurge=0 | Kamal boot: limit}}
 ```

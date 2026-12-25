@@ -79,7 +79,7 @@ Same rule for Turbo Stream scope:
 <%= turbo_stream_from current_user, :orders %>
 ```
 
-`turbo_stream_from` signs the scope so the signature proves the server emitted it - **not** that the current viewer is entitled. Authorization is the scope the controller chooses to render. For a user-owned resource, scope as `[current_user, record]` (and broadcast to the identical array) - including the owner narrows what a leaked tag grants to one user's view of one record. For a shared resource (project, team, room), scope as `[record, :collection]` and gate access in the controller/policy before rendering the tag - every holder of the signed tag can read the stream. A singleton scope with no record (admin dashboard, site status) follows the same shared-resource rule: a bare symbol scope is acceptable exactly when the controller renders the tag only to the entitled audience - the audience gate, not the scope name, is the control.
+`turbo_stream_from` signs the scope so the signature proves the server emitted it - **not** that the current viewer is entitled. Authorization is the scope the controller chooses to render. For a user-owned resource, scope as `[current_user, record]` (and broadcast to the identical array) - including the owner narrows what a leaked tag grants to one user's view of one record. A record its owner and another role both open (an order its customer and an admin view) is a shared resource. For a shared resource (project, team, room), scope as `[record, :collection]` and gate access in the controller/policy before rendering the tag - every holder of the signed tag can read the stream. A singleton scope with no record (admin dashboard, site status) follows the same shared-resource rule: a bare symbol scope is acceptable exactly when the controller renders the tag only to the entitled audience - the audience gate, not the scope name, is the control.
 
 ### Broadcast Adapters
 
@@ -119,7 +119,7 @@ Presence and typing indicators are ephemeral channel-action broadcasts, not mode
 ### Fan-Out Batching
 
 ```ruby
-# Bad - blocks the request, holds the DB connection
+# Bad - blocks the request thread for one publish per follower
 followers.find_each { |f| NotificationChannel.broadcast_to(f, payload) }
 
 # Good - one job per event; the job enumerates off the request thread, filtering
@@ -137,7 +137,7 @@ Per-identity rate limiting for channel actions. `connection_identifier` is built
 def send_message(data)
   key = "cable:rl:#{connection.connection_identifier}:send_message"
   count = Rails.cache.increment(key, 1, expires_in: 10.seconds)   # the call built-in rate_limit makes; a shared store, never :memory_store
-  return transmit({ error: "rate limited" }) if count > 20   # braces required: transmit(data, via:)
+  return transmit({ error: "rate limited" }) if count && count > 20   # nil on :null_store (the test default) or an unreachable Redis; braces required: transmit(data, via:)
   # ... handle the message
 end
 ```
@@ -187,11 +187,11 @@ In review or diagnosis mode, numbered findings precede the blocks, each citing t
 
 Every block field holds the corrected value, except a field the reviewed code violates: it holds `<observed> - GAP -> <corrected>` (`none - GAP -> <corrected>` when the code has nothing there), and when the enum value that matches already carries a `GAP`, `FIX` or `BLOCKER` marker in any spelling (` - GAP`, `(GAP)`, `(FIX)`, `(BLOCKER)`, a trailing parenthetical included), that value is the observed half and ` -> <corrected>` follows it. The marker applies to every field, whether or not its enum lists a `GAP` value; a field whose value is several named or `+`-joined parts marks only the violated part.
 
-A violation that belongs to no block - process or deploy config, a schema defect, a sibling skill's concern, a bug seen in passing - is a numbered finding with no block, naming the file and, for a sibling's concern, the owning skill. A violation whose block unit the code lacks (no client class, no transaction, no channel class) gets a block for the unit the fix introduces, its name suffixed `(proposed)`. When the request's premise or a document contradicts the code or schema, the code wins: say so in a finding and proceed on what the code shows.
+A violation that belongs to no block - process or deploy config, a schema defect, a sibling skill's concern, a bug seen in passing - is a numbered finding with no block, naming the file and, for a sibling's concern, the owning skill. A violation whose block unit the code lacks (no client class, no transaction, no channel class) gets a block for the unit the fix introduces, its name suffixed `(proposed)`, every field the corrected value with no GAP marker (the finding carries the violation). When the request's premise or a document contradicts the code or schema, the code wins: say so in a finding and proceed on what the code shows.
 
-A request to add code, or to change code the request does not ask you to judge, is build mode: every block field holds the corrected value and no GAP marker (an enum value's own marker is dropped), and a pre-existing violation the change touches is still a numbered finding. A request that names existing code to assess is review mode, and one that reports a symptom or incident in it is diagnosis mode, which follows the review-mode rules; both hold even when the request also asks for the fix.
+A request to add code, or to change code the request does not ask you to judge, is build mode: every block field holds the corrected value and no GAP marker (an enum value's own marker is dropped), and a pre-existing violation the change touches is still a numbered finding, placed and labelled as in review mode. A request that names existing code to assess is review mode, and one that reports a symptom or incident in it is diagnosis mode, which follows the review-mode rules; both hold even when the request also asks for the fix.
 
-`Broadcast adapter` names the production adapter; a test environment on anything but `test` is a numbered finding. Emit one block per channel, and one per stream when streams on the same channel differ in scope or hook (an account balance stream and a global entries stream are two blocks). Pure `turbo_stream_from` flows have no custom channel: write `Channel: Turbo::StreamsChannel (turbo_stream_from)` and pick the signed-scope authorization value; when the controller rendering the tag is outside the read set, `Authorization in subscribed` is `not in evidence` plus the controller file. Connection-wide fields (`Identified by`, `Broadcast adapter`, `Request origins`) repeat in every block; the finding behind a connection-wide GAP is written once. An existing policy that cannot express the ownership rule (an admin-only `show?`) is a numbered finding owned by `rails-security-patterns`.
+`Broadcast adapter` names the production adapter; a test environment on anything but `test` is a numbered finding. Emit one block per channel in scope - the ones the request names, adds or changes, plus any other the same fault governs - and one per stream when streams on the same channel differ in scope or hook (an account balance stream and a global entries stream are two blocks); a channel a finding removes gets no block. Pure `turbo_stream_from` flows have no custom channel: write `Channel: Turbo::StreamsChannel (turbo_stream_from)` and pick the signed-scope authorization value, or `none needed - public stream` for a stream signed-out visitors may read; when the controller rendering the tag is outside the read set, `Authorization in subscribed` is `not in evidence` plus the controller file. Connection-wide fields (`Identified by`, `Broadcast adapter`, `Request origins`) repeat in every block; the finding behind a connection-wide GAP is written once. An existing policy that cannot express the ownership rule (an admin-only `show?`) is a numbered finding owned by `rails-security-patterns`.
 
 ```
 Channel: <name | Turbo::StreamsChannel (turbo_stream_from)>
@@ -200,7 +200,7 @@ Identified by: <current_user | current_user or nil (public streams; non-public c
 
 Stream scope: <per-user | per-tenant | per-resource | global - reason (a reason is required; a global stream carrying per-user data is a GAP)>
 
-Authorization in subscribed: <Yes - policy/ownership check | Yes - audience gate (a shared stream every authenticated role may read; the check is the role, not a record) | fixed at connect (the identifier is the resource) | Signed scope + controller gate (turbo_stream_from) | Signed scope, controller gate missing - GAP | No - GAP>
+Authorization in subscribed: <Yes - policy/ownership check | Yes - audience gate (a shared stream its entitled roles read - every signed-in user, or admins only; the check is the role, not a record) | fixed at connect (the identifier is the resource) | Signed scope + controller gate (turbo_stream_from) | Signed scope, controller gate missing - GAP | none needed - public stream (signed-out visitors may read it) | not in evidence - <controller file rendering the tag> | No - GAP>
 
 Authorization in actions: <per-action check + rate limit | per-action check, no rate limit - GAP | no receiving actions | No - GAP>
 
@@ -208,15 +208,13 @@ Broadcast adapter: <redis | solid_cable | async | not in evidence>
 
 Request origins: <allowed_request_origins strict, forgery protection on | unset - same-origin only, plus localhost in development (framework default, compliant; a stated client on another origin makes it a GAP -> allowed_request_origins strict) | allowed_request_origins permissive - GAP | disable_request_forgery_protection - GAP | not in evidence>
 
-Broadcast hook: <after_commit (later) | after_commit enqueuing a broadcasting job (the job broadcasts inline) | after_commit (inline render from a model callback) - GAP | after_commit (inline, hash payload - nothing rendered) | service explicit (later, or inline from a job) | service explicit (inline, request path) - GAP | broadcasts directive | channel action broadcasting an ephemeral event (typing, presence) | channel action broadcasting persisted data, callback present or not - GAP (persist in the action, announce from after_commit) | after_save - GAP | not in evidence - the broadcaster is outside the read set>
+Broadcast hook: <after_commit (later) | after_commit enqueuing a broadcasting job (the job broadcasts inline) | after_commit (inline render from a model callback) - GAP | after_commit (inline, hash payload - nothing rendered) | service explicit (later, or inline from a job) | service explicit (inline, hash payload - nothing rendered) | service explicit (inline render, request path) - GAP | broadcasts directive | channel action broadcasting an ephemeral event (typing, presence) | channel action broadcasting persisted data, callback present or not - GAP (persist in the action, announce from after_commit) | after_save - GAP | not in evidence - the broadcaster is outside the read set>
 
-Fan-out volume: <distinct targets per event - batched job | <= 100 distinct targets broadcast inline | > 100 distinct targets broadcast inline - GAP | same payload published N times to one stream - GAP (one broadcast) | one broadcast per row of a bulk write to one stream - GAP (suppress, then one broadcast) | single shared stream (subscriber count is not fan-out; a shared stream carrying per-user data is an authorization GAP, not a cost) | not enumerable from the reviewed files | not in evidence>
+Fan-out volume: <distinct targets per event - batched job | <= 100 distinct targets, one broadcast each from the caller, inline or later (a per-user or per-record stream is one target) | > 100 distinct targets, one broadcast each from the caller, inline or later - GAP | same payload published N times to one stream - GAP (one broadcast) | one broadcast per row of a bulk write to one stream - GAP (suppress, then one broadcast) | single shared stream (subscriber count is not fan-out; a shared stream carrying per-user data is an authorization GAP, not a cost) | not enumerable from the reviewed files | not in evidence>
 
 Tests: <channel spec | channel spec, no rejection case - GAP | broadcast assertion | broadcast assertion + request/system test (turbo_stream_from flows - full coverage) | channel spec + broadcast assertion | not in evidence - specs outside the read set | none - GAP>
 ```
 
 ## Avoid
 
-- `async` adapter in production - broadcasts never leave the process that sent them
-- Treating `turbo_stream_from`'s signed scope as authorization
 - A channel action that re-broadcasts what the model callback already announces - double delivery

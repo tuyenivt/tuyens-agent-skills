@@ -17,7 +17,7 @@ user-invocable: false
 ## Rules
 
 - Always match the existing template engine; detect from the extensions under `app/views` or `Gemfile.lock` (`slim (` / `haml (` - the `slim-rails` / `haml-rails` wrappers do not match a literal `gem "slim"`), else ERB
-- Default to escaped output (`=` in all three engines); `==` (Slim), `!=` (HAML), `<%==` (ERB), and `raw` / `html_safe` in any engine, only on server-trusted strings
+- Default to escaped output (`=` in all three engines); `==` and `#{{ }}` (Slim), `!=`, `!~`, `!`, `!==` and `#{ }` inside a filter such as `:plain` (HAML), `<%==` (ERB), and `raw` / `html_safe` in any engine, only on server-trusted strings
 - User-supplied HTML passes through `sanitize` with an explicit tag/attribute allowlist - never `raw` / `html_safe`
 - Helpers are presentation-only: no DB queries, no service calls, no business logic
 - Partials take explicit locals; one concern per partial
@@ -32,12 +32,12 @@ user-invocable: false
 | Engine | Escaped | Unescaped (audit every hit) |
 | ------ | ------- | --------------------------- |
 | ERB    | `<%= %>` | `<%== %>` |
-| HAML   | `= expr` | `!= expr` |
-| Slim   | `= expr` | `== expr`, and `attr==value` in an attribute |
+| HAML   | `= expr` | `!= expr`, `!~ expr`, `!` or `!==` before interpolated text (`! #{expr}`, `%p! #{expr}`, `!== #{expr}`), and `#{expr}` inside a filter such as `:plain`, `:javascript` or `:css` |
+| Slim   | `= expr` | `== expr`, `attr==value` in an attribute, and `#{{expr}}` in text or a quoted attribute |
 
 Neither `raw` nor `html_safe` is ERB syntax - `raw` is an ActionView helper and `html_safe` an ActiveSupport `String` method - so both unescape in HAML and Slim exactly as in ERB (`= raw user.bio`). Only the operator column is engine-specific; grep for `raw\b` and `html_safe` in every engine.
 
-Slim review grep: `==` unanchored. `\s== ` misses the attribute form `a href==user.url` (no space on either side) and a column-0 `== x`; `^\s*[a-z]+ ==` additionally misses shortcut tags (`.row == x`, `#main == x`), whose leading `.`/`#` is not `[a-z]`. Every match must come from a trusted source (i18n, `link_to`, `form_with`) - flag any user-data path. Two adjacent escapes: user data interpolated into a `script` block or an inline event handler (`onclick`) is Critical regardless of operator - HTML-escaping doesn't cover the JS string context; move it to an escaped `data-*` value (see Stimulus), which the browser entity-decodes as attribute text - safe under `=`, still Critical under an unescape operator. And user data in *attribute values* (`div class=user.theme`) is attribute-escaped but still allows class/attribute injection - allowlist the permitted values.
+Slim review grep: `==` unanchored, plus `#{{` (double-brace interpolation is unescaped). `\s== ` misses the attribute form `a href==user.url` (no space on either side) and a column-0 `== x`; `^\s*[a-z]+ ==` additionally misses shortcut tags (`.row == x`, `#main == x`), whose leading `.`/`#` is not `[a-z]`. Every match must come from a trusted source (i18n, `link_to`, `form_with`) - flag any user-data path. Two adjacent escapes: user data interpolated into a `script` block or an inline event handler (`onclick`) is Critical regardless of operator - HTML-escaping doesn't cover the JS string context; move it to an escaped `data-*` value (see Stimulus), which the browser entity-decodes as attribute text - safe under `=`, still Critical under an unescape operator. And user data in *attribute values* (`div class=user.theme`) is attribute-escaped but still allows class/attribute injection - allowlist the permitted values.
 
 User-visible strings go through `t()`, and i18n is a third unescape surface - a narrower one than it looks. For a key ending in `_html` (or named `html`) Rails marks the *translation* html_safe but still HTML-escapes every interpolated value first (`html_escape_translation_options`), so `t(".greeting_html", name: user.name)` with a plain String is safe. Two things do get through: a value that is *already* `html_safe` (a `raw(...)` result, a SafeBuffer, another `_html` translation) passes untouched, and markup in the locale entry itself is rendered as-is. So the rule is about what you hand it - never interpolate a SafeBuffer built from user data - and about who may edit the locale file, which for user-editable translations is the whole attack.
 
@@ -67,7 +67,7 @@ p = "Tracking: #{order.tracking}"
 
 That is the dangerous shape, because it compiles. A dedent to a level that matches no enclosing block (1 space here) is *not* silent - Slim raises `Slim::Parser::SyntaxError: Malformed indentation` and HAML raises `Inconsistent indentation`, so the template never renders at all.
 
-Enforce with `slim-lint` and a fixed 2-space indent.
+No linter catches that shape: it is valid syntax. Keep a fixed 2-space indent (`haml-lint`'s `Indentation` enforces it; `slim-lint` only rejects tabs) and check branch scope in review or with a render test per branch.
 
 ### Helper vs Presenter vs ViewComponent
 
@@ -80,7 +80,7 @@ Enforce with `slim-lint` and a fixed 2-space indent.
 | One-off conditional used in one template    | Inline `if`        |
 | Business logic / DB query / external call   | Service object     |
 
-Helpers form a flat namespace - no encapsulation, easy collisions. ViewComponent renders via `render OrderCardComponent.new(order: @order)` with `render_inline` tests that skip controller boot.
+Helpers form a flat namespace - no encapsulation, easy collisions. ViewComponent renders via `render OrderCardComponent.new(order: @order)` with `render_inline` tests that skip the request cycle (no routing, callbacks or action).
 
 Presenter vs component when both fit: formatting that belongs to one reusable piece of UI lives in that component's class (`status_badge_class` in the row component); a presenter is for model-wide formatting consumed by *several* views/components. Conversion helpers (markdown-to-HTML) stay stateless application helpers feeding `sanitize` in the template.
 
@@ -241,13 +241,13 @@ Location: file:line
 
 Issue: {one line, engine-specific idiom}
 
-Fix: {one-line remediation | handoff: <skill> - one line when the mechanism lives outside app/views}
+Fix: {one-line remediation | handoff: <skill> - one line when the mechanism belongs to a sibling skill}
 ```
 
-An N+1 or a missing preload seen from the template gets a block here with the query fix named, and a pointer to `rails-activerecord-patterns` for the model-side change - the reader is looking at the view, so dropping the finding entirely is worse than a one-line handoff. Findings whose mechanism lives outside `app/views/**` get a block with `Location:` naming that file and `Fix: handoff:` naming the owner - `rails-actioncable-patterns` (channel authorization, broadcast scoping), `rails-security-patterns` (`current_account` resolution, an unscoped controller lookup, params), `rails-active-storage-patterns` (blob URLs and access); corrected code is emitted for template and helper files only. The Generating block is not emitted in a review.
+An N+1 or a missing preload seen from the template gets a block here with the query fix named, and a pointer to `rails-activerecord-patterns` for the model-side change - the reader is looking at the view, so dropping the finding entirely is worse than a one-line handoff. Findings whose mechanism belongs to a sibling skill get a block with `Location:` naming that file and `Fix: handoff:` naming the owner - `rails-actioncable-patterns` (channel authorization, broadcast scoping), `rails-security-patterns` (`current_account` resolution, an unscoped controller lookup, params), `rails-active-storage-patterns` (blob URLs and access); a helper, presenter, component or Gemfile finding, and one outside `app/views/**` that no listed owner covers (a controller that omits an assign), takes the one-line remediation; corrected code is emitted for template and helper files only. A defect the `Severity` list does not name takes the level of the nearest named impact: exposure across users or tenants is Critical; a wrong, broken or slow page is High. The Generating block is not emitted in a review.
 
 ## Avoid
 
 - Mixing template engines without a migration plan
-- Slim/HAML without a linter - indentation bugs go unnoticed
+- Slim/HAML without a linter - tabs and embedded-Ruby offenses go unnoticed, and an unparseable template surfaces only at render
 - Fragment keys omitting implicit scope context - data cached under a `default_scope` (tenant scoping is the dangerous case) serves other scopes; include the scoping value in the key (`cache [Current.tenant, :stats]`)

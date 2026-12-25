@@ -1,6 +1,6 @@
 ---
 name: rails-solid-stack-patterns
-description: Solid Queue/Cache/Cable on MySQL 8.0 - database-backed queue, cache, pub/sub vs Sidekiq/Redis: queue.yml, cache.yml, cable.yml, pools, recovery.
+description: "Solid Queue/Cache/Cable on MySQL 8.0 - database-backed queue, cache, pub/sub vs Sidekiq/Redis: queue.yml, cache.yml, cable.yml, pools, recovery."
 metadata:
   category: backend
   tags: [rails, solid-queue, solid-cache, solid-cable, mysql, active-job, action-cable, caching]
@@ -86,7 +86,7 @@ production:
       batch_size: 500
       concurrency_maintenance_interval: 300
   workers:
-    - queues: [critical, default]       # mail lands on default under 8.1 defaults (deliver_later_queue_name = nil)
+    - queues: [critical, default, solid_queue_recurring]   # mail lands on default under 8.1 defaults (deliver_later_queue_name = nil); recurring.yml `command:` tasks, the hourly clear task included, land on solid_queue_recurring
       threads: 3
       polling_interval: 0.1
       processes: 2
@@ -168,11 +168,11 @@ production:
   encrypt: true                       # Solid Cable 4.1+; when broadcasts carry user data - Active Record Encryption configured and msgpack 1.7+ in Gemfile.lock
 ```
 
-Every process that broadcasts (web or job worker) holds cable-database connections for the `solid_cable_writer` thread and the autotrim thread, and a cable-serving process one more for its listener's polling - count them in the cable pool budget (`rails-connection-pool-sizing`'s Cable extra). Broadcasts queue in-process and are written in batches of up to `writer_batch_size` (4) per insert; subscriber cost is one poll per `polling_interval` per process, so lowering the interval multiplies queries by the process count, not the subscriber count. `message_retention` is why the table stays small.
+Every process that broadcasts (web or job worker) holds cable-database connections for the `solid_cable_writer` thread and the autotrim thread, and a cable-serving process two more - its listener's polling and the `MAX(id)` read each new stream subscription runs on a streamer thread - count them in the cable pool budget (`rails-connection-pool-sizing`'s Cable extra). Broadcasts queue in-process and are written in batches of up to `writer_batch_size` (4) per insert; subscriber cost is one poll per `polling_interval` per process, so lowering the interval multiplies queries by the process count, not the subscriber count. `message_retention` is why the table stays small.
 
 ## Output Format
 
-When authoring, emit this block plus the config it describes. When reviewing, the consuming workflow owns the finding envelope (label, severity, `file:line`; invoked standalone, order `[Must]` first and label each finding `[Must]` when it risks incorrect behaviour, data loss, or a security hole, `[Recommend]` otherwise); emit this block as the target state and one finding per deviation from it. One block per Solid component in evidence (`Gemfile` has the gem, or an adapter / store / `connects_to` names it). Every field holds the corrected value, except a field the reviewed config violates: it holds `<observed> - GAP -> <corrected>` (`none - GAP -> <corrected>` when nothing is set). A component the request names but the code lacks gets a block for the config the fix introduces, its `Component` suffixed `(proposed)`; a component the request keeps on Redis gets one line, no block. A field whose evidence is outside the read set is `not in evidence` plus the file to read.
+When authoring, emit this block plus the config it describes. When reviewing, the consuming workflow owns the finding envelope (label, severity, `file:line`; invoked standalone, order `[Must]` first and label each finding `[Must]` when it risks incorrect behaviour, data loss, or a security hole, `[Recommend]` otherwise); emit this block as the target state and one finding per deviation from it. One block per Solid component in evidence (`Gemfile` has the gem, or an adapter / store / `connects_to` names it). Every field holds the corrected value, except a field the reviewed config violates: it holds `<observed> - GAP -> <corrected>` (`none - GAP -> <corrected>` when nothing is set), and when the enum value that matches already carries a `GAP` marker, that value is the observed half and ` -> <corrected>` follows it. A component the request names but the code lacks gets a block for the config the fix introduces, its `Component` suffixed `(proposed)`, every field the corrected value with no GAP marker (the finding carries the violation); a component the request keeps on Redis gets one line, no block. A field whose evidence is outside the read set is `not in evidence` plus the file to read.
 
 ```
 Component: {Solid Queue | Solid Cache | Solid Cable}
@@ -185,9 +185,9 @@ Database: {own logical database `<name>` on the primary's server | own server | 
 
 Isolation: {READ COMMITTED via database.yml variables | REPEATABLE READ (default; GAP when lock waits or deadlocks on the queue tables are observed) | n/a (Cache, Cable, or a non-MySQL Engine)}
 
-Pool budget: {per host running a supervisor (`bin/jobs`, or a web host under the Puma plugin, on top of Puma's own draw): <processes> x (<threads> + 2) per worker entry (3-5 per fibers process) + 3 per dispatcher + 3 supervisor + 2 or more per scheduler (+ 1 with dynamic_tasks_enabled) on the queue database, + <threads> per worker process on the primary; hosts not in evidence - say so | 2 per broadcasting process (writer + autotrim) + 1 per cable-serving process | ActiveRecord::Base pool - the cache shares the primary's connections, + 1 for the expiry thread under `expiry_method: :thread` | own pool on the cache database, sized like the primary's (every thread may read) + 1 for the expiry thread (`expiry_method: :thread`; under `:job` the worker serving `expiry_queue` holds that connection instead) | not computed - GAP}
+Pool budget: {per supervisor (`bin/jobs`, or the one a web host forks under the Puma plugin, on top of Puma's own draw; two supervisors on one host count twice): <processes> x (<threads> + 2) per worker entry (3-5 per fibers process) + 3 per dispatcher + 3 supervisor + 2 or more per scheduler (+ 1 with dynamic_tasks_enabled) on the queue database, + <threads> per worker process on the primary; hosts not in evidence - say so | 2 per broadcasting process (writer + autotrim) + 2 per cable-serving process (listener + subscribe) | ActiveRecord::Base pool - the cache shares the primary's connections, + 1 for the expiry thread under `expiry_method: :thread` | own pool on the cache database, sized like the primary's (every thread may read) + 1 for the expiry thread (`expiry_method: :thread`; under `:job` the worker serving `expiry_queue` holds that connection instead) | not computed - GAP}
 
-Bounds: {clear_finished_jobs_after <N> (the recurring clear task present; absent - GAP) | preserve_finished_jobs false (deleted on completion; recurring dedupe lost) | max_age <N> + max_size <N> and/or max_entries <N> | message_retention <N>, autotrim on | unbounded - GAP (<what grows>)}
+Bounds: {clear_finished_jobs_after <N> (the recurring clear task present and its queue - solid_queue_recurring for a `command:` task - polled by a worker; otherwise GAP) | preserve_finished_jobs false (deleted on completion; recurring dedupe lost) | max_age <N> + max_size <N> and/or max_entries <N> | message_retention <N>, autotrim on | unbounded - GAP (<what grows>)}
 
 Dispatch: {enqueue_after_transaction_commit = true on ApplicationJob | transactional integrity (single database, documented) | not set - GAP (separate queue database, enqueue inside transactions) | n/a (Cache, Cable)}
 
@@ -200,9 +200,7 @@ Encryption: {encrypt: true (Active Record Encryption configured, msgpack 1.7+ in
 
 ## Avoid
 
-- Leaving the queue database on `REPEATABLE READ` once lock waits on its tables show - `transaction_isolation: READ-COMMITTED` is the fix
 - `queues: "*"` on the only worker when one queue holds minute-long jobs - isolate by queue and `processes`
 - Solid Cache with an explicit `max_age: nil`, or no `database:` on a deployment whose primary pool is already sized to Puma threads
 - `on_conflict: :discard` on a job whose runs must all happen - a stuck semaphore discards every conflicting enqueue for `duration`
-- Expecting `retry_on` to see `ProcessPrunedError` - subscribe to `fail_many_claimed.solid_queue` instead
 - `polling_interval` below 0.1 s on Solid Cable to chase Redis latency - the query rate scales with the process count

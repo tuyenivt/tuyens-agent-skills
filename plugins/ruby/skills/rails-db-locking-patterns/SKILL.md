@@ -1,6 +1,6 @@
 ---
 name: rails-db-locking-patterns
-description: MySQL locking for Rails: GET_LOCK advisory locks for leader election & per-tenant serialization, InnoDB isolation tiers, hold-time discipline.
+description: "MySQL locking for Rails: GET_LOCK advisory locks for leader election & per-tenant serialization, InnoDB isolation tiers, hold-time discipline."
 metadata:
   category: backend
   tags: [ruby, rails, locking, mysql, innodb, concurrency, transactions]
@@ -150,7 +150,7 @@ On 7.2 and 8.0, passing `isolation:` while any transaction is already open raise
 ```ruby
 Account.ids.each_slice(200) do |slice|
   ApplicationRecord.transaction(isolation: :read_committed) do
-    Account.where(id: slice).lock("FOR UPDATE").each(&:recompute_balance!)
+    Account.where(id: slice).order(:id).lock("FOR UPDATE").each(&:recompute_balance!)
   end
 end
 ```
@@ -163,7 +163,7 @@ The single biggest failure mode is "held too long":
 
 - A long `GET_LOCK` blocks every other holder - queue stalls, deploy hangs
 - A long row lock under RR accumulates gap locks - deadlock cascade
-- A long transaction holds *every* row written or scanned within it
+- A long transaction holds *every* row it wrote, or matched with a locking read or an UPDATE / DELETE (under `REPEATABLE READ`, every row scanned), until commit; a plain `SELECT` takes no row lock, only a metadata lock that blocks DDL until the transaction ends
 - Under `REPEATABLE READ`, a locking read on an unindexed predicate locks every row it scans (and the gaps), not just the matches - lock by PK or unique-index equality (a non-unique index still takes next-key and gap locks under RR; `READ COMMITTED` releases the non-matching rows after the WHERE check)
 - `.lock` outside a transaction locks nothing useful: under autocommit the lock releases when the statement ends
 - A claim followed by an external call (reserve, then charge) is the two-transaction shape in `rails-service-objects`: claim pending, release the lock, call, then finalize or compensate
@@ -222,11 +222,11 @@ In review or diagnosis mode, numbered findings precede the blocks, each citing t
 
 Every block field holds the corrected value, except a field the reviewed code violates: it holds `<observed> - GAP -> <corrected>` (`none - GAP -> <corrected>` when the code has nothing there), and when the enum value that matches already carries a `GAP`, `FIX` or `BLOCKER` marker in any spelling (` - GAP`, `(GAP)`, `(FIX)`, `(BLOCKER)`, a trailing parenthetical included), that value is the observed half and ` -> <corrected>` follows it. The marker applies to every field, whether or not its enum lists a `GAP` value; a field whose value is several named or `+`-joined parts marks only the violated part.
 
-A violation that belongs to no block - process or deploy config, a schema defect, a sibling skill's concern, a bug seen in passing - is a numbered finding with no block, naming the file and, for a sibling's concern, the owning skill. A violation whose block unit the code lacks (no client class, no transaction, no channel class) gets a block for the unit the fix introduces, its name suffixed `(proposed)`. When the request's premise or a document contradicts the code or schema, the code wins: say so in a finding and proceed on what the code shows.
+A violation that belongs to no block - process or deploy config, a schema defect, a sibling skill's concern, a bug seen in passing - is a numbered finding with no block, naming the file and, for a sibling's concern, the owning skill. A violation whose block unit the code lacks (no client class, no transaction, no channel class) gets a block for the unit the fix introduces, its name suffixed `(proposed)`, every field the corrected value with no GAP marker (the finding carries the violation). When the request's premise or a document contradicts the code or schema, the code wins: say so in a finding and proceed on what the code shows.
 
-A request to add code, or to change code the request does not ask you to judge, is build mode: every block field holds the corrected value and no GAP marker (an enum value's own marker is dropped), and a pre-existing violation the change touches is still a numbered finding. A request that names existing code to assess is review mode, and one that reports a symptom or incident in it is diagnosis mode, which follows the review-mode rules; both hold even when the request also asks for the fix.
+A request to add code, or to change code the request does not ask you to judge, is build mode: every block field holds the corrected value and no GAP marker (an enum value's own marker is dropped), and a pre-existing violation the change touches is still a numbered finding, placed and labelled as in review mode. A request that names existing code to assess is review mode, and one that reports a symptom or incident in it is diagnosis mode, which follows the review-mode rules; both hold even when the request also asks for the fix.
 
-A cross-path observation (two writers to one row under different lock names) is a numbered finding. `Lock kinds`, the `Engine` primitive, `Scope`, `Lock wait timeout`, `Idempotency backing the lock` and `Failure modes considered` list every value that applies, joined with ` + `; a design legitimately combining a leader lock and a per-resource lock says both rather than picking one.
+A cross-path observation (two writers to one row under different lock names) is a numbered finding. `Lock kinds`, the `Engine` primitive, `Scope`, `Lock wait timeout`, `On non-acquisition`, `Idempotency backing the lock` and `Failure modes considered` list every value that applies, joined with ` + `; a design legitimately combining a leader lock and a per-resource lock says both rather than picking one.
 
 The job backend comes from the Gemfile (`sidekiq` or `solid_queue`), not from stack-detect. An Active Job class (`ApplicationJob`, any backend) retries through `retry_on` / `discard_on` and enqueues with `perform_later`; a `Sidekiq::Job` retries through `sidekiq_options retry:` + `sidekiq_retry_in` and enqueues with `perform_async`. A `rescue` inside `perform` for a class the retry channel owns wins and silently disables that retry - one channel per class.
 
@@ -241,7 +241,7 @@ Scope: {session (advisory) | transaction (row locks) | statement under autocommi
 
 Lock wait timeout: {innodb_lock_wait_timeout N s | default - GAP (50s) | advisory timeout_seconds N (advisory-only path) | lock_wait_timeout N s (the path runs DDL or LOCK TABLES) | n/a (optimistic, Redis, lease, Mutex) | n/a for the claim (SKIP LOCKED never waits) + N s for the follow-up writes on the claimed ids}
 
-On non-acquisition: {raise (job retries) | 409 / retry to the client | LockWaitTimeout unrescued - web request 500s (GAP) | StaleObjectError -> retry or 409 (optimistic) | skip via next (cron leader) | clean break (release-and-reacquire loop) | skip locked rows (SKIP LOCKED claim) | ignored - GAP (silent no-op)}
+On non-acquisition: {raise (job retries) | 409 / retry to the client | LockWaitTimeout unrescued - web request 500s (GAP) | StaleObjectError -> retry or 409 (optimistic) | skip via next (cron leader) | clean break (release-and-reacquire loop) | skip locked rows (SKIP LOCKED claim) | 0 rows affected -> refused: the caller is told, or a claim loop moves to the next row (atomic UPDATE) | ignored - GAP (silent no-op)}
 
 Hold time: {expected per lock kind, in ms or minutes (estimated from the statements inside when unmeasured - say so); a hold spanning an external call is `<N> s, or unbounded when the call has no timeout - GAP (HTTP inside the lock) -> <N> ms`; long leader holds stated in minutes and flagged with connection cost}
 

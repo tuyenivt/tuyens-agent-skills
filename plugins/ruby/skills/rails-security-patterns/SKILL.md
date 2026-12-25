@@ -269,7 +269,7 @@ A secret found hardcoded - in code or in a config file such as `storage.yml` or 
 Verify over the **raw body** before parsing, with a constant-time compare; parse only after the signature passes.
 
 ```ruby
-class WebhooksController < ActionController::API   # no session -> no CSRF token; on ActionController::Base this is the one legitimate skip_before_action :verify_authenticity_token site
+class WebhooksController < ActionController::API   # does not include RequestForgeryProtection -> no CSRF check; on ActionController::Base this is the one legitimate skip_before_action :verify_authenticity_token site
   before_action :verify_signature!
 
   private
@@ -291,7 +291,7 @@ config.content_security_policy do |p|
   p.script_src  :self          # blocks inline scripts
   p.style_src   :self, :unsafe_inline
 end
-config.content_security_policy_nonce_generator  = ->(req) { req.session.id.to_s }
+config.content_security_policy_nonce_generator  = ->(_req) { SecureRandom.base64(16) }   # not session.id: nil before a session exists, which emits an empty nonce
 config.content_security_policy_nonce_directives = %w[script-src]   # not style-src
 ```
 
@@ -301,7 +301,7 @@ Existing inline scripts: migrate via nonces (`javascript_tag nonce: true`) rathe
 
 ## Output Format
 
-One block per finding (reviews and audits emit several) or per pattern applied (build mode). Both modes fill every field; only two shift meaning. `Severity` in build mode rates the risk the change closes, not a current exposure. `Change` is the applied diff in build mode and the recommended remediation in review or audit mode - which is where target state lives, so no separate section is written. A request that reports a symptom or incident in existing code is diagnosis mode, which follows the review-mode rules even when the request also asks for the fix. An audit walks a whole surface and opens with the `Posture:` line; a review opens with its first block and takes the named files, and everything in a named file is in scope, as is a parent class a named file inherits (`Api::V1::BaseController` behind a named controller). A named surface with no finding gets one line - `Clean: <surface> - <what was checked>` - and no block. One block per distinct code-level fix - findings sharing one root cause (a missing `verify_authorized`) merge into one block listing the affected actions; `IDOR` is the unscoped lookup, `Pundit` the policy or scope wiring, one block each when both are missing. An observation owned by a sibling skill (template escaping, upload validation, blob URL expiry) gets one line naming the skill and no block; a fact outside the read set gets one line, `Not in evidence: <fact> - read <file>`, and no block. Blocks run Critical first; sibling and `Not in evidence:` lines follow the blocks, then the `Clean:` lines.
+One block per finding (reviews and audits emit several) or per pattern applied (build mode). Both modes fill every field; only two shift meaning. `Severity` in build mode rates the risk the change closes, not a current exposure. `Change` is the applied diff in build mode and the recommended remediation in review or audit mode - which is where target state lives, so no separate section is written. A request that reports a symptom or incident in existing code is diagnosis mode, which follows the review-mode rules even when the request also asks for the fix. An audit walks a whole surface and opens with the `Posture:` line; a review opens with its first block and takes the named files, and everything in a named file is in scope, as is a parent class a named file inherits (`Api::V1::BaseController` behind a named controller); a defect seen in an unnamed file read along the way still gets its block, its `Resource` suffixed `(outside the named files)`. A named surface with no finding gets one line - `Clean: <surface> - <what was checked>` - and no block. One block per distinct code-level fix - findings sharing one root cause (a missing `verify_authorized`) merge into one block listing the affected actions; `IDOR` is the unscoped lookup, `Pundit` the policy or scope wiring, one block each when both are missing. An observation owned by a sibling skill (template escaping, upload validation, blob URL expiry) gets one line naming the skill and no block; a fact outside the read set gets one line, `Not in evidence: <fact> - read <file>`, and no block. Blocks run Critical first; sibling and `Not in evidence:` lines follow the blocks, then the `Clean:` lines.
 
 ```
 Posture: {audit mode only, once before the blocks: the surface walked, the Critical / High count, the dominant gap - one line}

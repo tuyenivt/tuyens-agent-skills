@@ -1,6 +1,6 @@
 ---
 name: rails-http-client-patterns
-description: Rails HTTP clients with Faraday + Retriable: timeouts, idempotent retries, domain error taxonomy, circuit breakers, WebMock/VCR.
+description: "Rails HTTP clients with Faraday + Retriable: timeouts, idempotent retries, domain error taxonomy, circuit breakers, WebMock/VCR."
 metadata:
   category: backend
   tags: [ruby, rails, faraday, retriable, http, integration]
@@ -195,7 +195,7 @@ Hard quotas (60/min per token) need proactive throttling before any retry logic:
 | ----------------- | ----- | ------------- | ----------------------------------------------- |
 | Faraday `:retry`  | `max:` 1-2 (2-3 attempts) | <5s total | Transient blips during one request         |
 | Retriable wrapper | 2-3   | <5s web, <30s job | Non-Faraday clients / SDK calls: `Retriable.retriable(tries: 3, base_interval: 0.5, multiplier: 2, on: [Sdk::TimeoutError, Sdk::ServerError]) { sdk.call }` - `on:` names the SDK's own transient classes |
-| Sidekiq retry     | 5-25  | minutes-hours | Anything that needs to wait out an outage       |
+| Sidekiq retry     | 5-25  | minutes (5) to about 20 days (25) | Anything that needs to wait out an outage       |
 | Don't retry       | -     | -             | 4xx outside the retryable set (408, 425, 429; a 409 answering a keyed request; a 401 once after a token refresh; 412 / 423 after re-reading state); POST without key |
 
 Stacking all three compounds wait time unpredictably. Inside a Sidekiq job, prefer Sidekiq's retry over wrapping in Retriable.
@@ -205,7 +205,7 @@ Stacking all three compounds wait time unpredictably. Inside a Sidekiq job, pref
 In-process retries during a sustained outage make the outage worse. Trip after N consecutive failures and short-circuit:
 
 ```ruby
-require "stoplight"   # Stoplight 5.x keyword form; older releases chain .with_threshold(5).with_cool_off_time(60)
+require "stoplight"   # keyword form, Stoplight 5+; 6.0 removed the older .with_threshold(5).with_cool_off_time(60) chain, and every call for one name passes identical settings
 
 def create_shipment(order_id:, idempotency_key:)
   Stoplight("shipper.create_shipment", threshold: 5, cool_off_time: 60,
@@ -219,7 +219,7 @@ end
 
 Without that rescue (or a fallback) an open circuit raises `Stoplight::Error::RedLight`, a class outside the taxonomy that callers rescuing `TransientError`/`PermanentError` will not catch. The translation runs *inside* the `run` block (wrap the translating method, not the bare `@connection.post`), so nothing leaves untranslated and `skipped_errors:` can name the permanent side - Stoplight counts every `StandardError` otherwise, and five bad payloads open the circuit.
 
-Any one of these warrants a breaker: the call is synchronous on the request path (outages cascade into Puma worker exhaustion); volume is above 10 req/s sustained; the upstream has documented SLOs; or a hard quota is shared with a batch consumer. With none of them - low-volume background work against one upstream - the slot is `none (justified)`, naming what is absent. A job that sweeps many hosts takes none either: a dead host costs a full timeout on every run, so the failure is recorded on the host's row (`unreachable_until`, backed off) and the sweep's query skips it - state the sweep already reads, where a light's default in-memory store is per process and gone on every deploy.
+Any one of these warrants a breaker: the call is synchronous on the request path (outages cascade into Puma worker exhaustion); volume is above 10 req/s sustained; the upstream has documented SLOs; or a hard quota is shared with a batch consumer. With none of them - low-volume background work against one upstream - the slot is `none (justified)`, naming what is absent. A job whose hosts are rows it iterates (per-tenant endpoints, a table of webhook URLs), scheduled sweep or event fan-out alike, takes none either: a dead host costs a full timeout on every run, so the failure is recorded on the host's row (`unreachable_until`, backed off) and the job skips a host inside that window - state the job already reads, where a light's default in-memory store is per process and gone on every deploy. A fixed handful of upstreams with a client each is judged by the four conditions above.
 
 Two decisions the breaker forces on the caller:
 
@@ -264,6 +264,8 @@ end
 
 # VCR - service-level
 VCR.configure do |c|
+  c.cassette_library_dir = "spec/cassettes"
+  c.hook_into :webmock                     # without it use_cassette records nothing and the call goes live
   c.filter_sensitive_data("<SHIPPER_TOKEN>") { ENV["SHIPPER_TOKEN"] }
   c.filter_sensitive_data("<IDEMPOTENCY_KEY>") { |i| i.request.headers["Idempotency-Key"]&.first }
 end
@@ -275,9 +277,9 @@ In review or diagnosis mode, numbered findings precede the blocks, each citing t
 
 Every block field holds the corrected value, except a field the reviewed code violates: it holds `<observed> - GAP -> <corrected>` (`none - GAP -> <corrected>` when the code has nothing there), and when the enum value that matches already carries a `GAP`, `FIX` or `BLOCKER` marker in any spelling (` - GAP`, `(GAP)`, `(FIX)`, `(BLOCKER)`, a trailing parenthetical included), that value is the observed half and ` -> <corrected>` follows it. The marker applies to every field, whether or not its enum lists a `GAP` value; a field whose value is several named or `+`-joined parts marks only the violated part.
 
-A violation that belongs to no block - process or deploy config, a schema defect, a sibling skill's concern, a bug seen in passing - is a numbered finding with no block, naming the file and, for a sibling's concern, the owning skill. A violation whose block unit the code lacks (no client class, no transaction, no channel class) gets a block for the unit the fix introduces, its name suffixed `(proposed)`. When the request's premise or a document contradicts the code or schema, the code wins: say so in a finding and proceed on what the code shows.
+A violation that belongs to no block - process or deploy config, a schema defect, a sibling skill's concern, a bug seen in passing - is a numbered finding with no block, naming the file and, for a sibling's concern, the owning skill. A violation whose block unit the code lacks (no client class, no transaction, no channel class) gets a block for the unit the fix introduces, its name suffixed `(proposed)`, every field the corrected value with no GAP marker (the finding carries the violation). When the request's premise or a document contradicts the code or schema, the code wins: say so in a finding and proceed on what the code shows.
 
-A request to add code, or to change code the request does not ask you to judge, is build mode: every block field holds the corrected value and no GAP marker (an enum value's own marker is dropped), and a pre-existing violation the change touches is still a numbered finding. A request that names existing code to assess is review mode, and one that reports a symptom or incident in it is diagnosis mode, which follows the review-mode rules; both hold even when the request also asks for the fix.
+A request to add code, or to change code the request does not ask you to judge, is build mode: every block field holds the corrected value and no GAP marker (an enum value's own marker is dropped), and a pre-existing violation the change touches is still a numbered finding, placed and labelled as in review mode. A request that names existing code to assess is review mode, and one that reports a symptom or incident in it is diagnosis mode, which follows the review-mode rules; both hold even when the request also asks for the fix.
 
 One block per client class; when methods or caller paths differ in retry or breaker posture, `Retry:` and `Circuit breaker:` name each. A vendor SDK client (Stripe) fills `Base URL:` and `Timeouts:` from the SDK's configuration and `n/a` where the SDK owns them. A call site that bypasses the client class (`Faraday.get` in a service, an SDK called from a service while the client exists) is a finding against Rule 5.
 

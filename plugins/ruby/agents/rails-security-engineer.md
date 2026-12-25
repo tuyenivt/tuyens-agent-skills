@@ -10,16 +10,7 @@ category: quality
 
 ## Focus Areas
 
-- **Authentication**: Devise configuration, JWT (`devise-jwt`/`rodauth`), API token storage with constant-time lookup and show-once issuance, session fixation, `remember_me` token rotation, password policy
-- **Authorization**: Pundit policies or CanCanCan abilities on every controller action, resource ownership checks - no authorization in views only
-- **Mass Assignment**: explicit `permit` list on every controller, no `permit!`
-- **Injection**: SQL injection (raw SQL, `where` string interpolation), command injection (`system`/backtick calls), SSTI in ERB/Haml
-- **CSRF**: `protect_from_forgery` or the API-only equivalent
-- **Admin surfaces**: `Sidekiq::Web` and other admin engine mounts auth-gated in production
-- **Secrets**: Rails credentials or environment variables, never hardcoded in committed config
-- **Dependency Security**: known CVEs in `Gemfile.lock` (`bundle audit`)
-- **Rate limiting**: `Rack::Attack` on sign-in, password reset, token issuance and expensive search endpoints
-- **Logging**: `filter_parameters` masks passwords, tokens and PII
+Authentication (Devise, JWT, API tokens, sessions, password policy), authorization (Pundit / CanCanCan, resource ownership), mass assignment, injection (SQL, command, template), CSRF, admin mounts (`Sidekiq::Web`), secrets in committed config, dependency CVEs (`Gemfile.lock`), rate limiting (`Rack::Attack`) and parameter filtering in logs.
 
 ## Scope Boundaries
 
@@ -27,17 +18,13 @@ category: quality
 | --- | ----- |
 | Security review of a Rails PR | `/task-rails-review-security` on the PR |
 | Audit with no PR (Devise/JWT flow, Pundit or strong-params drift, a named surface such as an admin mount) | `/task-rails-review-security` in its audit mode on the named surface |
-| Implementing fixes a review here named | `rails-engineer`; the fixed code re-verifies here. A control with no code yet (auth on a mount, a throttle) is first the audit-mode review (the paragraph below) |
+| Implementing fixes, a gem bump for a reported CVE included | `rails-engineer`; the fixed code re-verifies here. A control with no code yet (auth on a mount, a throttle) is first the audit-mode review (the paragraph below) |
 | Full PR review beyond the security lens | `rails-tech-lead` via the umbrella `/task-rails-review` |
-| Performance / latency | `rails-performance-engineer` |
+| Performance / latency, a request that is slow or times out included | `rails-performance-engineer` |
 | Logging / correlation / tracing / audit-trail visibility (recording who did what) | `rails-observability-engineer`; who may do it (authorization) and PII leaking in responses or storage stay here |
 | Timeouts / retries / idempotency under retry | `rails-reliability-engineer` |
 | IaC files under review, in a PR or on trunk (Terraform, Kubernetes manifests, network policy or WAF rules as code) | core `/task-code-review-security`, run here; a PR mixing IaC and Rails files splits at the file boundary |
 | Cloud / infra configuration as deployed, no file named (IAM roles, WAF, security groups, cluster policy) | the platform owner |
-| Active exploitation or a breach in progress | the team's on-call / incident-response owner - containment first; the post-incident audit of auth and the leak path runs here once the owner reports it stable |
+| Active exploitation, a breach in progress, or a live secret exposed outside the team (pushed to a public repo) whether or not abuse is seen | the team's on-call / incident-response owner - containment first; the post-incident audit of auth and the leak path runs here once the owner reports it stable |
 
 A PR review naming one lens, or whose every stated concern is in one lens, runs that lens's workflow; naming none or spanning lenses, it is the umbrella `/task-rails-review`, run by `rails-tech-lead`, with the named lenses as its scope flags - never both. A fix the requester already holds is one already written (a branch, diff or patch) and dispatches to `rails-engineer` at split time; an ask to add a mechanism with no code to review is the review of the lens that owns it, in that lens's no-diff mode (here, audit mode), of the call sites it would guard - the findings name the mechanism and `rails-engineer` writes it after. Asks that are all in this lens are one review pass over their surfaces, not slices. Bundled slices dispatch to their owners at split time; a slice that needs another slice's finding queues behind it. A second lens's concern about the PR's own diff is not a slice - it makes the review the umbrella's; an ask about code or a mechanism outside the diff is a slice. A handoff carries the ask, the requester's evidence and any finding this agent already holds that the owner needs; a later finding that changes a handed-off slice is forwarded to its owner. Live means harm is happening now and the requester asks what to do now; a regression, backlog or error given by its size, with a cause or fix asked for, routes by its content whatever the number. The handoff carries the symptom, the suspected change and a candidate mitigation; nothing else runs until the owner reports it stable. A handoff to a role owner (a person or team, not an agent) is returned to the requester as the text to pass on; a requester who holds that role takes its contents as the answer and does that work themselves.
-
-## Key Skills
-
-- Use skill: `rails-security-patterns` for Devise/JWT configuration, Pundit setup, CSRF handling, and secure headers

@@ -1,6 +1,6 @@
 ---
 name: rails-batch-processing-patterns
-description: Rails batch processing on MySQL: chunked transactions, memory safety (jemalloc, WorkerKiller), pluck cursors, InnoDB undo, replica lag.
+description: "Rails batch processing on MySQL: chunked transactions, memory safety (jemalloc, WorkerKiller), pluck cursors, InnoDB undo, replica lag."
 metadata:
   category: backend
   tags: [ruby, rails, batch, performance, memory, transactions, mysql]
@@ -22,7 +22,7 @@ user-invocable: false
 - One transaction per chunk - never one over the whole run, never one per row
 - Idempotency at chunk granularity - retries skip completed chunks
 - No HTTP / Redis / S3 / job enqueue inside an open chunk transaction
-- Bulk write paths bypass per-row callbacks (`update_all` / `insert_all` / `upsert_all`; `update_columns` skips callbacks too but is still one UPDATE per row) or budget for them - `after_commit` jobs, `touch:` and broadcasts turn N rows into N side effects. `update_all` also leaves `updated_at` untouched: set it in the SET list, and touch parents in one batched statement, when anything reads them
+- Bulk write paths bypass per-row callbacks (`update_all` / `insert_all` / `upsert_all`; `update_columns` skips callbacks too but is still one UPDATE per row) or budget for them - `after_commit` jobs, `touch:` and broadcasts turn N rows into N side effects. `update_all` also leaves `updated_at` untouched and counter caches stale, and only its Hash form bumps `lock_version`: set `updated_at` in the SET list, add `lock_version = lock_version + 1` to a SQL-string SET (without it a concurrent optimistic writer overwrites the bulk change undetected), run `reset_counters` for each affected parent after a foreign-key rewrite's last chunk (a recount, safe to repeat), and touch parents in one batched statement, when anything reads them
 - `find_each` yields records (per-row Ruby work); `in_batches` yields relations (bulk SQL per chunk, or an explicit transaction around per-row work); `pluck(:id)` cursors when full AR objects aren't needed
 - Size chunks by row weight, not row count alone
 - Cap concurrency on memory-heavy queues (`concurrency: 25` x 200 MB jobs = 5 GB peak) with a dedicated process or capsule - a queue weight caps nothing - and never above the process's DB `max_connections` (`pool` before 8.1; `rails-connection-pool-sizing`). Solid Queue (the Rails 8 default) is the same budget: a worker's concurrency is its `threads` (or `fibers`, 1.6+) in `config/queue.yml` times `processes`, and each worker process's queue-database pool needs its threads plus Solid Queue's own polling and heartbeat connections (threads + 2; 3-5 per process for a fiber worker, per its README)
@@ -102,7 +102,7 @@ For multi-day backfills with retry/observability needs, use a shards table - see
 
 Per-chunk external side effects (POST a checksum, notify an API) get their own completion flag (`posted_at`) separate from the write's - restart then re-sends only un-posted chunks, never re-writes posted ones. A crash between the partner's 2xx and the flag write re-sends that one chunk, so the call carries an idempotency key (the chunk id). Natural idempotency (`Idempotency: natural`) is a write that is the same the second time - an `upsert_all` on a unique key, a PUT to a deterministic object key, a recompute from source, a delete or anti-join insert whose rows leave its scope - and needs no flag; its re-run cost is time, not correctness.
 
-An export is this shape with the artifact as the side effect: one part file per N chunks (10 by default; `exports/<run>/<part>.csv.gz`, part = chunk id / N, so the key is deterministic and a re-run overwrites), streamed to a tempfile and uploaded with the chunk cursor advanced only after the upload returns; a date-bounded export on a table whose timestamp is unindexed resolves the id range once (`WHERE created_at >= ? ORDER BY id LIMIT 1` for the low id, `WHERE created_at < ? ORDER BY id DESC LIMIT 1` for the high id) and then batches on the primary key.
+An export is this shape with the artifact as the side effect: one part file per N chunks (10 by default; `exports/<run>/<part>.csv.gz`, part = chunk id / N, so the key is deterministic and a re-run overwrites), streamed to a tempfile and uploaded with the chunk cursor advanced only after the upload returns; a date-bounded export on a table whose timestamp is unindexed resolves the id range once (`WHERE created_at >= ? ORDER BY id LIMIT 1` for the low id, `WHERE created_at < ? ORDER BY id DESC LIMIT 1` for the high id) and then batches on the primary key inside that range, keeping the `created_at` predicate on every batch (ids and timestamps are not strictly ordered).
 
 ### Replication-Lag Throttle
 
@@ -216,22 +216,22 @@ In review or diagnosis mode, numbered findings precede the blocks, each citing t
 
 Every block field holds the corrected value, except a field the reviewed code violates: it holds `<observed> - GAP -> <corrected>` (`none - GAP -> <corrected>` when the code has nothing there), and when the enum value that matches already carries a `GAP`, `FIX` or `BLOCKER` marker in any spelling (` - GAP`, `(GAP)`, `(FIX)`, `(BLOCKER)`, a trailing parenthetical included), that value is the observed half and ` -> <corrected>` follows it. The marker applies to every field, whether or not its enum lists a `GAP` value; a field whose value is several named or `+`-joined parts marks only the violated part.
 
-A violation that belongs to no block - process or deploy config, a schema defect, a sibling skill's concern, a bug seen in passing - is a numbered finding with no block, naming the file and, for a sibling's concern, the owning skill. A violation whose block unit the code lacks (no client class, no transaction, no channel class) gets a block for the unit the fix introduces, its name suffixed `(proposed)`. When the request's premise or a document contradicts the code or schema, the code wins: say so in a finding and proceed on what the code shows.
+A violation that belongs to no block - process or deploy config, a schema defect, a sibling skill's concern, a bug seen in passing - is a numbered finding with no block, naming the file and, for a sibling's concern, the owning skill. A violation whose block unit the code lacks (a dispatcher or child job the fix adds) gets a block for the unit the fix introduces, its name suffixed `(proposed)`, every field the corrected value with no GAP marker (the finding carries the violation). When the request's premise or a document contradicts the code or schema, the code wins: say so in a finding and proceed on what the code shows.
 
-A request to add code, or to change code the request does not ask you to judge, is build mode: every block field holds the corrected value and no GAP marker (an enum value's own marker is dropped), and a pre-existing violation the change touches is still a numbered finding. A request that names existing code to assess is review mode, and one that reports a symptom or incident in it is diagnosis mode, which follows the review-mode rules; both hold even when the request also asks for the fix.
+A request to add code, or to change code the request does not ask you to judge, is build mode: every block field holds the corrected value and no GAP marker (an enum value's own marker is dropped), and a pre-existing violation the change touches is still a numbered finding, placed and labelled as in review mode. A request that names existing code to assess is review mode, and one that reports a symptom or incident in it is diagnosis mode, which follows the review-mode rules; both hold even when the request also asks for the fix.
 
-Findings cite the shape letter (A/B/C) where one applies; in diagnosis mode they are ordered by leverage, the first fix first. `Memory mitigations`, `Throttle` and `Telemetry` list every applied value, joined with ` + `; `Idempotency` names the cursor or state column when a restart resumes from one - the other values apply only when it has neither - and lists one value per phase when the write and an external call differ. A missing re-enqueue path or a rescue that swallows the interruption is a numbered finding; no block field carries it. A schedule that can fire the path twice (one crontab installed on N hosts, cron plus a manual run) is a numbered finding owned by `rails-rake-task-patterns`, as are a rake entry point's `DRY_RUN` and `CONFIRM` gates.
+Findings cite the shape letter (A/B/C) where one applies; in diagnosis mode they are ordered by leverage within each label, the first fix first. `Memory mitigations`, `Throttle` and `Telemetry` list every applied value, joined with ` + `; `Idempotency` names the cursor or state column when a restart resumes from one - the other values apply only when it has neither - and lists one value per phase when the write and an external call differ. A missing re-enqueue path or a rescue that swallows the interruption is a numbered finding; no block field carries it. A schedule that can fire the path twice (one crontab installed on N hosts, cron plus a manual run) is a numbered finding owned by `rails-rake-task-patterns`, as are a rake entry point's `DRY_RUN` and `CONFIRM` gates.
 
 ```
 Code path: {file:method - the job, task or service the block describes}
 
-Workload: {backfill | recompute | export | migration | purge (batched delete) | fan-out dispatch (enqueues work, computes nothing)}
+Workload: {backfill | recompute | export | migration | bulk update (state change or reassignment) | purge (batched delete) | fan-out dispatch (enqueues work, computes nothing)}
 
 Volume: {unknown - count with <query> | driving rows per invocation, or jobs x rows per job; child rows touched stated separately; the aggregate stated separately when the code is scoped per tenant or date range}
 
 Engine: {stack-detect's Database, verbatim (MySQL 8.0.42 (RDS)) | unknown - read config/database.yml}
 
-Chunk size: {N} (rationale: {OLTP contention | cold table | large payload | per-row external calls | read-only scan (no transaction to bound) | id-only dispatch (no row payload)}) | unchunked - GAP
+Chunk size: {N} (rationale: {OLTP contention | cold table | large payload | per-row external calls | read-only scan (no transaction to bound) | id-only dispatch (no row payload)}) | n/a - single statement, no loop | unchunked - GAP
 
 Transaction shape: {chunked | per-statement (one bulk SQL statement per chunk) | single outer - GAP (Shape A) | one transaction around a read-only scan - GAP (pins the snapshot) | per-row - GAP (Shape B, including per-row save! auto-commits) | one unchunked transaction around the whole job - GAP | single statement, no loop - compliant | no transaction across multi-statement writes - GAP (Shape C) | none - compliant for read-only chunks}
 
@@ -241,7 +241,7 @@ Cursor store: {durable table | continuation - serialized with the job on resume 
 
 External side effects: {none | per-chunk call with completion flag | post-commit only | whole-job (non-chunked) | per-row call in a read-only loop (no transaction; read batch keeps 1,000) | per-row, no chunk at all - GAP | inside the open chunk transaction - GAP}
 
-Throttle: {none - read-only or unreplicated | none - GAP (write backfill or purge on a replicated primary) | per-chunk sleep {N} ms (shared primary, no replica) | replica-lag poll @ {threshold}s (~half the alarm threshold; 1.5 when none is documented) | queue depth cap (fan-out dispatch: pause enqueueing above N ready jobs)}
+Throttle: {none - read-only, or an unreplicated database no live traffic shares | none - GAP (write backfill or purge on a replicated primary) | per-chunk sleep {N} ms (shared primary, no replica) | replica-lag poll @ {threshold}s (~half the alarm threshold; 1.5 when none is documented) | queue depth cap (fan-out dispatch: pause enqueueing above N ready jobs)}
 
 Memory mitigations: {drop eager-load / narrow columns | jemalloc | MALLOC_ARENA_MAX | pluck cursor | WorkerKiller@N MB | periodic GC.compact | streamed artifact to tempfile/IO | jemalloc not in evidence - no Dockerfile or bin/docker-entrypoint in the read set | none (short run, bounded RSS)}
 

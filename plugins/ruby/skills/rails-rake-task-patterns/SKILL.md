@@ -1,6 +1,6 @@
 ---
 name: rails-rake-task-patterns
-description: Rails rake tasks: thin orchestrators, idempotency, chunked transactions, leader lock, fan-out, dry-run, structured logs, signal handling.
+description: "Rails rake tasks: thin orchestrators, idempotency, chunked transactions, leader lock, fan-out, dry-run, structured logs, signal handling."
 metadata:
   category: backend
   tags: [ruby, rails, rake, maintenance, backfill, ops]
@@ -85,15 +85,16 @@ Order.where("id > ?", last_id).find_in_batches(batch_size: 1_000) do |batch|
   RebuildReportRows.call(orders: batch)
   checkpoint.update!(last_id: batch.last.id)
 end
+checkpoint.update!(last_id: 0)                                        # completed: the next run rebuilds from the start
 ```
 
-Enqueued inside a transaction instead, a rollback leaves the job queued with the flag unset, and the re-run mails twice. Active Job `perform_later` / `deliver_later` is deferred to commit only when the job class sets `self.enqueue_after_transaction_commit = true` (default `false` on 8.1; the app-wide config key is ignored - read the job class); `deliver_later` follows `ActionMailer::MailDeliveryJob`, which inherits `ActiveJob::Base`, not `ApplicationJob`. Sidekiq-native `perform_async` is never deferred unless `Sidekiq.transactional_push!` is on (`rails-transaction-patterns`).
+Enqueued inside a transaction instead, a rollback leaves the job queued with the flag unset, and the re-run mails twice. Active Job `perform_later` / `deliver_later` is deferred to commit only when the job class sets `self.enqueue_after_transaction_commit = true` (default `false` on 8.1; the app-wide config key is ignored - read the job class) or, on the Sidekiq adapter, when `Sidekiq.transactional_push!` is on; `deliver_later` follows `ActionMailer::MailDeliveryJob`, which inherits `ActiveJob::Base`, not `ApplicationJob`. Sidekiq-native `perform_async` is never deferred unless `Sidekiq.transactional_push!` is on or the job class sets `sidekiq_options client_class: Sidekiq::TransactionAwareClient` (`rails-transaction-patterns`).
 
 Write the cursor after its batch commits - one transaction per batch, never one around the scan (`rails-batch-processing-patterns`). Inside an outer transaction the cursor rolls back with everything; written before its batch commits, it advances past unprocessed rows.
 
 Loops over independent rows isolate failures: rescue per row, collect errors, log the summary, raise at the end if any failed - one bad record must not abort the remaining 10K. The loop and its rescues live in the service (the task stays a thin wrapper); after a fan-out rewrite the same rule moves to the job.
 
-A per-row `update!` / `save!` loop fires every callback once per row - `after_commit` jobs, `touch:` and broadcasts turn N rows into N side effects - so a bulk repair bypasses them with `update_all` or budgets for them (`rails-batch-processing-patterns`). `update_all` skips callbacks, `touch: true` and `updated_at` - set `updated_at` in the SET list and touch parents in one batched statement when anything reads them. A file-producing task streams to a tempfile and attaches it to the owning record (`rails-active-storage-patterns` owns the service and access), moving that record's state to failed in the rescue; a write backfill on a replicated primary throttles on replica lag between batches (`rails-batch-processing-patterns`).
+A per-row `update!` / `save!` loop fires every callback once per row - `after_commit` jobs, `touch:` and broadcasts turn N rows into N side effects - so a bulk repair bypasses them with `update_all` or budgets for them (`rails-batch-processing-patterns`). `update_all` skips callbacks, `touch: true` and `updated_at` - set `updated_at` in the SET list and touch parents in one batched statement when anything reads them. A file-producing task streams to a tempfile and attaches it to the owning record (`rails-active-storage-patterns` owns the service and access), moving that record's state to failed in the rescue; a write backfill on a replicated primary throttles on replica lag between batches (`rails-batch-processing-patterns`). A purge of rows that own external objects (an S3 key, an Active Storage attachment) deletes the object first and the row after it: the row holding the key is the only pointer, so a crash between the two leaves a row the re-run still finds (deleting an absent object is a no-op), where row-first orphans the file for good. Active Storage's `purge` is row-first (attachment row, blob row, then the file), so call `record.file.blob.delete` (the file goes, the rows stay) before `record.file.purge` when no other record attaches the blob; `delete_all` skips the attachment callbacks, so attachments are purged per record (`rails-active-storage-patterns`).
 
 ### Dry Run and Production Confirmation
 
@@ -140,7 +141,7 @@ namespace :users do
                       elapsed_s: (Time.current - started_at).round(2))
   rescue => e
     Rails.logger.error(task: "users:backfill", status: "error",
-                       class: e.class.name, message: e.message)
+                       class: e.class.name, at: e.backtrace&.first)   # not e.message: a duplicate-key error quotes the row's value
     raise
   end
 end
@@ -185,6 +186,7 @@ namespace :reports do
       break if Maintenance.interrupted
     end
     abort "reports:rebuild interrupted at id #{checkpoint.last_id}; re-run to resume" if Maintenance.interrupted
+    checkpoint.update!(last_id: 0)               # completed: the next run rebuilds from the start
   end
 end
 ```
@@ -195,7 +197,7 @@ A task that sweeps Sidekiq's own sets iterates `Sidekiq::Queue`, `Sidekiq::Retry
 
 ### Leader Lock and Fan-out
 
-A rake task that mutates shared state (or fans out work) and can be triggered twice - cron (one crontab installed on N hosts fires N times a tick - install it on one), a deploy hook, or either plus a manual run - takes an advisory lock first (after the `CONFIRM` gate, before the first write); two overlapping triggers double-enqueue otherwise. A manual-only task takes the same lock when a concurrent second run is not idempotent (it enqueues jobs, or inserts or appends with no unique key - one transaction does not help, both runs read the pre-run state and both write) and it runs long enough to be re-fired by hand (over a minute); a task a minute or less, or idempotent under a second run, relies on the operator; a Gemfile without `with_advisory_lock` is a finding naming the gem. A `recurring.yml` entry schedules a job `class:`, never the task; on the Solid Queue adapter it is deduplicated per `(task_key, run_at)` across schedulers, so it fires once per tick. The lock prevents *concurrent* runs only: a second trigger after the first finished gets the free lock, so duplicate work is stopped by idempotent jobs or a per-run row (unique `(task, run_date)`). The lock is the `with_advisory_lock` gem's (see `rails-db-locking-patterns`); `timeout_seconds: 0` returns false instead of blocking - and that `false` is the only signal, so a task that ignores it reports success while doing nothing. A Kubernetes CronJob needs `concurrencyPolicy: Forbid` and `parallelism: 1` - `parallelism: N` starts N pods per run, all racing for the lock; keep the lock anyway, for manual re-fires and restarted pods.
+A rake task that mutates shared state (or fans out work) and can be triggered twice - cron (one crontab installed on N hosts fires N times a tick - install it on one; per-host work such as a local temp-file sweep is the exception: it runs on every host and takes no lock), a deploy hook, or either plus a manual run - takes an advisory lock first (after the `CONFIRM` gate, before the first write); two overlapping triggers double-enqueue otherwise. A manual-only task takes the same lock when a concurrent second run is not idempotent (it enqueues jobs, or inserts or appends with no unique key - one transaction does not help, both runs read the pre-run state and both write) and it runs long enough to be re-fired by hand (over a minute); a task a minute or less, or idempotent under a second run, relies on the operator; a Gemfile without `with_advisory_lock` is a finding naming the gem. A `recurring.yml` entry schedules a job `class:`, never the task; on the Solid Queue adapter it is deduplicated per `(task_key, run_at)` across schedulers, so it fires once per tick. The lock prevents *concurrent* runs only: a second trigger after the first finished gets the free lock, so duplicate work is stopped by idempotent jobs or a per-run row (unique `(task, run_date)`). The lock is the `with_advisory_lock` gem's (see `rails-db-locking-patterns`); `timeout_seconds: 0` returns false instead of blocking - and that `false` is the only signal, so a task that ignores it reports success while doing nothing. A Kubernetes CronJob needs `concurrencyPolicy: Forbid` and `parallelism: 1` - `parallelism: N` starts N pods per run, all racing for the lock; keep the lock anyway, for manual re-fires and restarted pods.
 
 ```ruby
 namespace :backfill do
@@ -272,9 +274,9 @@ In review or diagnosis mode, numbered findings precede the blocks, each citing t
 
 Every block field holds the corrected value, except a field the reviewed code violates: it holds `<observed> - GAP -> <corrected>` (`none - GAP -> <corrected>` when the code has nothing there), and when the enum value that matches already carries a `GAP`, `FIX` or `BLOCKER` marker in any spelling (` - GAP`, `(GAP)`, `(FIX)`, `(BLOCKER)`, a trailing parenthetical included), that value is the observed half and ` -> <corrected>` follows it. The marker applies to every field, whether or not its enum lists a `GAP` value; a field whose value is several named or `+`-joined parts marks only the violated part.
 
-A violation that belongs to no block - process or deploy config, a schema defect, a sibling skill's concern, a bug seen in passing - is a numbered finding with no block, naming the file and, for a sibling's concern, the owning skill. A violation whose block unit the code lacks (no client class, no transaction, no channel class) gets a block for the unit the fix introduces, its name suffixed `(proposed)`. When the request's premise or a document contradicts the code or schema, the code wins: say so in a finding and proceed on what the code shows.
+A violation that belongs to no block - process or deploy config, a schema defect, a sibling skill's concern, a bug seen in passing - is a numbered finding with no block, naming the file and, for a sibling's concern, the owning skill. A violation whose block unit the code lacks (no client class, no transaction, no channel class) gets a block for the unit the fix introduces, its name suffixed `(proposed)`, every field the corrected value with no GAP marker (the finding carries the violation). When the request's premise or a document contradicts the code or schema, the code wins: say so in a finding and proceed on what the code shows.
 
-A request to add code, or to change code the request does not ask you to judge, is build mode: every block field holds the corrected value and no GAP marker (an enum value's own marker is dropped), and a pre-existing violation the change touches is still a numbered finding. A request that names existing code to assess is review mode, and one that reports a symptom or incident in it is diagnosis mode, which follows the review-mode rules; both hold even when the request also asks for the fix.
+A request to add code, or to change code the request does not ask you to judge, is build mode: every block field holds the corrected value and no GAP marker (an enum value's own marker is dropped), and a pre-existing violation the change touches is still a numbered finding, placed and labelled as in review mode. A request that names existing code to assess is review mode, and one that reports a symptom or incident in it is diagnosis mode, which follows the review-mode rules; both hold even when the request also asks for the fix.
 
 A table the task needs but the schema lacks (an audit or cursor table) is a numbered finding naming the migration. A task absent from every schedule file in scope is `manual`. A runbook reviewed with its task is read as the task's contract: a step the code cannot honour (an order of operations, a verification the task never performs) is a numbered finding citing the runbook line, and a task that prints instructions and mutates nothing gets a block with `Idempotency: n/a (read-only)`.
 
@@ -289,7 +291,7 @@ Arguments: {positional args and ENV with defaults}
 
 Idempotency: {state-column | checkpoint | natural (the operation is inherently repeatable - a recompute from source, an upsert on a unique key, a delete or anti-join insert whose rows leave its scope) | per-run row (unique (task, run_date)) | delegated to idempotent jobs / a shards table (fan-out) | n/a (composite - orchestrates only) | n/a (read-only) | none - GAP}
 
-Leader lock: {advisory lock "<name>", timeout_seconds: 0 | none - chain-only child, the composite holds "<name>" | advisory lock "<name>" (manual-only, but not idempotent under a second run and over a minute) | none - manual-only trigger (a minute or less, or idempotent under a second run) | none - non-mutating | none - GAP (mutating or fan-out, on a trigger that can fire twice: cron, deploy hook, cron plus manual)}
+Leader lock: {advisory lock "<name>", timeout_seconds: 0 | none - chain-only child, the composite holds "<name>" | advisory lock "<name>" (manual-only, but not idempotent under a second run and over a minute) | none - manual-only trigger (a minute or less, or idempotent under a second run) | none - non-mutating | none - per-host work (local files; every host runs it) | none - GAP (mutating or fan-out, on a trigger that can fire twice: cron, deploy hook, cron plus manual; or manual-only, not idempotent under a second run and over a minute)}
 
 Checkpoint / signal handling: {durable cursor + interrupt flag checked per batch (a standalone task traps into `Maintenance.interrupted` too, skipped when `Maintenance.chained`) | composite: shared trap, children check Maintenance.interrupted | natural - the idempotent scope re-derives progress (a state column or `WHERE` scope narrows the re-run to unfinished rows; a cursor is needed when nothing in the row says it is done) | n/a - bounded run (< 30 min, the task's own runtime, not its jobs') | none - GAP (> 30 min)}
 
@@ -306,6 +308,5 @@ Exit behavior: {raises on failure (an unrescued exception, or the summary raise 
 
 ## Avoid
 
-- `puts` for progress - use structured `Rails.logger` fields
 - Re-implementing retry/backoff - use a background job
 - `default_scope` models inside backfills without `unscoped` - silent row skips

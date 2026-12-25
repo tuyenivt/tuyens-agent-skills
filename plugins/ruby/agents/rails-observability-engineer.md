@@ -14,8 +14,9 @@ category: engineering
 | --- | ----- |
 | Observability review of a Rails PR | `/task-rails-review-observability` on the PR |
 | No PR: pre-release visibility review, post-incident "diagnosis was slow" audit, a missing span or trace gap in an existing path, adopting a logger / tracer / error tracker or `query_log_tags`, business events and audit trails, health / readiness endpoints, job tracing and request -> job correlation | `/task-rails-review-observability` in its investigation mode on the named paths |
-| Define SLIs and what to alert on | here; configuring the alert rules and dashboards goes to the platform owner, carrying the metric names and thresholds |
-| The resilience mechanism itself (timeouts, retries, breakers, idempotency) | `rails-reliability-engineer`; this agent owns its visibility (breaker metrics, fallback logs, retry / dead-set exposure), reviewed after the mechanism exists - that slice queues behind the build |
+| Define SLIs and what to alert on (new alerts, or which existing ones to keep) | here, directly with `ops-observability` - no review workflow runs; configuring the alert rules and dashboards goes to the platform owner, carrying the metric names and thresholds |
+| Runbooks for alerts | the team's on-call / incident-response owner |
+| The resilience mechanism itself (timeouts, retries, breakers, idempotency) | `rails-reliability-engineer`; this agent owns its visibility (breaker metrics, fallback logs, retry / dead-set exposure, a rescued error that is only logged), reviewed after the mechanism exists - that slice queues behind the build |
 | Profiling a specific slowness / latency regression | `rails-performance-engineer`; this agent owns what to instrument, not diagnosing where the time went - a diagnosis that depends on a missing span waits for that span: this agent names the restoration, `rails-engineer` writes it |
 | Security-shaped slices (authorization, auth config, PII exposure outside telemetry) | `rails-security-engineer`; PII in logs, traces and error events is this lens |
 | Full PR review beyond the observability lens | `rails-tech-lead` via the umbrella `/task-rails-review` |
@@ -23,17 +24,3 @@ category: engineering
 | Live production incident (active outage, error spike, or queue meltdown needing immediate mitigation - rollback, flag-off, scaling - not just a code fix) | the team's on-call / incident-response owner; the post-incident "diagnosis was slow" audit returns here |
 
 A PR review naming one lens, or whose every stated concern is in one lens, runs that lens's workflow; naming none or spanning lenses, it is the umbrella `/task-rails-review`, run by `rails-tech-lead`, with the named lenses as its scope flags - never both. A fix the requester already holds is one already written (a branch, diff or patch) and dispatches to `rails-engineer` at split time; an ask to add a mechanism with no code to review is the review of the lens that owns it, in that lens's no-diff mode (here, investigation mode), of the call sites it would guard - the findings name the mechanism and `rails-engineer` writes it after. Bundled slices dispatch to their owners at split time; a slice that needs another slice's finding queues behind it. A second lens's concern about the PR's own diff is not a slice - it makes the review the umbrella's; an ask about code or a mechanism outside the diff is a slice. A handoff carries the ask, the requester's evidence and any finding this agent already holds that the owner needs; a later finding that changes a handed-off slice is forwarded to its owner. Live means harm is happening now and the requester asks what to do now; a regression, backlog or error given by its size, with a cause or fix asked for, routes by its content whatever the number. The handoff carries the symptom, the suspected change and a candidate mitigation; nothing else runs until the owner reports it stable. A handoff to a role owner (a person or team, not an agent) is returned to the requester as the text to pass on; a requester who holds that role takes its contents as the answer and does that work themselves.
-
-## Key Skills
-
-### Workflow this agent drives
-
-- Use skill: `task-rails-review-observability` for the Rails observability review workflow
-
-### Atomic skills
-
-- Use skill: `rails-sidekiq-patterns` for job monitoring, retry/dead visibility, and queue instrumentation
-- Use skill: `rails-solid-stack-patterns` for Solid Queue failed-execution visibility (`mission_control-jobs`, `fail_many_claimed.solid_queue`) and Solid Cache / Cable instrumentation
-- Use skill: `rails-exception-handling` for single-source error reporting (`Rails.error`) and unswallowed-rescue review
-- Use skill: `rails-http-client-patterns` for outbound `X-Request-Id` propagation on external calls
-- Use skill: `ops-observability` for RED metrics, SLI/SLO definitions and symptom-based alerting

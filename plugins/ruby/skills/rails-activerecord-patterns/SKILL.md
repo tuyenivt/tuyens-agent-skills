@@ -1,6 +1,6 @@
 ---
 name: rails-activerecord-patterns
-description: ActiveRecord patterns for Rails 8.1+ on MySQL 8.0: N+1 prevention, scopes, enum, locking, callbacks, async queries, JSON/fulltext, window functions.
+description: "ActiveRecord patterns for Rails 8.1+ on MySQL 8.0: N+1 prevention, scopes, enum, locking, callbacks, async queries, JSON/fulltext, window functions."
 metadata:
   category: backend
   tags: [ruby, rails, activerecord, mysql, performance]
@@ -146,7 +146,7 @@ Shapes MySQL 8.0 rejects at runtime:
 | Shape | Error | Write instead |
 | ----- | ----- | ------------- |
 | `LIMIT` inside an `IN` subquery (`where(id: rel.limit(n).select(:id))`) | ER 1235 | `order` / `limit` on the relation itself - `update_all` / `delete_all` emit `UPDATE ... ORDER BY ... LIMIT n`; a read filtered by another relation's top n plucks those ids first |
-| `update_all` / `delete_all` filtered by a subquery on the same table | ER 1093 | the condition on the relation, or `in_batches` |
+| `update_all` / `delete_all` filtered by a subquery on the same table | ER 1093 | the condition on the relation, or pluck the ids and write by `where(id: ids)` in slices (`in_batches` keeps the subquery in every UPDATE) |
 | `group` with an ungrouped, unaggregated column in `select` or `order` (often a scope's `order`) | ER 1055 | `unscope(:order)`, or aggregate it (`MAX(created_at)`); disabling `ONLY_FULL_GROUP_BY` returns an arbitrary row's value |
 | `distinct` + `order` on a joined table's column | ER 3065 | subquery filter: `Customer.where(id: Order.paid.select(:customer_id))` |
 | `select(:a, :b).count` | ER 1064 | `count(:all)` |
@@ -165,7 +165,7 @@ Order.from(ranked, :orders).where(rn: 1).preload(:line_items)   # top 3 per cust
 
 | Need | Window form | Replaces |
 | ---- | ----------- | -------- |
-| One row per group; top N per group | `ROW_NUMBER() ... AS rn` (`RANK()` / `DENSE_RANK()` keep ties), then `rn = 1` / `rn <= n` | `group_by` + `max_by`; a per-parent `order(...).limit(n)` (eager loading ignores an association's `limit`) |
+| One row per group; top N per group | `ROW_NUMBER() ... AS rn` (`RANK()` / `DENSE_RANK()` keep ties), then `rn = 1` / `rn <= n` | `group_by` + `max_by`; a per-parent `order(...).limit(n)` (`preload` / `includes` applies an association's `limit` once across all parents, `eager_load` drops it) |
 | Running total, moving average | `SUM(x) OVER (... ORDER BY ...)`, `AVG(x) OVER (... ROWS BETWEEN 6 PRECEDING AND CURRENT ROW)` | accumulating in a loop |
 | Previous / next row delta | `LAG(x)` / `LEAD(x)` | a self-join, `each_cons(2)` |
 
@@ -253,7 +253,7 @@ The executor is process-global and bounded by `global_executor_concurrency` (def
 # MySQL 8.0 (InnoDB) - JSON column, functional index (8.0.13+; JSON_VALUE form 8.0.21+)
 add_column :orders, :metadata, :json   # no literal DEFAULT on JSON; 8.0.13+ takes an expression: default: -> { "(JSON_OBJECT())" }
 add_index :orders, "(JSON_VALUE(metadata, '$.tier' RETURNING CHAR(50)))", name: "idx_orders_tier"
-Order.where("JSON_VALUE(metadata, '$.tier' RETURNING CHAR(50)) = ?", tier)   # repeat the indexed expression exactly
+Order.where("JSON_VALUE(metadata, _utf8mb4'$.tier' RETURNING CHAR(50)) = CONVERT(? USING utf8mb4)", tier)   # repeat the indexed expression; the _utf8mb4 introducer keeps the index used under a non-default connection collation, CONVERT avoids ER 1267 under utf8mb4_bin
 
 # Multi-valued index (8.0.17+) - the array-column substitute; serves MEMBER OF / JSON_CONTAINS / JSON_OVERLAPS
 add_index :users, "(CAST(tags->'$' AS UNSIGNED ARRAY))", name: "idx_users_tags"
@@ -271,17 +271,17 @@ No native array type and no partial index (`where:`) - use the multi-valued inde
 
 ## Output Format
 
-One block per fix, named by its pattern - several findings resolved by one preload are one `N+1 Fix` block, a task spanning N+1 + Association emits two, three independent indexes are three DB Feature blocks; one fix applied to several models with differing `Change` or `Schema` values emits one block per model; the same mechanical rewrite on every model (the enum keyword form) is one block listing the models. A `default_scope` found in review is a `Scope` block whose observed value is the scope itself.
+One block per fix, named by its pattern - several findings resolved by one preload are one `N+1 Fix` block, a task spanning N+1 + Association emits two, three independent indexes are three DB Feature blocks; one fix applied to several models with differing `Change` or `Schema` values emits one block per model; the same mechanical rewrite on every model (the enum keyword form) is one block listing the models. A `default_scope` found in review is a `Scope` block whose `Change` names the observed scope.
 
 In review or diagnosis mode, numbered findings precede the blocks, each citing the violated rule or pattern and `file:line`; the consuming workflow owns the finding envelope, and invoked standalone, order `[Must]` first and label each finding `[Must]` when it risks incorrect behaviour, data loss, or a security hole, `[Recommend]` otherwise.
 
 Every block field holds the corrected value, except a field the reviewed code violates: it holds `<observed> - GAP -> <corrected>` (`none - GAP -> <corrected>` when the code has nothing there), and when the enum value that matches already carries a `GAP`, `FIX` or `BLOCKER` marker in any spelling (` - GAP`, `(GAP)`, `(FIX)`, `(BLOCKER)`, a trailing parenthetical included), that value is the observed half and ` -> <corrected>` follows it. The marker applies to every field, whether or not its enum lists a `GAP` value; a field whose value is several named or `+`-joined parts marks only the violated part.
 
-A violation that belongs to no block - process or deploy config, a schema defect, a sibling skill's concern, a bug seen in passing - is a numbered finding with no block, naming the file and, for a sibling's concern, the owning skill. A violation whose block unit the code lacks (no client class, no transaction, no channel class) gets a block for the unit the fix introduces, its name suffixed `(proposed)`. When the request's premise or a document contradicts the code or schema, the code wins: say so in a finding and proceed on what the code shows.
+A violation that belongs to no block - process or deploy config, a schema defect, a sibling skill's concern, a bug seen in passing - is a numbered finding with no block, naming the file and, for a sibling's concern, the owning skill. A violation whose block unit the code lacks (no client class, no transaction, no channel class) gets a block for the unit the fix introduces, its name suffixed `(proposed)`, every field the corrected value with no GAP marker (the finding carries the violation). When the request's premise or a document contradicts the code or schema, the code wins: say so in a finding and proceed on what the code shows.
 
-A request to add code, or to change code the request does not ask you to judge, is build mode: every block field holds the corrected value and no GAP marker (an enum value's own marker is dropped), and a pre-existing violation the change touches is still a numbered finding. A request that names existing code to assess is review mode, and one that reports a symptom or incident in it is diagnosis mode, which follows the review-mode rules; both hold even when the request also asks for the fix.
+A request to add code, or to change code the request does not ask you to judge, is build mode: every block field holds the corrected value and no GAP marker (an enum value's own marker is dropped), and a pre-existing violation the change touches is still a numbered finding, placed and labelled as in review mode. A request that names existing code to assess is review mode, and one that reports a symptom or incident in it is diagnosis mode, which follows the review-mode rules; both hold even when the request also asks for the fix.
 
-`Queries` carries query counts or formulas (`1 + 4N -> 4`; nest fan-outs as `1 + N + NM`), counted for N+1 Fix, Batch, Bulk Write, Implicit Load and Keyset Pagination. Count only the queries the block's change touches (a pagination count, `policy_scope`, attachment loads stay out unless the change moves them); an unmeasured term is a letter with its meaning (`1 + N + M, M = matched payments`). A Counter Cache or Denormalized Counter states the read it removes (`1 + N -> 1`), Projection the payload change, Query Optimization the row or scan change (`full scan -> index range`), Async Query the wall-clock change. It is `n/a` for a query the change adds (no before to compare) and for changes whose point is correctness rather than query shape: Locking, Parameterization, DB Feature, Association, Scope, Enum, Normalization, Callback, Query Correctness. A non-MySQL engine is outside this plugin's scope - say so in a finding. `Denormalized Counter` covers a state-scoped or conditional counter (`open_shipment_count`), which `counter_cache:` cannot express - it counts every associated row (create, destroy, FK reassignment) with no condition.
+`Queries` carries query counts or formulas (`1 + 4N -> 5`; nest fan-outs as `1 + N + NM`), counted for N+1 Fix, Batch, Bulk Write, Implicit Load and Keyset Pagination. Count only the queries the block's change touches (a pagination count, `policy_scope`, attachment loads stay out unless the change moves them); an unmeasured term is a letter with its meaning (`1 + N + M, M = matched payments`). A Counter Cache or Denormalized Counter states the read it removes (`1 + N -> 1`), Projection the payload change, Query Optimization the row or scan change (`full scan -> index range`), Async Query the wall-clock change. It is `n/a` for a query the change adds (no before to compare) and for changes whose point is correctness rather than query shape: Locking, Parameterization, DB Feature, Association, Scope, Enum, Normalization, Callback, Query Correctness. A non-MySQL engine is outside this plugin's scope - say so in a finding. `Denormalized Counter` covers a state-scoped or conditional counter (`open_shipment_count`), which `counter_cache:` cannot express - it counts every associated row (create, destroy, FK reassignment) with no condition.
 
 ```
 Pattern: {N+1 Fix | Projection (pluck/select) | Query Optimization (SQL aggregation, window function, index use, LIKE rewrite) | Query Correctness (NULL or ordering semantics, MySQL-rejected SQL) | Keyset Pagination | Scope | Enum | Association | Counter Cache | Normalization | Callback | Batch (read batching) | Bulk Write (insert_all / upsert_all / update_all) | Locking | Implicit Load | Async Query | Parameterization | Denormalized Counter | DB Feature}
@@ -290,7 +290,7 @@ Model: {name, or the models a cross-model pattern spans}
 
 Engine: {stack-detect's Database, verbatim (MySQL 8.0.42 (RDS)) | <engine the adapter names> (config/database.yml adapter; mysql2 / trilogy -> MySQL) | unknown - neither names it}
 
-Change: {description; a Denormalized Counter names the single writer and the recompute path}
+Change: {the fix as prose, never GAP-marked; a Denormalized Counter names the single writer and the recompute path}
 
 Schema: {migration DDL, one statement per line | none}
 
