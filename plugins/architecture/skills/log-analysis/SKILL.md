@@ -1,6 +1,6 @@
 ---
 name: log-analysis
-description: Structured log analysis: time-window isolation, correlation tracing, frequency distribution, multi-error sequencing, healthy/unhealthy comparison.
+description: "Structured log analysis: time-window isolation, correlation tracing, frequency distribution, multi-error sequencing, healthy/unhealthy comparison."
 metadata:
   category: ops
   tags: [logs, investigation, tracing, correlation, oncall]
@@ -27,7 +27,7 @@ user-invocable: false
 
 ## Inputs
 
-Required: a known failure window OR a log/trace/issue URL. Use skill: `ops-observability-fetch` to obtain `log_window` (plus, for a time-window investigation, a second `log_window` over the Step 1 comparison window - same service, filters and length, same time of day and day of week), `trace` when a trace ID is present in the logs or input URL, `metric_series` when Step 3 needs an error-rate metric, the Step 4 saturation check needs a resource metric, or the metric-precedence rule needs the metric that may lead the logs - error rate, latency or resource (name the project's actual metric - that capability has no URL trigger; when the block's `Points:` carries only the `p50/p99/max` summary, those checks fall back to the evidence held, and the timestamped series is listed in Log Gaps), plus `deploy_event` over the 48h before onset whenever a deploy is a candidate trigger, since a log deploy marker settles only its timing and the commit comes from that block. An issue URL alone anchors only `error_event`: to get `log_window` from one, supply the service and window it names.
+Required: a known failure window OR a log/trace/issue URL. Use skill: `ops-observability-fetch` to obtain `log_window` (plus, for a time-window investigation, a second `log_window` over the Step 1 comparison window - same service, filters and length, same time of day and day of week), `trace` when a trace ID is present in the logs or input URL, `metric_series` when Step 3 needs an error-rate metric, the Step 4 saturation check needs a resource metric, or the metric-precedence rule needs the metric that may lead the logs - error rate, latency or resource (name the project's actual metric - that capability has no URL trigger; when the block's `Points:` carries only the `p50/p99/max` summary, those checks fall back to the evidence held, and the timestamped series is listed in Log Gaps), plus `deploy_event` over the 48h before onset - or back to the last time the request says the behaviour was good, when that is earlier - whenever a deploy is a candidate trigger, since a log deploy marker settles only its timing and the commit comes from that block. An issue URL alone anchors only `error_event`: to get `log_window` from one, supply the service (from the block's `Tags:` or the request) and the window (from its `First seen / Last seen` or the request).
 
 Logs pasted or attached to the request are the `log_window` already held: analyze the text directly, and load the fetch skill only for a block still needed and not held. The normalized blocks are the fetch skill's output shape; this skill consumes them but never re-emits them. A failure-window `log_window` with `Source: mcp` and no lines sets `Time Window: empty - the fetch succeeded and matched nothing` and counts as evidence of absence; a failure-window `log_window` with `Source: unavailable` and no paste sets `Time Window: unavailable - no fetch and no paste`; a comparison-window `log_window` with `Source: unavailable` and no paste sets `Comparison Window: unavailable`; every unavailable block, of any type, copies its `Paste prompt (...):` or `Needs:` line into Log Gaps; the rest of the analysis runs on whatever other evidence is held.
 
@@ -42,7 +42,7 @@ Decide the mode first. A system-wide investigation isolates a time window; a sin
 For a time-window investigation:
 
 - **Failure start**: timestamp of the first log line that would not appear in a healthy window - an explicit WARN or ERROR, or a success line whose latency has left its normal band. NOT alert fire time; alert lag is common. Where the first error line already carries a retry counter above its first attempt, the failure began earlier than the line: mark the start approximate and back it off by the attempts implied
-- **Failure end**: when logs returned to baseline (if resolved). Evidence outranks framing: where the logs show recovery after the time the requester called it ongoing, take the evidenced recovery and note the discrepancy in Key Evidence
+- **Failure end**: when logs returned to baseline (if resolved). Evidence outranks framing: where the logs show recovery and the requester calls it ongoing, take the evidenced recovery and note the discrepancy in Key Evidence
 - **Comparison window**: equivalent healthy period (same time of day, same day of week). If none was provided and none can be fetched, set `Comparison Window: unavailable`, run only the Step 5 checks marked single-window, and record the absence in Log Gaps - do not invent a baseline.
 
 Default window: 5-10 minutes either side of onset. Judge size by the block's `of {total matched}` count, not by the sample you received: a block with no total, pasted or fetched, is judged by span alone - the failure's span, not the paste's - unless it is marked `truncated at tool cap`, which counts as above 2000. Pre-onset lines inside the same paste are not a comparison window; they feed the single-window checks. Above 2000 matched lines, or a span over 20 minutes, ask for three narrow windows instead of one - first 30s of anomaly (root signal), ~30s at peak (saturation pattern), last 30s before recovery, or the most recent 30s while ongoing. Narrowing happens in the fetch, since a returned sample cannot be re-sampled. Record on the Time Window line that the analysis saw segments rather than the whole span. On a fixed paste over those limits with no transport, analyze the sample as given, mark the Time Window line `unnarrowed sample` and list the three narrow windows under Log Gaps as the fetch to run; when the count equals the total, mark it `unnarrowed full export` instead and add no fetch to Log Gaps, since every line is already held.
@@ -92,7 +92,7 @@ Compare windows on volume change, new error classes (absent in healthy), missing
 
 Two of these are single-window checks and run even with no baseline: missing expected entries (a success line the flow should emit and does not) and absolute latency (durations breaching a stated threshold). Run them and record the results in Key Evidence when `Comparison Window` is unavailable; the Healthy vs Unhealthy block is what gets omitted, not the observations.
 
-Single-request investigations compare against a successful request of the same type (a sibling trace or log sequence) instead of a time window; set `Comparison Window: sibling request {id}` and run the same four checks on the two sequences, reading "volume change" as which steps the failing sequence never reached.
+Single-request investigations compare against a successful request of the same type (a sibling trace or log sequence) instead of a time window; set `Comparison Window: sibling request {id}` and run the same four checks on the two sequences, reading "volume change" as which steps the failing sequence never reached; where no sibling is held and none can be fetched, set `Comparison Window: unavailable` and run the single-window checks, as Step 1 does.
 
 ### Step 6 - Assemble Key Evidence
 
@@ -100,7 +100,7 @@ Pull the three fixed entries from the steps that produced them: earliest anomaly
 
 ## Output
 
-Each Key Evidence entry is labeled `{confirmed | contradicted} by {logs | metric | trace | deploy | error event | dependency status | <two or more, named>}` or `requires evidence not yet held`; the Likely trigger entry carries the trigger-confidence label instead. The open-ended Key Evidence entry exists only for a Step 5 single-window observation when Comparison Window is unavailable, or a pasted or stated claim the logs contradict - one bullet per observation or claim. Healthy vs Unhealthy is omitted when Comparison Window is unavailable; the single-window observations still appear in Key Evidence. With Time Window `unavailable` and no other evidence held, Rate, Scope, Classes and Causal chain each read `n/a - no evidence held`, Trigger reads `not identified (unknown)`, Amplifier `none identified`, Earliest anomaly reads `unknown` and Confirmed scope `unknown - no evidence held`, both labelled `requires evidence not yet held`.
+The open-ended Key Evidence entry exists only for a Step 5 single-window observation when Comparison Window is unavailable, or a pasted or stated claim the logs contradict - one bullet per observation or claim. With Time Window `unavailable` and no other evidence held, Rate, Scope, Classes and Causal chain each read `n/a - no evidence held`, Trigger reads `not identified (unknown)`, Amplifier `none identified`, Earliest anomaly reads `unknown` and Confirmed scope `unknown - no evidence held`, both labelled `requires evidence not yet held`. With Time Window `empty` and no other evidence held, the same slots read `none - no lines matched` in place of `n/a - no evidence held` and of both `unknown` values, the two entries labelled `confirmed by logs`.
 
 ```
 ## Log Analysis
@@ -113,10 +113,10 @@ Comparison Window: {healthy period {start} to {end} | sibling request {id} | "un
 {Traced path, naming the last logger and, when it made one, the outbound call that never logged | "IDs present to {component/boundary}, absent beyond it - observability gap" | "No correlation IDs - observability gap" | "n/a - no logs or trace to trace"}
 
 ### Error Distribution
-- Rate: {errors/minute or error % (from metric | full count | filtered count | counted off the sample), constant / spiking / tapering / climbing | "n/a - single-request investigation" | "n/a - no evidence held"}
-- Scope: {users (or "unknown") / endpoints / services | "n/a - no evidence held"}
-- Classes: {type and count for each | "n/a - no evidence held"}
-- Causal chain: {link-by-link chain + mechanisms, each link confirmed or unproven; "Single class" only when no chain exists behind it | "n/a - no evidence held"}
+- Rate: {errors/minute or error % (from metric | full count | filtered count | counted off the sample), constant / spiking / tapering / climbing | "n/a - single-request investigation" | "n/a - no evidence held" | "none - no lines matched"}
+- Scope: {users (or "unknown") / endpoints / services | "n/a - no evidence held" | "none - no lines matched"}
+- Classes: {type and count for each | "n/a - no evidence held" | "none - no lines matched"}
+- Causal chain: {link-by-link chain + mechanisms, each link confirmed or unproven; "Single class", or "Independent classes - no causal link found", only when no chain exists behind them | "n/a - no evidence held" | "none - no lines matched"}
 - Trigger: {deploy / traffic spike / input or workload shape / cron / external dep degradation / infra or config change / pre-existing defect or missing record (no change event) / "not identified"} ({confirmed | candidate | unknown}{, timestamp}{, lag to onset}){; <second coinciding candidate> (<its confidence>)}
 - Amplifier: {a second change, emergent condition or standing gap that widened the failure without starting it (Step 4), same fields; "none identified"}
 
@@ -127,9 +127,9 @@ Comparison Window: {healthy period {start} to {end} | sibling request {id} | "un
 - Latency shift: {p50/p99 baseline -> failing, coarse durations if no percentiles, single-request durations against the sibling, or "None notable"}
 
 ### Key Evidence
-- Earliest anomaly: {timestamp + signal, log or metric | "unknown"}{; first anomalous log line <timestamp + signal>} - {{confirmed | contradicted} by <source> | requires evidence not yet held}
+- Earliest anomaly: {timestamp + signal, log or metric | "unknown" | "none - no lines matched"}{; first anomalous log line <timestamp + signal>} - {{confirmed | contradicted} by <source> | requires evidence not yet held}
 - Likely trigger: {event, with timestamp (none for a pre-existing defect or missing record, or when not identified) and {confirmed | candidate | unknown}}{; <second coinciding candidate>, with timestamp and its confidence}
-- Confirmed scope: {affected users/endpoints/services, or "unknown - {logs carry no user identifier | sample only, no filtered count or metric | no evidence held}"} - {{confirmed | contradicted} by <source> | requires evidence not yet held}
+- Confirmed scope: {affected users/endpoints/services, or "unknown - {logs carry no user identifier | sample only, no filtered count or metric | no evidence held}", or "none - no lines matched"} - {{confirmed | contradicted} by <source> | requires evidence not yet held}
 - {<single-window observation> | <requester's claim (onset, "ongoing", a count)>, <what the logs show>} - {{confirmed | contradicted} by <source> | requires evidence not yet held}
 
 ### Log Gaps

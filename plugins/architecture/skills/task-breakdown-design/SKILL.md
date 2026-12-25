@@ -1,6 +1,6 @@
 ---
 name: task-breakdown-design
-description: Break a system design (HLD/LLD) into an implementable task graph: phases, dependency order, critical path, sizing - or review one already written.
+description: "Break a system design (HLD/LLD) into an implementable task graph: phases, dependency order, critical path, sizing - or review one already written."
 agent: architecture-planner
 metadata:
   category: planning
@@ -123,7 +123,7 @@ Each task:
 - **Traces to** - the design section, heading, or component this task implements (e.g., "S3 NotificationRouter", or a free-form heading like "Approach: WebSocket gateway"). An ops-readiness task may trace to an implied need the design carries rather than states (e.g., observability or rollback for a flagged rollout) - that is not scope creep. A task tracing to nothing in the design is scope creep - move it to Scope and Risk Flags. When the design cites requirement IDs (`R<n>`, from a requirements analysis), the trace ends with the IDs the task serves (`S4 Entity Model: Shipment (R2, R5)`). An in-scope R-ID - one cited on an in-scope line of the design's functional scope, or on a change-inventory row's Why cell in a design brief, whatever a supplied analysis says - that no task traces to is listed under Design Coverage's `Requirements without a task` and raised as an Open Question.
 - **Depends on** - task name(s), `SP<n>` for a spike outcome, external (<team/system>), workstream (<same-team effort it waits on>), or none
 - **Size** - S (under 1 day) / M (1-2 days) / L (over 2 and up to 5 days) / XL (over 5 days - listed under Backlog with a Split note naming the cohorts or waves it breaks into). Size measures engineering effort; fixed elapsed time (soak windows, parallel runs) goes in the description, not the size.
-- **Complexity signals** - required for L or XL and on any task citing a deep-dive; cite which Step 4 signals justify the size. The signals check the effort estimate rather than replace it: a task carrying two or more, or any single signal touching production data or an externally consumed contract, rarely lands below L, and one that also spans cohorts, waves, or another team's schedule is XL. A deep-dive that reads the signal as low risk (backend-db-migration's Low lock risk on an additive column) releases that floor - cite it
+- **Complexity signals** - required for L or XL and on any task citing a deep-dive; cite which Step 4 signals justify the size. The signals check the effort estimate rather than replace it: a task carrying two or more, or any single signal touching production data or an externally consumed contract, rarely lands below L, and one that also spans cohorts, waves, or another team's schedule is sized on its effort across all of them - XL once that passes 5 days. A deep-dive that reads the signal as low risk (backend-db-migration's Low lock risk on an additive column) releases that floor - cite it
 - **Split** - the cohorts or waves it breaks into: always on XL, and on any task that ships one mechanism to several teams in waves (Step 6). An XL task is listed under Backlog rather than in a phase
 - **Tag** - optional, only `nice-to-have` or `risk-reduction`
 
@@ -187,7 +187,7 @@ When the verdict is `add spike`, define:
 #### <Task name>
 - **Type:** implementation | infrastructure | data | validation | ops | analysis
 - **Description:** <what to build>
-- **Traces to:** <design section / component>
+- **Traces to:** <design section / component>{ (R<n>, ...)}
 - **Depends on:** <one or more of task(s), `SP<n>`, external (<team/system>), workstream (<same-team effort>); or none>
 - **Size:** S / M / L / XL
 - **Complexity signals:** <Step-4 signals> {on L/XL and on any task citing a deep-dive; omit otherwise}
@@ -222,7 +222,7 @@ When the verdict is `add spike`, define:
 ## Assumptions and Open Questions
 
 - <assumption made due to missing design detail>
-- <design decision left open, an in-scope R-ID with no task, or a design sentence a deep-dive mitigation departs from, that would change the breakdown>
+- <each Open Question Steps 3-5 raise that would change the breakdown, e.g. a design decision left open, an in-scope R-ID with no task, or a design sentence a deep-dive mitigation departs from>
 ```
 
 Omit empty sections (Backlog, Spikes, Scope and Risk Flags, Assumptions).
@@ -290,7 +290,7 @@ When a contract/migration/flag gap drives a finding whose severity depends on it
 
 ### Step 6 - Findings and Verdict
 
-Number findings (F1, F2, ...), ordered by severity then number. Each cites a specific task, phase, or omission, carries a severity and one of **Missing** (absent), **Under-specified** (vague), or **Wrong** (incorrect on the facts, e.g., a miscomputed critical path), and recommends the smallest concrete change - do not redesign the plan. Record each root cause once; the verdict is driven by the highest severity, not the count.
+Number findings (F1, F2, ...), ordered by severity then number. Each cites a specific task, phase, or omission, carries a severity and one of **Missing** (absent), **Under-specified** (vague), or **Wrong** (incorrect on the facts or not called for, e.g., a miscomputed critical path, a task with no design trace), and recommends the smallest concrete change - do not redesign the plan. Record each root cause once; the verdict is driven by the highest severity, not the count.
 
 | Severity | Meaning |
 | --- | --- |

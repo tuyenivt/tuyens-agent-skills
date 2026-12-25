@@ -1,6 +1,6 @@
 ---
 name: architecture-review-lens
-description: Review lens for architecture artifacts: severity taxonomy, completeness audit, consistency check, assumptions audit, criteria scoring, verdict.
+description: "Review lens for architecture artifacts: severity taxonomy, completeness audit, consistency check, assumptions audit, criteria scoring, verdict."
 metadata:
   category: architecture
   tags: [architecture, review, critique, findings, verdict, severity]
@@ -20,7 +20,7 @@ user-invocable: false
 - Record each finding once, numbered F1, F2, ... in the order raised across steps (Step 2's table first, then Step 3, and so on), so later steps reference rather than restate. A factor whose claim the artifact contradicts is Present or Under-specified by its coverage, never Missing, and the contradiction is its Wrong finding. Placement - the first line that fits:
   1. A Missing or Under-specified factor's gap -> Step 2
   2. A Wrong claim that another part of the artifact contradicts -> Step 3
-  3. A finding opened by an assumption that undermines no Step 2 or Step 3 finding -> Step 4
+  3. A finding opened by an assumption whose failure matches no Step 2 or Step 3 finding -> Step 4
   4. Any other Wrong claim -> Step 6 when Step 6 runs and its factor names the same axis as a Step 6 criterion or Step 5 has collapsed; otherwise Step 5
   5. Any other finding on an overlapping factor -> Step 6, or Step 5 when Step 6 is skipped
   6. Everything else -> the earliest step that captures it
@@ -51,7 +51,7 @@ State in one sentence each: the problem (per the artifact), stated scope and non
 
 The workflow provides the factor list; standalone, use the Step 6 criteria as the factor list, all required (the Step 5/6 overlap rule then applies). Table columns, in order: Factor, Required (only when a workflow marks required factors - never standalone), Mark, Evidence or gap, `F{n}`, Severity, Recommendation. For each factor mark **Present** (explicit, specific), **Under-specified** (the artifact addresses part of the factor, or addresses it without the specifics a decision needs), or **Missing** (the artifact does not address it at all). Partial coverage is Under-specified, not Missing; name the covered part and the remaining gap; the gap is the finding's statement, and its severity floor is judged against it. A factor irrelevant to the artifact is N/A with a one-line reason, not Missing. A Present or Under-specified factor whose Wrong finding sits in another step appends ` - see F{n}` to its mark (`Present - see F{n}`).
 
-Where a factor is also scored in Step 6, the two vocabularies must agree: Missing scores Not addressed, Under-specified scores Weak, N/A scores N/A, and a Present factor scores Adequate or Strong, or Weak when it carries a Wrong finding of Major or above.
+Where a factor is also scored in Step 6, the two vocabularies must agree: Missing scores Not addressed, Under-specified scores Weak, N/A scores N/A, and a Present factor scores Adequate or Strong, or Weak when it carries or cites a finding of Major or above.
 
 Presence is settled here and quality in Step 5, so a Missing or Under-specified factor's gap is recorded once, here, at the severity floors below; Step 5 then evaluates what is Present, plus any Wrong claim in the covered part of an Under-specified factor.
 
@@ -68,17 +68,17 @@ Typical: a claim (async, stateless, strongly consistent, easy to reverse, backwa
 
 ### 4. Assumptions Audit
 
-Surface load-bearing assumptions: **Stated** (explicit; verify still plausible) and **Implicit** (the artifact only works if X, but the author did not say so). One table row per assumption: `A{n}` | Stated or Implicit | the assumption | what fails if wrong | severity if wrong (Blocker, Major, Minor or Nit) | the finding it cites or opens, or `-`.
+Surface load-bearing assumptions: **Stated** (explicit; verify still plausible) and **Implicit** (the artifact only works if X, but the author did not say so). Table columns, in order: `A{n}`, Type (Stated or Implicit), Assumption, Fails if wrong, Severity if wrong (Blocker, Major, Minor or Nit), Finding (the `F{n}` it cites or opens, or `-`); one row per assumption.
 
-Artifact assumptions live here; reviewer assumptions stay in Review Context (Rules). Because this step runs after Steps 2 and 3, an assumption that undermines a finding already written cites that finding's number and adds nothing further, except that the cited finding's severity rises to the assumption's severity-if-wrong when that is higher. One that undermines no existing finding and is itself Major or Blocker if wrong opens a finding here, in the Step 5 format with the assumption's own `A{n}` in place of a factor name.
+Artifact assumptions live here; reviewer assumptions stay in Review Context (Rules). Because this step runs after Steps 2 and 3, an assumption whose failure is the same gap or error as a finding already written cites that finding's number and adds nothing further, except that the cited finding's severity rises to the assumption's severity-if-wrong when that is higher. One whose failure matches no existing finding and is itself Major or Blocker if wrong opens a finding here, in the Step 5 format with the assumption's own `A{n}` in place of a factor name.
 
 Audit categories to consider: traffic volume and growth; dependency availability/SLOs; data volume and access patterns; team capacity/skills/timeline; existing infrastructure; regulatory scope.
 
 ### 5. Per-Factor Findings
 
-For each factor marked Present, evaluate quality - the factor exists, but is it right? - and check the covered part of each Under-specified factor for a Wrong claim. Zero or more findings per factor. The workflow names the atomic skills to compose for deeper checks (e.g., `architecture-guardrail` for boundary rigor, `ops-backward-compatibility` for contract evolution). If a supplied factor names the same axis as a Step 6 criterion (Reversibility = Reversibility; partial overlap does not count), evaluate it once - in Step 6, or here when Step 6 is skipped - and reference it from the other. Standalone (factor list = the Step 6 criteria), this collapses Step 5: attach findings in this section's format under each scored criterion in Step 6 and leave Step 5 as the one line `Collapsed into Step 6 - findings sit under each criterion`.
+For each factor marked Present, evaluate quality - the factor exists, but is it right? - and check the covered part of each Under-specified factor for a Wrong claim. Zero or more findings per factor. The workflow names the atomic skills to compose for deeper checks (e.g., `architecture-guardrail` for boundary rigor, `ops-backward-compatibility` for contract evolution). If a supplied factor names the same axis as a Step 6 criterion (Reversibility = Reversibility; partial overlap does not count), evaluate it once - in Step 6, or here when Step 6 is skipped - and reference it from the other. Standalone (factor list = the Step 6 criteria), this collapses Step 5: attach findings in this section's format under each scored criterion in Step 6 and leave Step 5 as the one line `Collapsed into Step 6 - findings sit under or are cited from each criterion`.
 
-Raise a finding when it would change what the author does; stop when the remaining observations would not. A Present factor with no defect gets one line - `{Factor} - no findings` - and no manufactured Nit; an Under-specified factor with no Wrong claim gets no line.
+Raise a finding when it would change what the author does; stop when the remaining observations would not. A Present factor with no defect gets one line - `{Factor} - no findings` - and no manufactured Nit; a Present factor whose only findings sit in another step gets `{Factor} - see F{n}`; an Under-specified factor with no Wrong claim gets no line.
 
 Format (repeat per finding):
 

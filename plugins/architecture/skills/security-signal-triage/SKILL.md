@@ -1,6 +1,6 @@
 ---
 name: security-signal-triage
-description: Investigate a security signal or attack indicator: confirm it, map affected resources, success vs attempt, containment ladder by owner.
+description: "Investigate a security signal or attack indicator: confirm it, map affected resources, success vs attempt, containment ladder by owner."
 metadata:
   category: ops
   tags: [security, signal, attack, oncall, datadog, containment]
@@ -83,11 +83,11 @@ Ordered by blast radius on legitimate users; take the lowest rung that stops the
 | ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
 | 1    | Rate limit the actor, or the endpoint when the actor is unknown                                                                                                                                                                           | edge or platform                     | attempts still arriving on any verdict above noise, `Insufficient evidence` included                                                |
 | 2    | Block the source: IP/CIDR or authenticated user in the AAP Denylist, user agent via an In-App WAF custom rule, ASN or token fingerprint at the edge; or switch the service's AAP policy from monitoring to blocking | SRE or platform                      | confirmed and the actor not yet blocked                                                                                                 |
-| 3    | Revoke tokens and sessions for the touched accounts and force their credential reset, through the session store and token library the code path shows                                         | application                          | an auth success for the actor                                                                                                           |
+| 3    | Revoke tokens and sessions for the accounts the actor authenticated to and force their credential reset, through the session store and token library the code path shows                                         | application                          | an auth success for the actor                                                                                                           |
 | 4    | Rotate the secrets the actor could have read                                                                                                                                                   | application, plus the secret's owner | a config, key, or credential among the exposed data                                                                                     |
-| 5    | Disable the targeted route or feature, or the touched accounts                                                                                                                                 | application or product               | a hole usable by any caller who can reach the route, authenticated users included, or abuse rungs 1-3 did not stop; the fix itself is the owning engineer's |
+| 5    | Disable the targeted route or feature, or the accounts the actor authenticated to                                                                                                                                 | application or product               | a hole usable by any caller who can reach the route, authenticated users included, or abuse rungs 1-3 did not stop; the fix itself is the owning engineer's |
 
-On `Attempted - blocked` and scanner noise no rung above 1 is emitted, and Containment records what already stops the attempt: `existing block holds` when the Blocking row anchors `no` and at least one request was marked blocked, otherwise `no effect - <why>` (a rejection or safe handling), ` - nothing further` appended when the record is the only Containment item. Rung 1 sits beside that record on `Attempted - blocked` while attempts still arrive; noise adds the tuning item (leaving any block in place) with its owner. `Insufficient evidence` with nothing arriving records `nothing further - <what would settle it>`.
+On `Attempted - blocked` and scanner noise no rung above 1 is emitted, and Containment records what already stops the attempt: `existing block holds` when the Blocking row anchors `no` and at least one request was marked blocked, otherwise `no effect - <why>` (a rejection or safe handling), ` - nothing further` appended when the record is the only Containment item. Rung 1 sits beside that record on `Attempted - blocked` while attempts still arrive; noise adds the tuning item (leaving any block in place) with its owner. `Insufficient evidence` with nothing arriving records `nothing further - <what would settle it>`. `Confirmed - contained` with no rung's When holding records `existing block holds - nothing further`.
 
 ### Step 5 - Escalation
 
@@ -104,7 +104,7 @@ Access succeeded: {yes | no | unknown} - {the effect row that decides it, or wha
 
 Source actor: {ip(s), user, or token; ASN or geography when given | unknown}
 
-Affected resources: {endpoints, accounts, and data classes reached or targeted | none reached - no effect shown}{; hole: <route>, fix with <owner>}
+Affected resources: {endpoints, accounts, and data classes reached | none reached - no effect shown; targeted: <endpoints, accounts> | reach unknown; targeted: <endpoints, accounts>}{; hole: <route>, fix with <owner>}
 
 Time window: {first to last event{, continuing} | unknown - <what would establish it>}
 

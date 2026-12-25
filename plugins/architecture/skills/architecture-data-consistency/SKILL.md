@@ -77,7 +77,7 @@ Step ordering:
 
 - Place compensatable steps first; non-compensatable steps (email, push notification) last
 - Within the compensatable prefix, place the most failure-prone step earliest to minimize compensation scope
-- Identify the **pivot transaction** - the go/no-go point, the first step that is neither compensatable nor safely retriable. Fail before it and the saga unwinds; commit it and the saga must run forward to completion, so every step after it has to be retriable until it succeeds - a later non-compensatable step is simply post-pivot.
+- Identify the **pivot transaction** - the go/no-go point, the first step that is neither compensatable nor safely retriable. A saga with no such step turns at its last compensatable step: that step keeps its compensating action and every later step is post-pivot. Fail before it and the saga unwinds; commit it and the saga must run forward to completion, so every step after it has to be retriable until it succeeds - a later non-compensatable step is simply post-pivot.
 - Example: reserve inventory (compensatable; stock-outs are the common failure, so it goes first) -> charge payment (compensatable by refund) -> issue invoice (pivot: a tax record cannot be withdrawn, and re-issuing would duplicate it) -> send confirmation (retriable)
 
 External API steps:
@@ -98,17 +98,17 @@ For each eventually consistent boundary, name the tolerated anomaly and bound th
 | Monotonic-read break | Consecutive reads land on replicas at different lag           | Staleness is invisible at this surface (no ordering cue shown) |
 | Read skew            | A concurrent commit lands between two reads of one operation  | The two values are never compared or totalled          |
 
-Concurrent writers are a separate problem from these read anomalies: a lost update is a write conflict, resolved by the mechanism below rather than tolerated as a window. This holds inside one service too: two handlers writing the same row (a cancel endpoint and a settlement webhook) sit on the single-DB row of the matrix and still name a mechanism - a row lock or a status precondition.
+Concurrent writers are a separate problem from these read anomalies: a lost update is a write conflict, resolved by the mechanism below rather than tolerated as a window. This holds inside one service too: two handlers writing the same row (a cancel endpoint and a settlement webhook) sit on the single-DB row of the matrix and still name a mechanism - a row lock, a version check or a status precondition; their Boundaries Assessed row names both writers and the entity (`cancel endpoint + settlement webhook -> Order`), Model Strong, Pattern `database transaction`, staleness and anomaly `N/A`.
 
 Conflict resolution options: last-write-wins is cheapest and accepts silent loss - document what is lost; a CRDT merge converges deterministically without routing, but constrains the data type to one with a commutative, associative, idempotent merge, and still discards a concurrent value where the type is a last-writer-wins register; single writer per entity (by home region or ownership key) avoids conflicts entirely at the cost of routing every write to its owner. Name the chosen mechanism on every boundary that admits concurrent writers.
 
 ### Schema Evolution
 
-- Additive only during rolling deploys (new columns nullable, new fields optional)
+- Additive only during rolling deploys (new columns nullable or with a default, new fields optional)
 - Rename = add new + dual-write and backfill + migrate readers + stop writing the old field (relax its NOT NULL or give it a default first, then ignore it in the ORM, whose inserts otherwise include every mapped column) + remove old - five phases, each a separate deploy verified before the next. Migrating readers is the phase that makes the rename safe under version skew; it is not optional
 - Never remove a column or field active code reads: a removal is the rename's last three phases - migrate readers off, stop writing (constraint relaxed first), remove - numbered 1-3
 - Event consumers tolerate unknown fields; producers never reuse field IDs
-- Rolling deploys create version skew across deployables: treat old-version code <-> new schema (and event producer -> consumer across a durable broker or outbox, even within one deployable, since an old replica's events reach a new one mid-rollout) as boundaries in the assessment; only an in-process producer and consumer that never persist the event roll together and have no skew. Their Pattern is `additive, backward compatible` (the nullable-column or optional-field case above), `dual-field contract versioning` (a rename: both fields live until readers migrate), `phased removal` (readers migrated off before the field goes), or the defect `rename in one deploy` / `removal while read`
+- Rolling deploys create version skew across deployables: treat old-version code <-> new schema (and event producer -> consumer across a durable broker or outbox, even within one deployable, since an old replica's events reach a new one mid-rollout) as boundaries in the assessment; only an in-process producer and consumer that never persist the event roll together and have no skew. Their Pattern is `additive, backward compatible` (the nullable-column, defaulted-column or optional-field case above), `dual-field contract versioning` (a rename: both fields live until readers migrate), `phased removal` (readers migrated off before the field goes), or the defect `rename in one deploy` / `removal while read` / `incompatible addition` (a NOT NULL column with no default, a required field, a reused field ID, an enum value old readers reject)
 
 ## Output Format
 
@@ -125,7 +125,7 @@ Assessing: {current state as built | proposed design}
 
 | Boundary | Model | Pattern | Staleness Tolerance | Tolerated Anomaly | Concurrent-Writer Resolution | Recovery Mechanism |
 | -------- | ----- | ------- | ------------------- | ----------------- | ---------------------------- | ------------------ |
-| {e.g. Order -> Payment} | {Strong / Eventual / Version-skew}{ (derived)} | {database transaction / shared transaction / outbox + events / saga, orchestrated or choreographed / CQRS + async sync / region-local strong + async replication / additive, backward compatible / dual-field contract versioning / phased removal / unstated - see Risks; the defect, as found or as proposed: synchronous call in transaction / unguarded dual write / fire-and-forget call, no retry / non-durable in-process queue / distributed transaction / stale cache without invalidation / direct read into another boundary's tables / rename in one deploy / removal while read} | {N/A / duration / unbounded} | {N/A, also where only a write conflict applies; the anomaly name from the table above; or "loss - see Risks" where delivery is not guaranteed} | {N/A - single writer / N/A - Version-skew row / single writer by home region / single writer by ownership key / row lock or status precondition / last-write-wins, losing {what} / CRDT merge / unresolved - see Risks} | {N/A or description} |
+| {e.g. Order -> Payment} | {Strong / Eventual / Version-skew}{ (derived)} | {database transaction / shared transaction / outbox + events / saga, orchestrated or choreographed / CQRS + async sync / region-local strong + async replication / additive, backward compatible / dual-field contract versioning / phased removal / unstated - see Risks; the defect, as found or as proposed: synchronous call in transaction / unguarded dual write / fire-and-forget call, no retry / non-durable in-process queue / distributed transaction / stale cache without invalidation / direct read into another boundary's tables / rename in one deploy / removal while read / incompatible addition} | {N/A / duration / unbounded} | {N/A, also where only a write conflict applies; the anomaly name from the table above; or "loss - see Risks" where delivery is not guaranteed} | {N/A - single writer / N/A - Version-skew row / single writer by home region / single writer by ownership key / row lock, version check or status precondition / last-write-wins, losing {what} / CRDT merge / unresolved - see Risks} | {N/A or description} |
 
 **Version skew:** {assessed in the Version-skew rows above | none - no rolling deploy changes a flow row's schema or contract}
 
@@ -135,7 +135,7 @@ Assessing: {current state as built | proposed design}
 
 | Step | Forward Action | Compensation | Idempotency Key |
 | ---- | -------------- | ------------ | --------------- |
-| {1. name} | {action} | {pre-pivot: the compensating action, or "undefined - see Risks" when the design names none / pivot step: "pivot - go/no-go, no compensation defined" / post-pivot: "none - retry until success"} | {key} |
+| {1. name} | {action} | {pre-pivot, or the last compensatable step of a saga with no pivot: the compensating action, or "undefined - see Risks" when the design names none / pivot step: "pivot - go/no-go, no compensation defined" / post-pivot: "none - retry until success"} | {key} |
 
 ### Schema Evolution Plan {only when a boundary's Pattern is dual-field contract versioning, phased removal, rename in one deploy, or removal while read}
 

@@ -30,17 +30,17 @@ This procedure is the only method; there is no second scale to reconcile it agai
 
 **Raw score.** Start, then apply every modifier that fits:
 
-- Start at 50 when an observed signal links the suspect to the symptom in time or place (a deploy at onset, errors on one region) and the mechanism is plausible; start at 25 when either is speculative - resemblance to a known failure pattern, or an anecdote such as a user report, without observed linkage
+- Start at 50 when an observed signal links the suspect to the symptom in time or place (a deploy at onset, errors on one region) and the mechanism is plausible; start at 25 when either is speculative - resemblance to a known failure pattern, or an anecdote such as a user report, without observed linkage - or when the only linkage is one every candidate shares equally (one deploy behind all of them)
 - +15 for the first piece of direct evidence at the failure point that bears on this hypothesis's own claim (stack trace there, a resource metric showing saturation, or a query result showing the failed state; the shared symptom's trace or metric scores for none)
 - +10 for each further independent direct signal, at most two (+20). Independent means a different subsystem or a different kind of measurement, not one fact read twice - two cuts of one metric are one signal
 - +10 when an independent pattern matches the mechanism's prediction (e.g., regional error distribution matches a canary rollout order)
-- +10, applied once regardless of how many alternatives it rules out, when negative evidence eliminates an alternative class (the alternative would have produced errors/signals that are absent)
+- +10, applied once regardless of how many alternatives it rules out, when negative evidence eliminates an alternative class, a scored rival included (the alternative would have produced errors/signals that are absent)
 - -10, applied once, when key discriminating evidence is missing or contradictory - the cases where this hypothesis's `Evidence against` reads anything but `none - no contradicting signal`; one signal may count +10 negative evidence for the hypothesis it favours and -10 here for the rival it refutes, since each is scored independently
 - Cap at 90; a fix aimed at this hypothesis's own mechanism - not a rollback, failover or other mitigation that would also stop a rival - applied with the symptom confirmed to stop raises its cap to 95 and no higher
 
 Raw scores land between 15 and 95, in steps of 5. If a score looks wrong for the evidence, the error is in how the evidence was classified - re-check which signals are genuinely direct - not in the arithmetic; never nudge the number by feel. Where two hypotheses tie on raw score, the one with direct evidence at the reported symptom's failure point ranks higher; if they tie on that too, the order is arbitrary and the output says so on every tied header.
 
-Evidence tiers map onto the modifiers: direct evidence (stack traces, metric timelines, resource metrics or state query results at the failure point) feeds the +15/+10 direct modifiers; deploy correlation, config diffs and topology context feed only the start value and the +10 pattern match; log patterns and user reports never feed the +15/+10 direct modifiers or the +10 pattern match - on their own they support only the start-at-25 case - but the absence of an error a rival would have logged still feeds the +10 negative-evidence modifier.
+Evidence tiers map onto the modifiers: direct evidence (stack traces, metric timelines, resource metrics or state query results at the failure point; a counter carried on a log line - pool active, heap % - is that metric) feeds the +15/+10 direct modifiers; deploy correlation, config diffs and topology context feed only the start value and the +10 pattern match; log patterns and user reports never feed the +15/+10 direct modifiers or the +10 pattern match - on their own they support only the start-at-25 case - but the absence of an error a rival would have logged still feeds the +10 negative-evidence modifier.
 
 **Normalization.** Reported confidences and Remaining always sum to 100, in steps of 5.
 
@@ -53,7 +53,7 @@ Evidence tiers map onto the modifiers: direct evidence (stack traces, metric tim
 
 Remaining = probability mass not carried by a reported hypothesis: causes not yet considered, rounding slack, any scored candidate that normalization step 4 moved here, and every unscored candidate. Always present, minimum 5%. List the 2-3 missing evidence items that would enable better hypotheses, and where to get them, whenever Remaining exceeds 40% or every raw score is under 40.
 
-Consider every mechanism anyone has actually argued for, plus any the evidence points at directly; score those with a signal on their own claim. A mechanism with no such signal, or one you would have to invent facts to state, is unscored - say so in one clause under Remaining rather than scoring it.
+Consider every mechanism anyone has actually argued for, plus any the evidence points at directly; score those with a signal on their own claim. A mechanism with no such signal, or one you would have to invent facts to state, is unscored - say so in one clause under Remaining rather than scoring it. An argued mechanism that the Rules test makes a contributing factor of a reported hypothesis is not scored: it goes on that hypothesis's `Contributing factors` line, and its Remaining clause says so.
 
 ### When Evidence Is Thin
 
@@ -61,7 +61,7 @@ Applies when every RAW score is under 40 - the raw score, not the normalized con
 
 ## Output
 
-All hypotheses use the same fields. `Triggering change` may be omitted on a non-primary hypothesis when identical to the primary; its risk-level suffix is emitted only on the hypothesis whose change the caller rated. Timeline reads `n/a - no trigger identified` for a latent defect with no change event, whatever lag its mechanism would predict, and a fix is not a trigger - it belongs in Evidence for; with a trigger, `lag unknown` takes the mechanism's implied lag only when the mechanism predicts one. A rival with no change event of its own reads `Triggering change: None identified`. When a rival hypothesis is reported, Verification names the action that discriminates between them. The closing evidence-item line is emitted only when Remaining exceeds 40% or every raw score is under 40. Fields are blank-line separated: this block is reproduced verbatim into callers' documents, where consecutive bare label lines would collapse into one paragraph.
+All hypotheses use the same fields. `Triggering change` may be omitted on a non-primary hypothesis when identical to the primary; its risk-level suffix is emitted only on the hypothesis whose change the caller rated. Timeline reads `n/a - no trigger identified` for a latent defect with no change event, whatever lag its mechanism would predict, and a fix is not a trigger - it belongs in Evidence for; with a trigger, `lag unknown` takes the mechanism's implied lag only when the mechanism predicts one. A rival with no change event of its own reads `Triggering change: None identified` when the primary names one. When a rival hypothesis is reported, Verification names the action that discriminates between them. The closing evidence-item line is emitted only when Remaining exceeds 40% or every raw score is under 40. Fields are blank-line separated: this block is reproduced verbatim into callers' documents, where consecutive bare label lines would collapse into one paragraph.
 
 ```
 Primary Hypothesis ({confidence}% confidence, raw {raw}{; order arbitrary - tied with <hypothesis>[, <hypothesis>...]}):
@@ -76,7 +76,7 @@ Evidence against: {observations that weaken it | "none - no contradicting signal
 
 Contributing factors: {amplifying conditions, distinct from root cause | "none identified"}
 
-Triggering change: {PR, deploy, config, infra/platform change, data change (import, upload, backfill), traffic shift, or "None identified"}{ - risk level {Low | Medium | High | Critical}}
+Triggering change: {PR, deploy, config, infra/platform change, data change (import, upload, backfill), traffic shift, external dependency event (outage, degradation), or "None identified"}{ - risk level {Low | Medium | High | Critical}}
 
 Timeline: {trigger-to-symptom lag + {why | "reason not established"} | "lag unknown"{, mechanism implies <lag>} | "simultaneous" | "n/a - no trigger identified"}
 
@@ -88,7 +88,7 @@ Secondary Hypothesis ({confidence}% confidence, raw {raw}{; order arbitrary - ti
 
 {repeat the block, header included, as `Third Hypothesis`, `Fourth Hypothesis`, ... for every further hypothesis surviving normalization at 10% or more}
 
-Remaining ({remaining}%): causes not yet considered{, plus <candidate> (raw <score> | unscored - no signal on its own claim) - <why it was not reported>, one clause per dropped or unscored candidate}
+Remaining ({remaining}%): causes not yet considered{, plus <candidate> (raw <score> | unscored - no signal on its own claim | contributing factor of <hypothesis>) - <why it was not reported>, one clause per dropped or unscored candidate}
 
 {2-3 evidence items that would raise confidence, with where to get them}
 ```

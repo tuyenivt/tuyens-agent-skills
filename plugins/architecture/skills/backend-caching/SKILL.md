@@ -40,8 +40,8 @@ When a popular key expires, many concurrent requests miss together and stampede 
 
 **Risk rubric:** High = expensive recompute (>100ms) AND hot enough for concurrent misses (multiple requests for the same key expected within one recompute duration when it expires - judged per key, not across the cache); Medium = one of the two; Low = neither.
 
-- **Lock-based (singleflight)** - one fetcher recomputes; the others wait and reuse its result. Per-process: Go `golang.org/x/sync/singleflight`, Java a Caffeine or Guava `LoadingCache`, which admits one in-flight load per key and blocks concurrent callers on it; Python an `asyncio.Lock` per key, where each waiter re-checks the cache after acquiring the lock, or every waiter recomputes in turn. Across processes: a Redis lock taken with `SET key val NX PX <ttl>` - the expiry is required, or a crashed holder blocks the key forever - with losers polling the cache rather than recomputing. Choose when the recompute must run exactly once per expiry (expensive or rate-limited source) and no caller may be served a value past its TTL.
-- **Serve-stale-while-recomputing** - the first caller past expiry recomputes while every other caller is served the previous value. Rails `Rails.cache.fetch(key, expires_in: ..., race_condition_ttl: ...)` implements exactly this; it is not a lock and callers do get stale data. Choose when a few seconds of staleness beats a stampede.
+- **Lock-based (singleflight)** - one fetcher recomputes; the others wait and reuse its result. Per-process: Go `golang.org/x/sync/singleflight`, Java a Caffeine or Guava `LoadingCache`, which admits one in-flight load per key and blocks concurrent callers on it; Python an `asyncio.Lock` per key, where each waiter re-checks the cache after acquiring the lock, or every waiter recomputes in turn. Across processes: a Redis lock taken with `SET key val NX PX <ttl>`, `val` unique per holder - the expiry is required, or a crashed holder blocks the key forever, and must outlast the recompute, or a second holder starts; release with a compare-and-delete script, since a plain `DEL` after expiry removes the next holder's lock - with the holder re-checking the cache after acquiring and losers polling the cache rather than recomputing. Choose when the recompute should run once per expiry (expensive or rate-limited source) and no caller may be served a value past its TTL.
+- **Serve-stale-while-recomputing** - the first caller past expiry recomputes while every other caller is served the previous value. Rails `Rails.cache.fetch(key, expires_in: ..., race_condition_ttl: ...)` implements this for a read arriving within `race_condition_ttl` of expiry - later, the entry is deleted and every caller recomputes - so set it longer than the recompute; it is not a lock and callers do get stale data. Choose when a few seconds of staleness beats a stampede.
 - **Probabilistic early expiry (XFetch)** - each read may refresh early, with probability rising as expiry nears: recompute when `now - delta * beta * ln(rand()) >= expiry`, where `delta` is the measured recompute duration, `rand()` is uniform on (0,1], and `beta` defaults to 1 - above 1 refreshes earlier, below 1 later. No locking, no stale reads; an occasional duplicate recompute is possible. Choose for read-heavy hot keys where a duplicate recompute is cheap.
 
 ### Cache Key Design
@@ -50,8 +50,8 @@ When a popular key expires, many concurrent requests miss together and stampede 
 // {service}:{entity}:{id}:{version}
 "order-service:order:12345:v2"
 
-// {service}:{query}:{hash of the sorted params, never the params themselves}
-"product-service:search:9f2b41c8e0a7..."
+// {service}:{query}:{hash of the sorted params, never the params themselves}:{version}
+"product-service:search:9f2b41c8e0a7...:v1"
 ```
 
 - **Namespace by service** to prevent collisions in a shared cache cluster
@@ -81,7 +81,7 @@ const stable = (v) =>
 const hash = (o) => createHash("sha256").update(JSON.stringify(stable(o))).digest("hex");
 
 const productKey = (productId) => `catalog:product:${productId}:v1`;
-const searchKey = (queryParams) => `catalog:search:${hash(queryParams)}`;
+const searchKey = (queryParams) => `catalog:search:${hash(queryParams)}:v1`;
 ```
 
 Sorting only the top level leaves a nested filter object serializing in insertion order, and skipping arrays leaves an object inside a list unsorted - both are the Bad line again. Rebuilding an object as an array of pairs makes `{a:1}` collide with `[["a",1]]`, which is why `Object.fromEntries` keeps it an object. Hash plain data only: a `Map` or `Set` serializes as `{}` and collides with an empty object, so convert it to an array or object first.
@@ -109,7 +109,7 @@ Use the framework's cache abstraction for cache-aside: Spring Cache annotations,
 
 ## Output Format
 
-`Opportunities` covers caches to add, `Gaps` covers caches that already exist. Safeguards for a proposed cache belong inside its Opportunity entry, never in Gaps. `Missing` takes one value, so a component with several distinct gaps gets one entry per gap, listed consecutively, each repeating the component name, and ordered by severity: High = active correctness or outage risk, Medium = degradation or cost, Low = hygiene. A gap that has already caused an incident is High. A fix that replaces the cache tier (in-process to distributed) is an Opportunity for the new tier, with the old tier's defects listed as Gaps, each `Fix` pointing at that Opportunity. Every existing cache appears under Gaps - a clean one as the second row form below, one this review does not assess as the third, neither with sub-slots - so the Assessment's existing-cache count is verifiable and its gap count excludes those rows; a manager-level default (a cache config with no TTL) is reported on each cache it governs, not as a row of its own.
+`Opportunities` covers caches to add, `Gaps` covers caches that already exist. Safeguards for a proposed cache belong inside its Opportunity entry, never in Gaps. `Missing` takes one value, so a component with several distinct gaps gets one entry per gap, listed consecutively, each repeating the component name, and ordered by severity: High = active correctness or outage risk, Medium = degradation or cost, Low = hygiene. A gap that has already caused an incident is High. A fix that replaces the cache tier (in-process to distributed), or redesigns the key of a cache the Rules' hit-rate band marks misapplied, is an Opportunity for the new tier or key - any other key correction stays in its Gap's `Fix` - with the old cache's defects listed as Gaps, each `Fix` pointing at that Opportunity. Every existing cache appears under Gaps - a clean one as the second row form below, one this review does not assess as the third, neither with sub-slots - so the Assessment's existing-cache count is verifiable and its gap count excludes those rows; a manager-level default (a cache config with no TTL) is reported on each cache it governs, not as a row of its own.
 
 Emit `Assessment` always, and every other section that has content; an empty section is omitted, and the Assessment line's counts are what account for it.
 
@@ -145,7 +145,7 @@ Emit `Assessment` always, and every other section that has content; an empty sec
 
 ### Assessment
 
-{One line, always present, naming all four counts so an omitted section is still accounted for: "{N existing caches | No existing caches}; {N gaps found | no gaps}; {N opportunities proposed | no additions recommended}{; nothing excluded | ; {N} excluded}". Where no caches exist and none are recommended, add why caching does not fit this workload.}
+{One line, always present, naming all four counts so an omitted section is still accounted for: "{N existing caches | No existing caches}; {N gaps found | no gaps}{, {N} not assessed}; {N opportunities proposed | no additions recommended}{; nothing excluded | ; {N} excluded}". Where no caches exist and none are recommended, add why caching does not fit this workload.}
 ```
 
 An uncapped in-process cache (a plain map or dict, raw ETS) is a `memory bound` Gap; `correctness-critical` under Excluded is data that cannot tolerate any cache staleness, which is distinct from data that is cached under a lock. A writer and reader that disagree on a key is `safe key design` with Risk `stale data`, High when it makes an invalidation a no-op. A distributed cache whose cap is owned by another team and unseen is not a memory-bound Gap; name the owner on its row - the clean-row suffix when it has no gap, else the `; memory cap owned by {owner}, not seen` suffix on its first Gap entry's description. A figure the source does not give (a vendor quote's validity, a recompute duration) is written with `(assumed)` where it is used; an unknown hit rate is `not measured`, never an assumed figure.

@@ -61,7 +61,7 @@ Pull only these:
 - **Metadata slots** - the doc's identifying fields: doc ID, author, status, reviewer list, linked epic or ticket, and a version history. A metadata block rendered as a heading (`## Version History`) is a metadata slot, not a skeleton section.
 - **Depth convention** - bullets or prose, roughly how much each section carries, and any length or format rule a template states.
 - **Diagram convention** - the tool (Mermaid, PlantUML, draw.io export, screenshots), which diagram types appear, or that none do.
-- **Terminology** - the house's naming conventions for systems, environments, teams, and roles ("squads", "PROD", a `-svc` suffix, capitalization style) - never a reference system's own proper noun, even when the new document is about the same platform.
+- **Terminology** - the house's naming conventions for systems, environments, teams, and roles ("squads", "PROD", a `-svc` suffix, capitalization style) - a term qualifies when a document about a different system would use it unchanged; the name of the system, component or team the reference is about never does, even when the new document is about the same platform.
 - **Tone** - first-person plural, impersonal, or passive.
 - **Omits** - content the house has no heading for, filled in Step 4 once the caller's list is known. A heading the approved designs leave empty is still a heading: an item is placed there, and the empty habit is noted under `Depth convention`, not `Omits`.
 
@@ -75,18 +75,18 @@ Items with no house section that a single reader would look for in one place go 
 
 ## Output Format
 
-Internal contract. The calling workflow applies it and never emits this block; this skill's output is this block and the mapping table, and the document itself is the caller's. Four things always reach the document: the skeleton with its metadata slots, the `Reviewer` value when an `Approver:` was supplied (in the reviewers slot, or as a metadata line at the top when the pattern has none), the `Attribution` line, and one line under each appended section or appendix heading saying why it was added - the mapping table's `Reason` is where that line is drafted. `Other keys` are reported verbatim for the caller to act on and reach the document only where the caller maps them.
+Internal contract. The calling workflow applies it and never emits this block; this skill's output is this block and the mapping table, and the document itself is the caller's. Four things always reach the document: the skeleton with its metadata slots (an `<unseen>` gap is a marker in this block, never a heading in the document), the `Reviewer` value when an `Approver:` was supplied (in the reviewers slot, or as a metadata line at the top when the pattern has none), the `Attribution` line, and one line under each appended section or appendix heading saying why it was added - the mapping table's `Reason` is where that line is drafted. `Other keys` are reported verbatim for the caller to act on and reach the document only where the caller maps them.
 
 ```
 House pattern:
   Source: {one line per reference used - "template: <path or pasted>" | "approved design: <path or pasted>{ (draft)}" | the single line "built-in"}
-  Rejected: {one line per supplied reference not used - <path or paste> followed by the artifact it looks like, or "superseded by <which>" | "none"}
+  Rejected: {one line per supplied reference not used - <path or paste> followed by the artifact it looks like, "superseded by <which>", or "could not be read" | "none"}
   Confidence: {High | Medium | Low}{ - capped on <aspects> by a partial reference}
   Section skeleton: {ordered house headings verbatim, appended ones excluded, with "<unseen>" where a fragment's numbering implies a section you cannot see | built-in (see The built-in template)}
   Metadata slots: {slot names the pattern carries, e.g. doc ID, author, status, reviewers | none}
   Reviewer: {the Approver value, whether or not the pattern has a slot for it | none supplied}
   Depth convention: {per-section note, including headings the house leaves empty and any stated length or format rule | not observable - headings only | built-in}
-  Diagram convention: {tool and types | tool only, no diagrams observed | none observed | none observed; tool from Design Docs: <tool> | built-in: <tool>, one current state and one target}
+  Diagram convention: {tool and types | tool only, no diagrams observed | types only{; tool from Design Docs: <tool>} | none observed | none observed; tool from Design Docs: <tool> | built-in: <tool>, one current state and one target}
   Terminology: {house terms | none observed}
   Tone: {first-person plural | impersonal | passive | none observed}
   Omits: {content the house pattern has no heading for | none}
@@ -103,7 +103,7 @@ Content mapping:
 | <caller's item> | <house heading, or "-" when not placed> | {placed \| appended as <name> \| appendix as <heading>} | {"-" when placed \| why otherwise} |
 ```
 
-Contract: every required-content item the caller supplied appears as a row, and `Attribution` is assembled from `Source` once Step 4 completes. Metadata slots names the slots, never their values: no value is carried out of a reference document, while `## Design Docs` key values are carried as stated - `Approver` through `Reviewer`, `Tool` through `Diagram convention` unless the references show a different tool, other keys through `Other keys`.
+Contract: every required-content item the caller supplied appears as a row, and `Attribution` is assembled from `Source` once Step 4 completes. Metadata slots names the slots, never their values.
 
 `Confidence` is decided on the best evidence available, then capped:
 

@@ -137,7 +137,7 @@ Capture:
 - **Constraints** -- technical debt, legacy systems, team capacity, timeline, budget
 - **Assumptions** -- what is assumed true but not yet validated
 
-Use skill: `nfr-specification` to elicit and structure non-functional requirements into measurable SLOs and constraints - its Performance and Availability tables fill the Non-Functional Requirements table one row per metric, and its Scalability, Security, Operability and Data field blocks contribute their stated values as rows in the same table - a field with no signal at all gets its row reading `not specified`, the atomic's own value, never an invented figure. Its Conflicts (with resolution options) go under Constraints, its Gaps under Open Questions. The NFR output feeds into Section 6 (Observability) as alert baselines and Section 7 (Performance) as capacity targets.
+Use skill: `nfr-specification` to elicit and structure non-functional requirements into measurable SLOs and constraints - its Performance and Availability tables fill the Non-Functional Requirements table one row per metric, and its Scalability, Security, Operability and Data field blocks contribute their stated values as rows in the same table - a field with no signal at all gets its row reading `not specified`, the atomic's own value, never an invented figure. Its Conflicts (with resolution options) go under Constraints, where its `see Conflicts` notes point (`see Constraints`), its Gaps under Open Questions. The NFR output feeds into Section 6 (Observability) as alert baselines and Section 7 (Performance) as capacity targets.
 
 ### 2. System Context and Boundaries
 
@@ -195,7 +195,7 @@ When the codebase is readable, Use skill: `architecture-guardrail` for the viola
 
 Each constraint must be concrete and detectable: rule, what violation looks like, consequence - at least one guardrail per module (per Module Boundaries row). "Follow clean architecture" is not a guardrail; "no module under `domain/` may import from `infrastructure/`" is. Include AI-codegen constraints when patterns must be enforced on generated code.
 
-**Verification Plan.** One row per claim a test or signal must prove: each NFR row with a target (Section 1), each Consistency Boundaries row (Section 4), each Section 11 Endpoints row and Outbound Events / Webhooks row, each Schema Evolution phase, the highest-blast-radius Failure Scenario (Section 5), and, with a requirements analysis supplied, each in-scope `R<n>` whose System impact is not `none`, proven by its Acceptance check or, where that reads `pending Q<n>`, by the outcome the requester's answer settles or, while a Defaulted Q<n> is open, the outcome its Recommended answer settles, marked assumed. Level is the cheapest test that proves the claim; a claim no pre-release test can prove names its Section 6 signal at Level `production signal`. Gate is when it must pass.
+**Verification Plan.** One row per claim a test or signal must prove: each NFR row with a target (Section 1), each Consistency Boundaries row (Section 4), each Section 11 Endpoints row and Outbound Events / Webhooks row, each Schema Evolution phase, the highest-blast-radius Failure Scenario (Section 5), and, with a requirements analysis supplied, each in-scope `R<n>` whose System impact is not `none`, proven by its Acceptance check or, where that reads `pending Q<n>`, by the outcome the requester's answer settles; a row resting on an open Defaulted Q<n> is marked assumed. Level is the cheapest test that proves the claim; a claim no pre-release test can prove names its Section 6 signal at Level `production signal`. Gate is when it must pass.
 
 ### 11. API Contracts
 
@@ -209,7 +209,7 @@ The output template (Section 11 in Output) lists the per-endpoint fields the des
 
 Run at `standard` and `deep`. Skip with a one-liner only if a current accurate diagram exists or the design is too narrow to diagram meaningfully.
 
-Default format: **Mermaid**. Use **PlantUML** only when explicitly requested - `design-reference-pattern`'s Diagram convention naming PlantUML counts (it carries the `Tool:` value unless the references show a different tool, and the built-in result's `built-in: <tool>` form counts too); a house Diagram convention that is not text-rendered (a draw.io export, screenshots) keeps the Mermaid fence and is named on the `Format` line.
+Default format: **Mermaid**. Use **PlantUML**, in a `plantuml` fence in place of the template's `mermaid` one, only when explicitly requested - `design-reference-pattern`'s Diagram convention naming PlantUML counts (it carries the `Tool:` value unless the references show a different tool, and the built-in result's `built-in: <tool>` form counts too); a house Diagram convention that is not text-rendered (a draw.io export, screenshots) keeps the Mermaid fence and is named on the `Format` line.
 
 Always: **C4 Container** (major deployable units + tech). When applicable: **C4 Context** (3+ external interactors), **Sequence** (non-obvious ordering or async/sync semantics), **Data flow** (multiple paths through the system), **Deployment** (multi-region, VPC, networking), **Entity relationship** (an Entity Model row New or Changed with a relationship).
 
@@ -219,7 +219,7 @@ Always: **C4 Container** (major deployable units + tech). When applicable: **C4 
 - One abstraction level per diagram: a Container diagram shows containers, not the internals of one. The actors and external systems at the system boundary belong on it and are not a level mix
 - One `Diagram Notes` block after the last diagram (a house pattern may separate them; diagrams relocated to the appendix get their own block there), one sub-list per diagram carrying Scope / Assumptions / Next level and, on the container diagram's entry only, the form used; assumptions go in Notes, not silently inside the diagram
 
-Use Mermaid: `C4Container` for C4, `sequenceDiagram` with `autonumber` for sequence, `flowchart LR/TD` for data flow, `erDiagram` for entity relationships, nested `subgraph` blocks for deployment topology. Mermaid's C4 support is still experimental; where the renderer does not carry it, a `flowchart` showing the same containers, actors and external systems satisfies the requirement - say which form was used in Diagram Notes.
+Use Mermaid: `C4Container` for the C4 Container diagram and `C4Context` for the C4 Context one, `sequenceDiagram` with `autonumber` for sequence, `flowchart LR/TD` for data flow, `erDiagram` for entity relationships, nested `subgraph` blocks for deployment topology. Mermaid's C4 support is still experimental; where the renderer does not carry it, a `flowchart` showing the same containers, actors and external systems satisfies the requirement - say which form was used in Diagram Notes.
 
 ## Output
 
@@ -244,7 +244,7 @@ Non-Functional Requirements:
 
 | Category | Metric | Target | Measurement | Notes |
 | -------- | ------ | ------ | ----------- | ----- |
-| Performance / Availability / Scalability / Security / Operability / Data | p99 latency, RPO, uptime SLO, ... | Measurable threshold | How it is measured | (assumed: basis) when defaulted |
+| Performance / Availability / Scalability / Security / Operability / Data | p99 latency, RPO, uptime SLO, ... | Measurable threshold | How it is measured | the atomic's note, e.g. (assumed: basis) when defaulted |
 
 Constraints:
 
@@ -322,7 +322,7 @@ Rate limiting and abuse controls:
 
 | Entity | Change | Owner | Key and Uniqueness | Relationships | States and Retention | Sensitivity |
 | ------ | ------ | ----- | ------------------ | ------------- | -------------------- | ----------- |
-| Shipment | {New \| Changed \| Existing - referenced} | Module Boundaries row | `id`; unique (`order_id`, `carrier_ref`); tenant-scoped by `store_id` | Order 1-N Shipment | pending -> shipped -> delivered; soft delete; retained 7 years | {PII \| cardholder data \| PHI \| none} |
+| Shipment | {New \| Changed \| Existing - referenced} | Module Boundaries row | `id`; unique (`order_id`, `carrier_ref`); tenant-scoped by `store_id` | Order 1-N Shipment | pending -> shipped -> delivered; soft delete; retained 7 years | {PII \| cardholder data \| PHI \| confidential business data \| none} |
 
 ### Data Flow
 
@@ -537,6 +537,12 @@ RFC 9457 problem details; example bodies for the error statuses the API actually
 {Mermaid C4Container code showing major deployable units, data stores, queues, and external systems}
 ```
 
+### Context Diagram (C4) {when 3+ external interactors}
+
+```mermaid
+{Mermaid C4Context code showing the system, its actors, and external systems}
+```
+
 ### Sequence Diagram - {Flow name} {when ordering or async/sync semantics are non-obvious}
 
 ```mermaid
@@ -557,7 +563,7 @@ RFC 9457 problem details; example bodies for the error statuses the API actually
 
 ### Diagram Notes
 
-- **{Diagram name}**{ ({C4Container | flowchart fallback})}
+- **{Diagram name}**{ ({C4Container | flowchart fallback | PlantUML})}
   - **Scope:**
   - **Assumptions:**
   - **Next level:**
@@ -619,7 +625,7 @@ Walk through the failure end-to-end:
 - [ ] Security Model block states authn, authz enforcement point, tenant isolation, secret rotation, and abuse controls
 - [ ] Section 11 produced when an API surface, event, or webhook reaches a consumer outside the boundary: auth per endpoint, RFC 9457 errors, idempotency on every non-idempotent POST or PATCH and inbound webhook, pagination on collections, multi-tenancy if applicable; outbound event/webhook contracts documented when the design delivers them
 - [ ] Section 12 produced at standard/deep, or its skip one-liner: at minimum a C4 Container diagram; every diagram element traces to a component/boundary defined in Sections 2-3, or an ER entity to the Entity Model; Diagram Notes state scope, assumptions, and next level per diagram
-- [ ] Section 1 states the problem, the NFRs the design is accountable to, and the constraints; each NFR without a stated value carries nfr-specification's `(assumed: basis)` default with its confirmation question under Open Questions, or reads `not specified` and is listed there as a gap; at `quick`, NFRs the decisions do not depend on appear only under Open Questions; with a requirements analysis supplied, in-scope lines cite R-IDs, Gated rows lead Open Questions with their Q-IDs, and Defaulted answers appear as assumptions
+- [ ] Section 1 states the problem, the NFRs the design is accountable to, and the constraints; each NFR without a stated value carries nfr-specification's `(assumed: basis)` default with its confirmation question under Open Questions, carries its `(derived: <arithmetic>)` note, or reads `not specified` and is listed there as a gap (an infeasible target under Constraints instead); at `quick`, NFRs the decisions do not depend on appear only under Open Questions; with a requirements analysis supplied, in-scope lines cite R-IDs, Gated rows lead Open Questions with their Q-IDs, and Defaulted answers appear as assumptions
 - [ ] Section 7 names the binding bottleneck and the scaling model at every depth where it runs, not only at deep
 - [ ] Heading list settled before drafting; every numbered heading appears exactly once, comes from the house skeleton, the template, or the house pattern's mapping rather than being invented, and runs in order; appended sections sit after the appendix under the mapping's names, each with its one-line reason
 - [ ] Staff-Level Summary present at every depth, each bullet specific to this design; the Direction line present on a quick direction check
