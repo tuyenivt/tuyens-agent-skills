@@ -107,9 +107,9 @@ func (e *ToolError) Error() string {
 
 | Code | Raised when | Retryable |
 |------|-------------|-----------|
-| `invalid_argument` | schema or semantic rejection; `message` names the argument and the rule | no |
+| `invalid_argument` | schema or semantic rejection; `message` names the rule, and the argument when the decoder reports it | no |
 | `insufficient_scope` | the token lacks a scope this tool needs beyond the endpoint's floor; `required_scope` names it so the client can re-consent | no |
-| `forbidden` | a role or policy denies; `details.reason` is stable | no |
+| `forbidden` | no verified identity, or a role or policy denies; `details.reason` is stable | no |
 | `not_found` | missing, or outside the caller's tenant - the same answer for both | no |
 | `conflict` | state conflict; `details.reason` is stable | when two writes raced |
 | `rate_limited`, `overloaded`, `backend_unavailable`, `timeout` | the server or its backend cannot take the call now; `retry_after_seconds` is set | yes |
@@ -162,7 +162,12 @@ func addTool[In, Out any](s *mcp.Server, t *mcp.Tool, h func(context.Context, In
         }
         var in In
         if err := json.Unmarshal(raw, &in); err != nil {
-            return toolError(&ToolError{Code: "invalid_argument", Message: "arguments do not match the input schema: " + err.Error()}), nil
+            msg := "an argument has the schema's type but not its format (a date-time is RFC 3339)"
+            var ute *json.UnmarshalTypeError
+            if errors.As(err, &ute) { // 1.0 passes the schema's "integer" and fails an int field
+                msg = ute.Field + " must be written as a plain integer (3, not 3.0 or 3e0)"
+            }
+            return toolError(&ToolError{Code: "invalid_argument", Message: msg}), nil
         }
         out, err := h(ctx, in)
         if err != nil {
@@ -170,7 +175,7 @@ func addTool[In, Out any](s *mcp.Server, t *mcp.Tool, h func(context.Context, In
         }
         b, err := json.Marshal(out)
         if err != nil {
-            return nil, err // protocol error: the server's fault, nothing for the model to fix
+            return toolError(err), nil // unmapped: internal_error, never the encoder's text
         }
         return &mcp.CallToolResult{StructuredContent: json.RawMessage(b), Content: []mcp.Content{&mcp.TextContent{Text: string(b)}}}, nil
     })
@@ -179,10 +184,10 @@ func addTool[In, Out any](s *mcp.Server, t *mcp.Tool, h func(context.Context, In
 func toolError(err error) *mcp.CallToolResult {
     var te *ToolError
     if !errors.As(err, &te) {
-        err = &ToolError{Code: "internal_error", Message: "unexpected error"} // never err.Error() of an unmapped error
+        te = &ToolError{Code: "internal_error", Message: "unexpected error"} // never err.Error() of an unmapped error
     }
     var res mcp.CallToolResult
-    res.SetError(err)
+    res.SetError(te) // te, not err: a wrapper's text stays off the wire
     return &res
 }
 ```
@@ -235,7 +240,7 @@ func RegisterOrderSearch(s *mcp.Server, orders Orders) {
     }, func(ctx context.Context, in OrderSearchInput) (OrderSearchOutput, error) {
         id := IdentityFrom(ctx)
         if id == nil {
-            return OrderSearchOutput{}, &ToolError{Code: "forbidden", Message: "no verified identity on this request"}
+            return OrderSearchOutput{}, &ToolError{Code: "forbidden", Message: "no verified identity on this request", Details: map[string]any{"reason": "no_identity"}}
         }
         rows, more, err := orders.Search(ctx, id.TenantID, in)
         if err != nil {
@@ -322,9 +327,9 @@ func Handler(cfg Config, server *mcp.Server, verify VerifyFunc) http.Handler {
 }
 ```
 
-- Order around `streamable`, outermost first: access log, `Origin` allow-list (a browser origin not on it is 403), `bearer`, `identity`, per-request deadline. These answer in HTTP before any tool runs: 401 for a missing or rejected token, 403 for a token without the floor scope when `RequireBearerTokenOptions.Scopes` sets one.
+- Order around `streamable`, outermost first: access log, `Origin` allow-list (a browser origin not on it is 403), `bearer`, `identity`. No deadline goes in this chain: go-sdk v1.8.0 detaches the handler context from the request's by default, so a `context.WithTimeout` here empties the response and leaves the tool running - the per-tool deadline in `addTool` is the one that holds. These answer in HTTP before any tool runs: 401 for a missing or rejected token, 403 for a token without the floor scope when `RequireBearerTokenOptions.Scopes` sets one.
 - `verify` rejects a token whose `aud` holds only another resource, and an ID or refresh token presented as an access token. Algorithm pinning, `iss` and `exp` follow `go-security-patterns`.
-- On go-sdk v1.8.0 a server with registered tools advertises `tools.listChanged: true` and `logging` unless `ServerOptions.Capabilities` is set. A catalog fixed at startup sets it explicitly (`&mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}}`), so the server does not promise notifications it never sends.
+- On go-sdk v1.8.0 a server with registered tools advertises `logging` unless `ServerOptions.Capabilities` is set, and `tools.listChanged: true` unless its `Tools` field is set too. A catalog fixed at startup sets it explicitly (`&mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}}`), so the server does not promise notifications it never sends.
 
 ```go
 // Bad - the caller's token forwarded: a token minted for this server now works on the backend
@@ -391,7 +396,7 @@ func TestCatalog(t *testing.T) {
         var schema map[string]any
         b, _ := json.Marshal(tl.InputSchema)
         _ = json.Unmarshal(b, &schema)
-        if ap, ok := schema["additionalProperties"]; !ok || ap == true {
+        if ap := schema["additionalProperties"]; ap != false {
             t.Errorf("%s: input schema must be closed, got %v", tl.Name, ap)
         }
         props, _ := schema["properties"].(map[string]any)
@@ -431,7 +436,7 @@ Emit these headings, in this order, for the engagement:
 |-------|------------|---------|
 ```
 
-Cell values: every cell describes the surface as registered; a defect in it is a Finding, never a cell annotation. `Tool` is the registered name; a resource or prompt is a row named `resource:<uri>` or `prompt:<name>`, its `Hints` cell `n/a` and its `Arguments` cell the prompt's argument names (`n/a` on a resource). `Access` is what the pipeline enforces (`scope orders:read`, `role support_manager + scope orders:cancel:approve`), or `none`, whatever the description claims. `Arguments` is the input struct name, then `closed` or `open`, then `+ idempotency_key` on a tool that takes one (`CancelRequestInput, closed + idempotency_key`). `Result` is the output struct name, with `paged` on a list tool. `Hints` lists the annotations as registered, in this order: `readOnly` when `ReadOnlyHint` is true, otherwise by `DestructiveHint` - `write` for false, `destructive` for true, `destructive unset` for nil; `idempotent` when set; `closedWorld`, `openWorld` or `openWorld unset` (`write, idempotent, closedWorld`; `destructive unset, openWorld unset`). A tool registered with no annotations reads `none`. `Change` is `New`, `Changed`, `Unchanged` or `Removed`; the column is omitted on a greenfield design and on a review. `Error Codes` has one row per code the `Tools` rows emit, `Retryable` reading `yes`, `no` or `when <condition>`. `Transport` rows are numbered from 1, outermost first, `Purpose` one phrase (`reject a token for another audience`). A cell the input does not supply is `unknown`; a column that does not apply to the row is `n/a`.
+Cell values: every cell describes the surface as registered; a defect in it is a Finding, never a cell annotation. `Tool` is the registered name; a resource or prompt is a row named `resource:<uri>` or `prompt:<name>`, its `Hints` and `Result` cells `n/a` and its `Arguments` cell the prompt's argument names (`n/a` on a resource). `Access` is what the pipeline enforces (`scope orders:read`, `role support_manager + scope orders:cancel:approve`), or `none`, whatever the description claims. `Arguments` is the input struct name, then `closed` or `open`, then `+ idempotency_key` on a tool that takes one (`CancelRequestInput, closed + idempotency_key`). `Result` is the output struct name, with `paged` on a list tool that pages. `Hints` lists the annotations as registered, in this order: `readOnly` when `ReadOnlyHint` is true, otherwise by `DestructiveHint` - `write` for false, `destructive` for true, `destructive unset` for nil; `idempotent` when set; `closedWorld`, `openWorld` or `openWorld unset` (`write, idempotent, closedWorld`; `destructive unset, openWorld unset`). A tool registered with no annotations reads `none`. `Change` is `New`, `Changed`, `Unchanged` or `Removed`; on a change-set the tables keep every row the input supplied, `Unchanged` included; the column is omitted on a greenfield design and on a review. `Error Codes` has one row per code the `Tools` rows emit, the shared pipeline's included - on a review as the code stands, on a change-set after the change - `Retryable` reading `yes`, `no` or `when <condition>`. `Transport` rows are numbered from 1, outermost first, `Purpose` one phrase (`reject a token for another audience`). A cell the input does not supply is `unknown`; a column that does not apply to the row is `n/a`.
 
 Every finding carries exactly one label:
 
@@ -445,13 +450,9 @@ Every finding carries exactly one label:
 - Fix: {concrete edit}
 ```
 
-Owned findings: `[Must]` when the caller can choose an identity or tenant, a token for another audience is accepted or the inbound token is forwarded, an input schema is open or carries a raw-access argument, a write can be duplicated by a retry, an error leaks internal detail, or a result is unbounded; `[Recommend]` otherwise. Cite `file:line` when the input carries line numbers, `file:<symbol>` when it does not. Order owned findings `[Must]` first, then by file in the order the input listed them, then line. On a review with no findings, `## Findings` holds the single line `None.` One root cause at several tools is one heading citing its first site in that order, with the rest named on the `Defect:` line. A defect this skill does not own is still reported: one block after every owned finding, labelled `[Must]` when it risks incorrect behaviour, data loss or a security hole and `[Recommend]` otherwise, its `Rule:` line reading `owned by <concern>` in plain words.
+Owned findings: `[Must]` when the caller can choose an identity or tenant, a token for another audience is accepted or the inbound token is forwarded, an input schema is open or carries a raw-access argument, a write can be duplicated by a retry, an error leaks internal detail, a result is unbounded, or a tool runs with no access check; `[Recommend]` otherwise - judge by consequence, not by matching the list. Cite `file:line` when the input carries line numbers, `file:<symbol>` when it does not. Order owned findings `[Must]` first, then by file in the order the input listed them, then line. A file the input did not name sorts as if the input listed it last. On a review with no findings, `## Findings` holds the single line `None.` One root cause at several tools is one heading citing its first site in that order, with the rest named on the `Defect:` line - sites share a root cause when one edit, or the same edit repeated, fixes them all. A defect this skill does not own is still reported: one block after every owned finding, labelled `[Must]` when it risks incorrect behaviour, data loss or a security hole and `[Recommend]` otherwise, its `Rule:` line reading `owned by <concern>` in plain words.
 
 ## Avoid
 
-- An identity, tenant or role argument on any tool
-- Forwarding the inbound `Authorization` header to a backend
 - A general-purpose `run_query` / `fetch_url` tool in front of a datastore or the network
-- `err.Error()` of an upstream or wrapped error as the tool `message`
-- A JSON-RPC error for something the model could fix by changing arguments or waiting
 - Protocol or SDK details written from memory when the pinned module source is on disk

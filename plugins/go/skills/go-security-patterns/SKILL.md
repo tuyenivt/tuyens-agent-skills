@@ -9,7 +9,7 @@ user-invocable: false
 
 # Go Security Patterns
 
-> Load `Use skill: stack-detect` first. This skill reads `Framework` and `Database`: the binder facts are Gin's (`binding:` tags, `ShouldBind*`) and do not apply under another framework - the DTO rule stands and validation is whatever that framework runs (Echo: `validate:` tags through `c.Validate`) - everything else does; on `Database` `unknown` the examples keep `$1`; placeholders are `$1` on PostgreSQL and `?` on MySQL/SQLite (GORM always takes `?`; sqlx passes SQL through unchanged, so write the driver's style). In a multi-module repository (`go.work`, or several `go.mod`) the module under review decides: its own `go` directive and, when stack-detect's primary stack is another module, its own `require` lines in place of the detected values. A form that needs a newer Go version than that directive is written in its older equivalent. Baseline: Go 1.25+ (`os.Root`, `crypto/rand.Read` never returns an error, `math/rand` top-level is ChaCha8), Gin v1.10+, GORM v1.25+, golang-jwt/jwt v5, stripe-go v82.1+. SQL parameterization mechanics live in `go-data-access`; error-response shape in `go-error-handling`; router/middleware wiring in `go-gin-patterns`. This skill owns only the security-specific decisions.
+> Load `Use skill: stack-detect` first. This skill reads `Framework` and `Database`: the binder facts are Gin's (`binding:` tags, `ShouldBind*`) and do not apply under another framework - the DTO rule stands and validation is whatever that framework runs (Echo: `validate:` tags through `c.Validate`) - everything else does; on `Database` `unknown` the examples keep `$1`; placeholders are `$1` on PostgreSQL and `?` on MySQL/SQLite (GORM always takes `?`; sqlx passes SQL through unchanged, so write the driver's style). In a multi-module repository (`go.work`, or several `go.mod`) the module under review decides: its own `go` directive and, when stack-detect's primary stack is another module, its own `require` lines in place of the detected values. A form that needs a newer Go version than that directive is written in its older equivalent. Baseline: Go 1.25+ (`os.Root`, `crypto/rand.Read` never returns an error, `math/rand` top-level is ChaCha8), Gin v1.10+, GORM v1.25+, golang-jwt/jwt v5.1+ (`jwt.WithExpirationRequired`), stripe-go v82.1+. SQL parameterization mechanics live in `go-data-access`; error-response shape in `go-error-handling`; router/middleware wiring in `go-gin-patterns`. This skill owns only the security-specific decisions.
 
 ## When to Use
 
@@ -36,6 +36,8 @@ user-invocable: false
 ### Default-deny router with explicit public allowlist
 
 ```go
+import "github.com/gin-gonic/gin"
+
 // Bad - auth is opt-in; new endpoint added outside `authed` is silently public
 r := gin.New()
 r.POST("/auth/login", h.Login)
@@ -59,6 +61,12 @@ authed.GET("/internal/debug", auth.RequireRole("admin"), h.Debug)
 ### JWT validation (golang-jwt/jwt/v5)
 
 ```go
+import (
+    "net/http"
+
+    "github.com/golang-jwt/jwt/v5"
+)
+
 token, err := jwt.ParseWithClaims(raw, &Claims{},
     func(t *jwt.Token) (any, error) { return []byte(cfg.JWTSecret), nil },
     jwt.WithValidMethods([]string{"HS256"}), // exact algorithm, not the HMAC family
@@ -75,11 +83,13 @@ if err != nil || !token.Valid {
 - Access tokens 5-15 min, revocable through a denylist keyed on `jti`. Refresh tokens are opaque random strings (not nested JWTs), stored **hashed** server-side, rotated on every use, and revoked by deleting or marking their row
 - For RS256/ES256: load the public key from a trusted source; cache JWKS with TTL
 - Never `slog.Info("token", token)` / `fmt.Println(token)` - logs leak the bearer
-- Transport: send JWTs via `Authorization: Bearer` (API) or `Secure; HttpOnly; SameSite=Lax` cookies (browser). Never put a JWT in a URL query string or fragment - logs, browser history, and Referer headers capture it
+- Transport: send JWTs via `Authorization: Bearer` (API) or `Secure; HttpOnly; SameSite=Lax` cookies (browser). Never put a JWT in a URL query string or fragment - logs, browser history, and Referer headers capture the query string; history and any script on the page expose the fragment
 
 ### Gin auth middleware shape
 
 ```go
+import "strings"
+
 func Required(verify func(raw string) (*Claims, error)) gin.HandlerFunc { // verify wraps the ParseWithClaims call above
     return func(c *gin.Context) {
         scheme, raw, ok := strings.Cut(c.GetHeader("Authorization"), " ")
@@ -121,6 +131,8 @@ func RequireRole(role string) gin.HandlerFunc {
 Beyond hashing the password, the login handler is the credential-stuffing target. Address all three:
 
 ```go
+import "golang.org/x/crypto/bcrypt"
+
 // Rate-limit by IP and by email (separate buckets) before doing crypto work.
 // ClientIP() is spoofable via X-Forwarded-For until engine.SetTrustedProxies is set.
 if !rl.Allow(c.ClientIP(), req.Email) { c.AbortWithStatus(http.StatusTooManyRequests); return }
@@ -140,6 +152,13 @@ Failure response is the same string and same status for "user missing" and "wron
 ### API key storage
 
 ```go
+import (
+    crand "crypto/rand"
+    "crypto/sha256"
+    "crypto/subtle"
+    "encoding/base64"
+)
+
 // Bad - lookup by plaintext key; DB compromise leaks every customer's key
 db.Where("key = ?", c.GetHeader("X-API-Key")).First(&k)
 
@@ -169,6 +188,8 @@ Store a key prefix (`sk_xxxx...`) in plaintext alongside the hash so users can i
 ### IDOR: scope at the repository, not the handler
 
 ```go
+import "context"
+
 // Bad - ownership is a per-handler afterthought: the row is loaded for anyone, the check
 // is easy to forget on the next endpoint, and the 404 arrives after the read
 order, _ := repo.FindByID(ctx, id)
@@ -191,6 +212,8 @@ func (r *orderRepo) FindByOwner(ctx context.Context, id, ownerID int64) (*Order,
 GORM scope for multi-tenant isolation:
 
 ```go
+import "gorm.io/gorm"
+
 func TenantScoped(tenantID int64) func(*gorm.DB) *gorm.DB {
     return func(db *gorm.DB) *gorm.DB { return db.Where("tenant_id = ?", tenantID) }
 }
@@ -200,6 +223,12 @@ db.Scopes(TenantScoped(claims.TenantID)).Find(&orders)
 ### Mass-assignment prevention
 
 ```go
+import (
+    "encoding/json"
+
+    "github.com/go-viper/mapstructure/v2"
+)
+
 // Bad - any decode of the request body into a domain model writes whatever the client sends,
 // including Role/IsAdmin/OwnerID
 json.Unmarshal(body, &user)
@@ -236,6 +265,8 @@ If GORM's `Updates` is called with a struct, only non-zero fields update (which 
 ### Input validation
 
 ```go
+import "github.com/google/uuid"
+
 type UpdateOrderRequest struct {
     Quantity int    `json:"quantity" binding:"required,gt=0,lte=999"`
     Status   string `json:"status"   binding:"required,oneof=pending paid shipped"`
@@ -253,6 +284,11 @@ c.ShouldBindQuery(&queryDTO)                              // query params valida
 ### SQL parameterization
 
 ```go
+import (
+    "fmt"
+    "strconv"
+)
+
 // Bad - concat / fmt.Sprintf is SQL injection
 db.Exec(fmt.Sprintf("UPDATE users SET role='%s' WHERE id=%d", role, id))
 
@@ -286,6 +322,12 @@ db.Order(col + " DESC").Find(&rows) // col came from the map, never from the req
 ### Path traversal
 
 ```go
+import (
+    "os"
+    "path/filepath"
+    "strings"
+)
+
 // Bad - filepath.Join alone does not contain ".."
 target := filepath.Join(baseDir, c.Param("filename"))
 os.Open(target)
@@ -293,14 +335,19 @@ os.Open(target)
 // Good (Go 1.24+) - os.Root makes escape impossible at the API level
 root, err := os.OpenRoot(baseDir)
 if err != nil { return err }
-f, err := root.Open(c.Param("filename")) // traversal or symlink escape -> error
+name := strings.TrimPrefix(c.Param("filename"), "/") // a *filename param keeps its leading "/", which Root rejects
+f, err := root.Open(name) // traversal or symlink escape -> error
 ```
 
-For uploads: detect type via `http.DetectContentType(headerBytes)` (not the `Content-Type` header or extension); cap size with `http.MaxBytesReader` on the request body - `router.MaxMultipartMemory` only decides heap-vs-tempfile and caps nothing; serve with `Content-Disposition: attachment` from outside the webroot.
+Below Go 1.24, `filepath.IsLocal` (1.20+) rejects absolute names and any name whose `..` climbs out of the directory, on the same trimmed name before the `Join`; a symlink inside `baseDir` still escapes it, so resolve with `filepath.EvalSymlinks` and re-check the prefix.
+
+For uploads: detect type via `http.DetectContentType(headerBytes)` (not the `Content-Type` header or extension); cap size with `http.MaxBytesReader` on the request body - `router.MaxMultipartMemory` only decides heap-vs-tempfile for file parts and never caps their size; serve with `Content-Disposition: attachment` from outside the webroot.
 
 ### Command injection
 
 ```go
+import "os/exec"
+
 // Bad - shell interprets metacharacters in user input -> RCE
 exec.Command("sh", "-c", "convert "+userFile+" out.png")
 
@@ -315,6 +362,12 @@ exec.Command("convert", "png:"+storedPath, "out.png")
 ### Webhook signature verification
 
 ```go
+import (
+    "crypto/hmac"
+    "encoding/hex"
+    "io"
+)
+
 // Read raw body BEFORE ShouldBindJSON (binding consumes the body)
 raw, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20))
 if err != nil { c.AbortWithStatus(http.StatusBadRequest); return }
@@ -326,7 +379,7 @@ mac := hmac.New(sha256.New, []byte(cfg.WebhookSecret))
 mac.Write(raw)
 got, _ := hex.DecodeString(strings.TrimPrefix(c.GetHeader("X-Hub-Signature-256"), "sha256="))
 if !hmac.Equal(mac.Sum(nil), got) {               // constant-time; compares the decoded MAC, never the header string
-    c.AbortWithStatus(http.StatusBadRequest) // 400 (Stripe's samples; GitHub documents no status); never a 2xx
+    c.AbortWithStatus(http.StatusBadRequest) // 400 (Stripe's samples); never a 2xx
     return
 }
 // Replay: reject a signed timestamp older than the provider's tolerance (Stripe: 5 min) when one exists.
@@ -351,6 +404,8 @@ err = bcrypt.CompareHashAndPassword(stored, []byte(pw)) // constant-time interna
 ```
 
 ```go
+import "golang.org/x/crypto/argon2"
+
 // argon2id (preferred for new code) - no CompareHash helper: store salt and params with the hash
 salt := make([]byte, 16)
 crand.Read(salt)
@@ -367,6 +422,12 @@ Never `sha256.Sum256(pw)` / `md5.Sum(pw)` - fast hashes are crackable; constant-
 ### Secrets and config
 
 ```go
+import (
+    "log"
+
+    "github.com/kelseyhightower/envconfig"
+)
+
 // Bad - os.Getenv scattered, no fail-fast on missing
 secret := os.Getenv("JWT_SECRET")
 if secret == "" { secret = "dev-default" } // silently insecure in prod
@@ -385,7 +446,7 @@ for name, v := range map[string]string{"JWT_SECRET": cfg.JWTSecret, "DB_URL": cf
 if len(cfg.JWTSecret) < 32 { log.Fatal("JWT_SECRET too short") }
 ```
 
-Secrets live in Vault / AWS Secrets Manager / GCP Secret Manager / Doppler; `.env` files for local dev only, gitignored. Implement `LogValue()` on secret-holding types so `slog` redacts them.
+Secrets live in Vault / AWS Secrets Manager / GCP Secret Manager / Doppler; `.env` files for local dev only, gitignored. Implement `LogValue()` on the type that is logged (`Config` itself, value receiver) so `slog` redacts it - `slog` never calls `LogValue()` on a field nested inside a logged struct.
 
 ### SSRF defence
 
@@ -396,6 +457,12 @@ When a user-controlled value flows into an outbound URL/host:
 3. Enforce the block **in the dialer**, on the resolved connection address: cloud metadata (`169.254.169.254`, `fd00:ec2::254`), loopback, RFC1918, link-local, and the unspecified address (`0.0.0.0` / `::` reach loopback on Linux)
 
 ```go
+import (
+    "net"
+    "syscall"
+    "time"
+)
+
 dialer := &net.Dialer{Control: func(network, address string, _ syscall.RawConn) error {
     host, _, _ := net.SplitHostPort(address) // address is the RESOLVED IP:port
     ip := net.ParseIP(host)
@@ -413,6 +480,11 @@ Cap the response body with `io.LimitReader(resp.Body, max)` to defeat oversized-
 ### `crypto/rand` and `InsecureSkipVerify`
 
 ```go
+import (
+    "crypto/tls"
+    mrand "math/rand"
+)
+
 // Bad - math/rand carries no security guarantee: a seeded source (rand.New(rand.NewSource(seed)))
 // is fully predictable, and nothing in the API promises otherwise even for the ChaCha8 global.
 token := strconv.Itoa(mrand.Int())
@@ -430,7 +502,7 @@ http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkip
 
 ## Output Format
 
-A **review** targets supplied code: emit `## Findings` and close with one coverage line naming what was not examined (routes, files, or layers the input did not supply), so silence is not read as a clean bill. An **audit** targets a named surface or a whole service: `## Findings`, then `## Remediation` with the table below, then `**Verdict:**` one line answering "are we ready" with the condition, then the coverage line. When invoked from an **implementation** workflow, emit the decision table, one row per decision the brief asked for plus any prerequisite the code needs first (marked `(prerequisite)`), with code for each decision that needs it under `### <Concern>` headings in row order; existing code handed with the brief that violates a Rule emits `## Findings` first; close with the coverage line naming the surfaces the brief did not supply (callers, routes, config).
+The input decides the shape - named files are a review, a service or surface with no file list an audit, whatever the request calls it. A **review** targets supplied code: emit `## Findings` and close with one coverage line naming what was not examined (routes, files, or layers the input did not supply), so silence is not read as a clean bill. An **audit** targets a named surface or a whole service: `## Findings`, then `## Remediation` with the table below, then `**Verdict:**` one line answering "are we ready" with the condition, then the coverage line. When invoked from an **implementation** workflow, emit the decision table, one row per decision the brief asked for plus any prerequisite the code needs first (marked `(prerequisite)`), with code for each decision that needs it under `### <Concern>` headings in row order; existing code handed with the brief that violates a Rule emits `## Findings` first; close with the coverage line naming the surfaces the brief did not supply (callers, routes, config).
 
 Every finding carries exactly one severity:
 
@@ -446,7 +518,7 @@ Every finding carries exactly one severity:
 - Fix: {concrete Go change with code}
 ```
 
-`Critical` = unauthenticated compromise, cross-tenant or cross-account data access, arbitrary file or command execution; `High` = authenticated privilege escalation, credential disclosure, or a security control that is present but inert; `Medium` = defense-in-depth gap or an information oracle; `Low` = hardening. Judge by what an attacker gains, not by matching the wording. `(unverified)` marks a finding whose impact depends on code the input did not supply - keep the severity the exploit would have and say what to check. `Exposure` covers debug surfaces, profiling endpoints, over-serialized responses, PII, and sensitive values in logs; a correct check at the wrong layer (handler instead of repository) is `Low`; severity is judged at exploit time - a control that makes the path unreachable today goes in `Attack scenario:`, not the label; `Availability` covers missing rate limits, uncapped bodies, and request-path panics. Order owned findings by severity, then by file in the order the input listed them, then line; with no findings, `## Findings` holds the single line `None.`; cite `file:line` when the input carries line numbers, `file:<symbol>` or `<area>` when it is a snippet or prose (say so once at the top rather than inventing numbers); a range is `file:start-end`. One root cause at several sites is one heading citing the first site, with the rest named on the `Code:` line. A `Chain:` line exists only on compounding findings - on each of them, naming the others by locator - and marks them as such (a forged token that then reaches a tenant-scoping gap); each keeps its own severity, and partial remediation of a chain buys much less than the finding count suggests. A defect this skill does not own (a detached goroutine, a transaction held open) is still reported, never dropped: one block per such defect after every owned finding, in that same order among themselves, labelled by the criteria above, with its `Attack scenario:` line reading `owned by <concern>` in plain words and any enum slot it cannot fill reading `n/a`.
+`Critical` = unauthenticated compromise, cross-tenant or cross-account data access, arbitrary file or command execution; `High` = authenticated privilege escalation, credential disclosure, or a security control that is present but inert; `Medium` = defense-in-depth gap or an information oracle; `Low` = hardening. Judge by what an attacker gains, not by matching the wording. `(unverified)` marks a finding whose impact depends on code the input did not supply - keep the severity the exploit would have and say what to check. `Exposure` covers debug surfaces, profiling endpoints, over-serialized responses, PII, and sensitive values in logs; a correct check at the wrong layer (handler instead of repository) is `Low`; severity is judged at exploit time - a control that makes the path unreachable today is named in `Attack scenario:` and does not lower the label; `Availability` covers missing rate limits, uncapped bodies, and request-path panics. Order owned findings by severity, then by file in the order the input listed them, then line; a file the input did not name sorts as if the input listed it last; with no findings, `## Findings` holds the single line `None.`; cite `file:line` when the input carries line numbers, `file:<symbol>` or `<area>` when it is a snippet or prose (say so once at the top rather than inventing numbers); a range is `file:start-end`. One root cause at several sites is one heading citing the first site, with the rest named on the `Code:` line - sites share a root cause when one edit, or the same edit repeated, fixes them all. A `Chain:` line exists only on compounding findings - on each of them, naming the others by locator - and marks them as such (a forged token that then reaches a tenant-scoping gap); each keeps its own severity, and partial remediation of a chain buys much less than the finding count suggests. A defect this skill does not own (a detached goroutine, a transaction held open) is still reported, never dropped: one block per such defect after every owned finding, in that same order among themselves, labelled by the criteria above, with its `Attack scenario:` line reading `owned by <concern>` in plain words and any enum slot it cannot fill reading `n/a`.
 
 ```
 ## Remediation
@@ -466,18 +538,11 @@ One row per finding heading, `Finding` being the heading's locator plus a short 
 ## Avoid
 
 - `BindJSON` over `ShouldBindJSON` (loses error-response control)
-- Decoding a request body into a domain model (`json.Unmarshal(body, &user)`, JSON -> map -> `mapstructure.Decode`)
 - Raw GORM model returned from handlers (`c.JSON(200, user)` leaks `PasswordHash`, `MFASecret`, audit columns)
-- `fmt.Sprintf` interpolation into SQL
-- `sh -c` / `cmd /c` / `bash -c` with any user-controlled segment
-- `math/rand` for tokens, nonces, IDs, or secrets
-- `bytes.Equal` / `==` for HMAC, signature, or hash comparison (timing attack)
-- API keys stored or looked up in plaintext
 - `InsecureSkipVerify: true` outside a test fixture
 - `gin.DebugMode` in production (prints the route table and warnings to stdout; pair with a prod log level)
 - `pprof` exposed in production without admin auth
 - `gob.NewDecoder(r).Decode` on untrusted input (not hardened against adversarial data)
 - `text/template` (not `html/template`) for HTML output
 - JWT in URL query string or session cookie without `Secure; HttpOnly; SameSite`
-- Logging `password`, `token`, `authorization`, `credit_card`, `ssn`, `api_key`
 - Login responses that differ between "user missing" and "wrong password"

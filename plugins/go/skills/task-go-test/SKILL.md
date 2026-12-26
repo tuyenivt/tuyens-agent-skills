@@ -41,7 +41,7 @@ Use skill: `stack-detect`. Accept pre-confirmed from parent. In a multi-module r
 - **Versions:** Go from the `go` directive; the HTTP framework (Gin, or the substitute named in Step 5), GORM, sqlx, testify from the `require` lines - these override any version `stack-detect` carried from an instruction file, in every header slot that renders one
 - **Data Access:** GORM | sqlx | database/sql | mixed - GORM <v> + sqlx <v>
 - **DB driver:** `lib/pq` and `jackc/pgx` are both PostgreSQL and raise *different* error types (Step 5)
-- **Messaging:** Asynq | Kafka | Asynq + Kafka | none
+- **Messaging:** Asynq | Kafka | Asynq + Kafka | <other broker> | none
 - **Mock Framework:** `gomock` (`go.uber.org/mock`) | `mockery`-generated | hand-written (`testify/mock`, or function-field fakes already in the tree) | **none present** - when none, propose function-field fakes rather than importing a framework the project has not chosen. A `vendor/` tree blocks new dependencies: propose only what is already vendored, else function-field fakes
 
 Every one of these has a slot in the header block (see Output Format).
@@ -96,7 +96,7 @@ Use skill: `go-testing-patterns` for canonical table-driven, fixtures, testconta
 
 - Real `gin.New()` engine; apply the same global middleware production mounts (recovery, request-id, error handler, auth)
 - `w := httptest.NewRecorder(); req := httptest.NewRequest(method, path, body); engine.ServeHTTP(w, req)`
-- One test per `(method, path, principal-state, outcome)` triple
+- One test per `(method, path, principal-state, outcome)` combination
 - Auth via test-issued JWT, test-only middleware injecting fixed claims, or a seeded key on an API-key service
 - Authorization: "anonymous -> 401" per protected endpoint; "wrong role -> 403" when a role gate exists (N/A otherwise, said so); "another owner's / tenant's resource -> 404 or 403, whichever the contract fixes" for per-owner resources
 - Validation: "rejects invalid payload" per DTO body
@@ -110,9 +110,9 @@ Use skill: `go-testing-patterns` for canonical table-driven, fixtures, testconta
 - A package declares one `TestMain`. **This layout wins over the atomic's tagged `TestMain`:** keep `TestMain` untagged (it also sets `gin.SetMode(gin.TestMode)`) and have it call `setupIntegration` / `teardownIntegration` hooks that are real in a `//go:build integration` file and no-ops in its `//go:build !integration` twin
 - Per-test isolation, in preference order: **transactional rollback** when the constructor accepts the transaction - GORM's `db.Begin()` returns a `*gorm.DB`, so a constructor taking `*gorm.DB` already does (`tx.Rollback()` in `t.Cleanup`); sqlx needs a constructor taking `sqlx.ExtContext` for `BeginTxx`. A **per-test database cloned from a migrated template** (the atomic's parallel-safe alternative) when the constructor takes a concrete `*sqlx.DB` / `*sql.DB`; a test that must commit follows the atomic's committed-rows recipe (top-level, non-parallel, explicit cleanup). Never edit production constructors just to inject a transaction
 - One test per non-trivial query; assert SQL semantics (filter, sort, eager-load), not just "method returns something"
-- N+1 detection: count queries with a custom GORM `logger.Interface` whose `Trace` increments a counter, or a callback via `db.Callback().Query().After("gorm:query")`; for sqlx a `database/sql` driver wrapper or `otelsql` span count. `logger.Default.LogMode(logger.Info)` prints SQL and counts nothing. Skip the check rather than fake it
+- N+1 detection: count queries with a custom GORM `logger.Interface` whose `Trace` increments a counter, or the same counter registered on both `db.Callback().Query().After("gorm:query")` and `db.Callback().Row().After("gorm:row")` (`Scan`, `Row` and `Rows` run on the Row chain); for sqlx a `database/sql` driver wrapper or `otelsql` span count. `logger.Default.LogMode(logger.Info)` prints SQL and counts nothing. Skip the check rather than fake it
 - Constraint tests: insert violating data; assert the driver's real error type - **`lib/pq` raises `*pq.Error` with `Code pq.ErrorCode`; `jackc/pgx` raises `*pgconn.PgError` with `Code string`**. Both carry `23505` for unique violation; GORM returns `gorm.ErrDuplicatedKey` only when opened with `gorm.Config{TranslateError: true}`. Check the driver and config before writing the assertion - the two drivers do not typecheck against each other
-- Container schema: run the project's migrations. When a model has drifted from them, the test still runs the migrations and the drift is a `Findings` entry, not an inlined schema. If `migrations/` does not exist, inline the DDL and name the drift risk explicitly
+- Container schema: run the project's migrations. When a model has drifted from them, the test still runs the migrations and the drift is a `Findings` entry, not an inlined schema. If `migrations/` does not exist, inline the DDL and name the drift risk explicitly - **this note wins over the atomic's never-a-copied-DDL rule** for that case only
 
 **DTO / validator:**
 
@@ -209,7 +209,7 @@ Failing boxes are listed under the Coverage Assessment's `Infrastructure` gap li
 | ------- | ----------- |
 | 2+ of the rows below asked for together | All matched, in this order, separated by `---`: Coverage Assessment -> Suite Review -> Strategy Doc -> Test Scaffolds |
 | "Write tests for X" / "scaffold" | Test Scaffolds |
-| "What tests are missing?" / "review coverage" | Coverage Assessment |
+| "What tests are missing?" / "review coverage" / "is the pyramid right?" | Coverage Assessment |
 | "Review these tests" / "review test quality" / a PR whose diff is tests only | Suite Review |
 | "Test strategy" / "test plan" | Strategy Doc |
 | Unclear | Strategy Doc |
@@ -225,7 +225,7 @@ Whatever the row, when Step 8 runs and its trigger fires (coverage under ~50% or
 
 **DB engine / driver:** PostgreSQL via lib/pq | PostgreSQL via jackc/pgx | MySQL via go-sql-driver | ... (inferred from driver)     {suffix only when no instruction file declared it}
 
-**Messaging:** Asynq | Kafka | Asynq + Kafka | none
+**Messaging:** Asynq | Kafka | Asynq + Kafka | <other broker> | none
 
 **Mock framework:** gomock | mockery | hand-written | none present - proposing <what>
 
@@ -254,6 +254,7 @@ Whatever the row, when Step 8 runs and its trigger fires (coverage under ~50% or
 - **Job:** [Asynq / Kafka handlers without tests; tasks without idempotency / retry tests; `n/a` when Messaging is none]
 - **Race-detector gaps:** [packages with goroutines / channels / mutexes without `-race`]
 - **Contract:** [OpenAPI / Pact without verification]
+- **Defective existing tests:** [each `file:line` and what is wrong with it; `none` otherwise]
 - **Infrastructure:** [Step 9 boxes that fail: no `TestMain`, no `-race` in CI, no `//go:build integration` split, no coverage command or thresholds, mocks not regenerated, suite does not build]
 
 **Findings:** [non-test defects met while reading, each `file:line`; `none` otherwise]
@@ -275,7 +276,7 @@ Whatever the row, when Step 8 runs and its trigger fires (coverage under ~50% or
 
 **Suite Review:** `## Go Test Suite Review`, the header block (its `Coverage` reading `not measured - suite review` when no other deliverable runs Step 8), then `**Scope:**` (the Step 3 scope and its test-file count), then `**Verdict:**` (`Sound` when no owned finding is `[Must]`, else `Unsound - <n> Must / <n> Recommend`, owned findings only), then `go-testing-patterns`' Review engagement as that skill defines it (its `**Engine:**` line not emitted: the header's `DB engine / driver` slot, filled at Step 2, stands in for it) - `## Findings`, which is this deliverable's Findings slot and carries production defects as its owned-by blocks, then `## Test Strategy` describing the reviewed tests as they exist - then `**Open decisions:**` and `**Residuals:**` as on the Strategy Doc. On a combined delivery its `## Findings` is still written whole, `None.` when empty.
 
-**Test Scaffolds:** `## Go Test Scaffolds`, the header block, then `**Prerequisites:**` (what the scaffolds assume - a `testutil` bootstrap, the tag split, a migrated template, a defect that stops the target being exercised at all (it does not build, it panics on setup) or an untagged `TestMain` reshaped before an in-scope target can be tested - a defect a test can observe follows Step 3's skip-and-cite rule instead; `none` when the repo has it), then a file manifest (path, layer, `funcs / cases`; a support file - a mock, `TestMain`, a build-tag twin - takes layer `support` and no count; Step 8 priority order when its trigger fired, else request order), then the scaffolds themselves, then `**Findings:**` (non-test defects met while scaffolding, each `file:line` - the skipped contract tests from Step 3, model-migration drift, an unmounted middleware; `none` otherwise), then `**Open decisions:**` (as on the Strategy Doc; `none` otherwise), then `**Residuals:**` - prioritized work the request's scope excluded, named so it is not lost. Ready-to-run files using project conventions:
+**Test Scaffolds:** `## Go Test Scaffolds`, the header block, then `**Prerequisites:**` (what the scaffolds assume - a `testutil` bootstrap, the tag split, a migrated template, a defect that stops the target being exercised at all (it does not build, it panics on setup, the project's migrations fail on a clean database) or an untagged `TestMain` reshaped before an in-scope target can be tested - a defect a test can observe follows Step 3's skip-and-cite rule instead; `none` when the repo has it), then a file manifest (path, layer, `funcs / cases`; a support file - a mock, `TestMain`, a build-tag twin - takes layer `support` and no count; Step 8 priority order when its trigger fired, else request order), then the scaffolds themselves, then `**Findings:**` (non-test defects met while scaffolding, each `file:line` - the skipped contract tests from Step 3, model-migration drift, an unmounted middleware; `none` otherwise), then `**Open decisions:**` (as on the Strategy Doc; `none` otherwise), then `**Residuals:**` - prioritized work the request's scope excluded, named so it is not lost. Ready-to-run files using project conventions:
 
 - Right test type (handler / integration / unit / job)
 - Table-driven with `t.Run(tc.name, ...)`
@@ -334,7 +335,7 @@ Mark a line N/A with its reason when the routing table did not select that deliv
 - [ ] Step 2: stack confirmed, module under test named on a `go.work` tree with no root `go.mod`; versions, data access, driver, messaging, mock and test framework recorded in the header block
 - [ ] Step 3: code under test + existing tests + setup files read directly; absent ones named; contract-vs-defect tests skipped with the defect cited; a Suite Review's scope taken as Step 3 states
 - [ ] Step 4: pyramid stated as three numbers with Job and Contract placed in their bands
-- [ ] Step 5: `go-testing-patterns` applied; every API name adapted to the detected stack (framework, driver error type, tx injection, queue client); the three stated overrides (untagged `TestMain` hooks, custom-tag validator tests, real-broker await) applied as written
+- [ ] Step 5: `go-testing-patterns` applied; every API name adapted to the detected stack (framework, driver error type, tx injection, queue client); the four stated overrides (untagged `TestMain` hooks, custom-tag validator tests, real-broker await, inline DDL when `migrations/` does not exist) applied as written
 - [ ] Step 6: boundaries defined - each layer covers what it does best, no duplicated assertions; handler cases include 401 when an auth surface exists, 403 when gated, other-owner for per-owner resources, validation
 - [ ] Step 7: factories over literals; shared via `testutil` only without an import cycle
 - [ ] Step 8: coverage number stated with its branch (N/A on a Suite Review alone); P1-P5 run when the trigger fires, bands `not determinable` named; out-of-scope bands listed as residuals

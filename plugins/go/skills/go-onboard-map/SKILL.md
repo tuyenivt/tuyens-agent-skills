@@ -9,7 +9,7 @@ user-invocable: false
 
 # Go Onboard Map (atomic)
 
-> Load `Use skill: stack-detect` first. Composed by `task-onboard` when `Language` is Go **or** stack-detect finds a `go.mod` in a service directory it scans (a fullstack monorepo with a React root puts Go in `Additional`). When Go is the primary stack, a `## Tech Stack` declaration wins over tree inference for Framework, Database, ORM and Test framework (stack-detect precedence); when the tree disagrees, report `<declared> (tree shows <inferred>)`. When Go sits in `Additional`, those scalar fields describe the primary stack and every Go value comes from the tree. The Go version is the `go` directive in each `go.mod`; a `Language:` line naming another version follows it as `(declared: <value>)`.
+> Load `Use skill: stack-detect` first. Composed by `task-onboard` when `Language` is Go **or** stack-detect finds a `go.mod` in a service directory it scans (a fullstack monorepo with a React root puts Go in `Additional`). When Go is the primary stack, a `## Tech Stack` declaration wins over tree inference for Framework, Database, ORM and Test framework (stack-detect precedence); when the tree disagrees, report `<declared> (tree shows <inferred>)`, per module in a workspace. When Go sits in `Additional`, those scalar fields describe the primary stack and every Go value comes from the tree. The Go version is the `go` directive in each `go.mod`; a `Language:` line naming another version follows it as `(declared: <value>)`.
 
 ## When to Use
 
@@ -21,9 +21,9 @@ user-invocable: false
 - Report the Go version and any `toolchain` directive verbatim from `go.mod`. Since Go 1.21 the `go` line is a minimum, not a must-match: under the default `GOTOOLCHAIN=auto` the local toolchain is used when it satisfies both the `go` and `toolchain` lines, and the newer named version is downloaded otherwise. Go supports the last two majors; state the position only if the current release is known from the environment, otherwise report the version and skip the judgment rather than inventing a release number
 - Identify framework: Gin / Echo / Chi / Fiber / gorilla / net/http
 - Identify DB: GORM / sqlx / pgx / database/sql + driver / ent / bun / sqlc
-- Identify layout convention (drives where new code lands). Report every convention that applies: the package convention, and orthogonally whether it is single-binary, monorepo multi-binary, or a `go.work` multi-module workspace. In a workspace `go.work`'s own `go` line governs (the go command errors when it is older than any module's), so report it first, then each module's framework, ORM, `go` directive, `replace` directives and which sibling modules it imports; flag version skew between them
-- Grep `//go:build` tags (and `// +build`, still honoured at every version and present beside `//go:build` in older trees): files behind a custom tag (`integration`, `e2e`) are excluded from default builds and `go test ./...` - report the required `-tags`; platform tags (`linux`, `amd64`) are in the default build on a matching platform and are not a finding; a `-tags` value in the Makefile or CI that no `//go:build` line uses is `defined but unused: <tag>`. Without filesystem access, say the tag surface is unverified rather than implying `go test ./...` is complete
-- Deps: a module's `vendor/` makes `-mod=vendor` the default (go >= 1.14), so `go mod download` is unnecessary and `go build` never consults the proxy. In a workspace a module's own `vendor/` is ignored; only a root `vendor/` from `go work vendor` (Go 1.22+) counts. `go work sync` is not a bootstrap step - `go build`/`go run` resolve workspace modules from `go.work` without it
+- Identify layout convention (drives where new code lands). Report every convention that applies: the package convention, and orthogonally whether it is single-binary, monorepo multi-binary, or a `go.work` multi-module workspace. In a workspace `go.work`'s own `go` and `toolchain` lines govern (the go command errors when its `go` line is older than any module's, and ignores a module's `toolchain` line), so report it first, then each module's framework, ORM, `go` directive, `replace` directives and which sibling modules it imports; flag version skew between them
+- Grep `//go:build` tags (and `// +build`, still honoured at every version and present beside `//go:build` in older trees): files behind a custom tag (`integration`, `e2e`) are excluded from default builds and `go test ./...` - report the required `-tags`; platform tags (`linux`, `amd64`) are in the default build on a matching platform and are not a finding; `//go:build ignore` marks a standalone script run as `go run <file>.go`, not a required tag; a `-tags` value in the Makefile or CI that no `//go:build` or `// +build` line in the repo uses is `defined but unused: <tag>`, unless a dependency or the standard library reads it (`netgo`, `osusergo`, Gin's `nomsgpack`, golang-migrate's `postgres`). Without filesystem access, say the tag surface is unverified rather than implying `go test ./...` is complete
+- Deps: a module's `vendor/` makes `-mod=vendor` the default (go >= 1.14), so `go mod download` is unnecessary and `go build` never consults the proxy. In a workspace a module's own `vendor/` is ignored; only a root `vendor/` from `go work vendor` (Go 1.22+) counts. `go work sync` is not a bootstrap step - `go build`/`go run` resolve workspace modules from `go.work` without it. A module that `require`s an unpublished sibling with no `replace` fails `go mod download`, `go work sync` and, in any module, every `go build`/`go run` that compiles a third-party package: steps that fail as checked in
 - Report the test surface as its own fact: colocated `_test.go`, tag-gated suites, hand-written mocks in non-test files, or none at all - per module in a workspace. "This codebase has no tests" is a top-three onboarding fact, not a footnote
 
 ## Build Inventory
@@ -34,10 +34,10 @@ user-invocable: false
 | `go.mod` `require` + `cmd/<bin>/main.go` | Logging / Observability: the logger (`slog`, zap, logrus) and OTel modules, and where they are wired |
 | `go.mod` `require` + the compose file | Queue / Broker: the client library (Asynq, franz-go) and the broker service it connects to |
 | `go.work`         | Multi-module monorepo; governing `go` line; local module resolution |
-| `go.sum`          | Dependency checksums (a missing entry fails `go build` under `-mod=readonly`; `go mod tidy` writes it - a bootstrap step, note it) |
+| `go.sum`          | Dependency checksums (outside a workspace a missing entry fails `go build` under `-mod=readonly` and `go mod tidy` writes it - a bootstrap step, note it; in a workspace the go command writes missing sums to `go.work.sum` and the build succeeds) |
 | `Makefile` / `Taskfile.yml` | Project commands                       |
 | `Dockerfile`      | Multi-stage build (builder -> distroless common) |
-| `.golangci.{yml,yaml,toml,json}` | Lint bar: a v2 config (`version: "2"`) starts from `linters.default`, so "enabled" = default set + `enable` - `disable`, not the `enable` list alone; no `version` key is a v1 config |
+| `.golangci.{yml,yaml,toml,json}` | Lint bar: a v2 config (`version: "2"`) starts from `linters.default`, so "enabled" = default set + `linters.enable` + `formatters.enable` - `linters.disable`, not the `enable` list alone; no `version` key is a v1 config |
 | `vendor/`         | Vendored deps if present                         |
 | `sqlc.{yaml,yml,json}` | Generated DB layer - output is normally committed; `sqlc generate` is a build step only when it is absent or stale |
 | `.github/workflows/*.yml`, `.gitlab-ci.yml` | CI: test flags (`-race`, `-tags`), lint, build - the `CI / Deploy` source |
@@ -45,9 +45,9 @@ user-invocable: false
 
 ## Bootstrap Path
 
-1. Toolchain: `go.mod` `go` directive is the minimum; `toolchain` names what `GOTOOLCHAIN=auto` fetches
-2. Deps: `go mod download` - skip when the module's `vendor/` (in a workspace, only a root `vendor/`) is present; a module `vendor/` inside a workspace is ignored by the build and is noted, not a step; `go mod tidy` first when `go.sum` lacks entries
-3. Codegen: `sqlc generate`, `go generate ./...` when the tree declares them
+1. Toolchain: `go.mod` `go` directive is the minimum; `toolchain` names what `GOTOOLCHAIN=auto` fetches (in a workspace, `go.work`'s lines)
+2. Deps: `go mod download` - skip when the module's `vendor/` (in a workspace, only a root `vendor/`) is present; a module `vendor/` inside a workspace is ignored by the build and is noted, not a step; `go mod tidy` first when `go.sum` lacks entries (single module only - in a workspace it ignores `go.work` and fails on an unpublished sibling its own `go.mod` does not `replace`)
+3. Codegen: `sqlc generate`, `go generate ./...` when the tree declares them and their output is absent or stale
 4. Local services: `compose.{yaml,yml}` / `docker-compose.{yaml,yml}`; env vars in `.env.example`, and how they load (`godotenv`, `direnv`, exported by hand)
 5. Migrations: golang-migrate (`migrate -path <dir> -database "$DSN" up`), goose (`goose -dir <dir> <driver> "$DSN" up`, driver from the tree: `postgres`, `mysql`, `sqlite3`), `AutoMigrate` on boot (footgun), or sqlc + one of those
 6. Run: one line per binary - `go run ./cmd/<binary>` (or `go run .` for a root `main.go`) with its port / `make run` / `air` for hot reload
@@ -86,7 +86,7 @@ Generic safe zones (replace with concrete equivalents from the tree):
 - New handler in `internal/handler/`
 - New service method following existing constructor pattern
 - New `_test.go` colocated
-- New migration pair in the repo's existing prefix style (both tools default to timestamps; `migrate create -seq` / `goose create -s` give `000002_` / `00002_`) - golang-migrate `.up.sql` + `.down.sql`, goose one file with `-- +goose Up` / `Down` (see go-migration-safety)
+- New migration pair in the repo's existing prefix style (both tools default to timestamps; `migrate create -seq` / `goose -s create` give `000002_` / `00002_`) - golang-migrate `.up.sql` + `.down.sql`, goose one file with `-- +goose Up` / `Down` (see go-migration-safety)
 
 Riskier: `cmd/<binary>/main.go`, middleware (applies globally), pool config, goroutine / context patterns.
 
@@ -104,14 +104,16 @@ Inject into `task-onboard` as Markdown sections in this order. Every value is re
 - **Logging / Observability:** <libraries>
 - **Lint:** <config file + effective linter set, or "none - no linter config">
 - **Build tags:** <required `-tags`, "none found", "defined but unused: <tag>", or "unverified - no filesystem access">
-- **Tests:** <colocated / tag-gated / hand-written mocks only / none found> + the command that runs them
+- **Tests:** <test framework (`testing`, testify, ginkgo)>, <colocated / tag-gated / hand-written mocks only / none found> + the command that runs them
 - **CI / Deploy:** <workflow file + what it runs; k8s or compose manifests; or (unknown)>
 
 ### Local Bootstrap
 Ordered commands, each one runnable. Omit steps the tree does not support rather than
 inventing them; a counted `vendor/` (see Rules) means no `go mod download`; a codegen config whose
 output is not committed means its generate step comes before the build. Verify with `/health` or `/healthz`; if neither route
-exists, name the first routed endpoint. A port counts as set when `go.mod`-adjacent code,
+exists, name the first routed endpoint. A step the tree shows will fail as checked in (a migration
+that errors, a table no migration creates) stays in the list marked `(fails as checked in: <reason>)`
+and is repeated under Unknowns. A port counts as set when `go.mod`-adjacent code,
 config, or a manifest sets it - say which; never state one the tree does not set.
 
 ### Architecture Map
@@ -129,7 +131,7 @@ struct, a logger other than slog, an interface declared beside its only implemen
 `require` nothing imports), since they change where new code goes.
 
 ### Risk Hotspots
-Ordered most-exploitable first (reachable without auth, then authenticated, then internal), then by blast radius. One bullet each:
+From the files this map opened (not an audit; depth belongs to the delegate), ordered security hotspots most-exploitable first (reachable without auth, then authenticated, then internal), then the others by blast radius. One bullet each:
 `- <hotspot> (<path or file:line>) -> <delegate skill>`. Delegates: `go-security-patterns` (exposed pprof, auth grouping, secrets), `go-concurrency`, `go-data-access` (pool, transactions), `go-messaging-patterns`, `go-migration-safety`, `go-gin-patterns` (shutdown, middleware), `go-testing-patterns`, `go-idioms` (Go quirks); a hotspot no skill owns (module version skew, a Dockerfile/k8s mismatch) reads `-> none (ops)`.
 
 ### First-PR Safe Zones
@@ -138,7 +140,7 @@ Concrete paths from the observed layout. When a generic safe zone does not exist
 offering the generic form. Close with what to avoid and the reason.
 
 ### Unknowns - Ask the Team
-Every `(unknown)` above, consolidated. On a repo with no compose file, no `.env.example`,
+Every `(unknown)` and every `(fails as checked in)` step above, consolidated. On a repo with no compose file, no `.env.example`,
 no CI, and no linter, this is the highest-value section for a new joiner.
 ```
 

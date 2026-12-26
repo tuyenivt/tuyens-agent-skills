@@ -21,7 +21,7 @@ user-invocable: false
 
 - Every goroutine has an owner and a termination path - no fire-and-forget. A panic in a goroutine kills the process; `gin.Recovery()` covers only the handler goroutine
 - Pass `ctx` to any goroutine doing I/O or that can be cancelled
-- The sender closes channels; never the receiver. With multiple senders no sender may close - the coordinator that outlives them closes after their `Wait` returns
+- The sender closes channels; never the receiver. With multiple senders no sender may close - the coordinator that outlives them closes after their `Wait` returns - unless every send and the close hold one lock (Evict, below)
 - Every send that can block picks a backpressure policy (drop / block-with-cancel / evict) - a bare `ch <- v` to a stalled consumer leaks the sender
 - `errgroup.WithContext` for groups that must all succeed - the first error cancels the derived ctx, and siblings stop only if they check it. A zero-value `errgroup.Group` cancels nothing
 - `sync.Mutex` for shared state; channels for ownership transfer
@@ -32,6 +32,8 @@ user-invocable: false
 ### Goroutine with Context
 
 ```go
+import "time"
+
 // Bad: no termination path - time.Sleep has no cancel arm
 go func() { for { time.Sleep(30 * time.Second); doWork() } }()
 
@@ -53,6 +55,12 @@ Anything spawned in a constructor (`NewX`) or in `init()` needs the same: take `
 ### errgroup (all required)
 
 ```go
+import (
+    "fmt"
+
+    "golang.org/x/sync/errgroup"
+)
+
 g, ctx := errgroup.WithContext(ctx)
 g.Go(func() error { return fetchUsers(ctx) })
 g.Go(func() error { return fetchOrders(ctx) })
@@ -64,6 +72,12 @@ if err := g.Wait(); err != nil { return fmt.Errorf("parallel fetch: %w", err) }
 `errgroup` cancels siblings on first error - wrong for optional ops. Use separate groups:
 
 ```go
+import (
+    "context"
+    "log/slog"
+    "sync"
+)
+
 func (s *notificationService) NotifyPaymentConfirmed(ctx context.Context, p *Payment) error {
     required, reqCtx := errgroup.WithContext(ctx)
     required.Go(func() error {
@@ -174,13 +188,20 @@ return g.Wait()
 
 Without errgroup, use a `chan struct{}` semaphore acquired *before* `go` - acquiring inside the goroutine spawns all N immediately and ignores ctx while blocked on the semaphore.
 
-`SetLimit` bounds concurrency, not rate. A provider quota (25 req/s) needs `x/time/rate`: `limiter.Wait(ctx)` before each call, shared by every worker. Size the limit against shared resources too - N workers each holding a DB connection need `N + every other consumer of that pool <= SetMaxOpenConns`, or the pool, not the limit, is the ceiling. Rate and pool limits are per replica; a shared provider quota divides by the replica count (sizing across replicas is a deployment decision, outside this skill).
+`SetLimit` bounds concurrency, not rate. A provider quota (25 req/s) needs `golang.org/x/time/rate`: `limiter.Wait(ctx)` before each call, shared by every worker. Size the limit against shared resources too - N workers each holding a DB connection need `N + every other consumer of that pool <= SetMaxOpenConns`, or the pool, not the limit, is the ceiling. Rate and pool limits are per replica; a shared provider quota divides by the replica count (sizing across replicas is a deployment decision, outside this skill).
 
 **Worker pool or bounded concurrency:** a known slice of items, each processed once -> `errgroup.SetLimit`. An open-ended channel consumed by N long-lived goroutines -> worker pool. A pipeline uses both: `SetLimit` on the producing stage, worker pool on the consuming stage.
 
 ### Graceful Shutdown
 
 ```go
+import (
+    "errors"
+    "os"
+    "os/signal"
+    "syscall"
+)
+
 ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 defer stop()
 
@@ -201,7 +222,7 @@ case <-ctx.Done():
 }
 ```
 
-`run(ctx)` sees the cancellation: in-flight units finish inside `drainBudget` or stop at the next `ctx.Done()` check; work that must survive persists progress per unit (a `processed_at` column) so the next run resumes. Timeouts on the deepest single path must sum to less than `drainBudget`, and `drainBudget` must be under the platform's kill deadline (k8s `terminationGracePeriodSeconds`) - otherwise SIGKILL lands mid-work. A job runner (Asynq) has its own shutdown budget and signal handling - see `go-messaging-patterns`; the code under its handler still honours `ctx`.
+`run(ctx)` sees the cancellation: each unit first returns `ctx.Err()` when set (a `select` with two ready arms picks at random; a `SetLimit` loop keeps launching), an in-flight unit stops at its next `ctx.Done()` check, or, when it must finish, runs on `context.WithoutCancel(ctx)` (Go 1.21+) with its own timeout inside `drainBudget` - I/O on the cancelled `ctx` fails at once; work that must survive persists progress per unit (a `processed_at` column) so the next run resumes. Timeouts on the deepest single path must sum to less than `drainBudget`, and `drainBudget` must be under the platform's kill deadline (k8s `terminationGracePeriodSeconds`) - otherwise SIGKILL lands mid-work. A job runner (Asynq) has its own shutdown budget and signal handling - see `go-messaging-patterns`; the code under its handler still honours `ctx`.
 
 ## Edge Cases
 
@@ -211,7 +232,7 @@ case <-ctx.Done():
 
 ## Leak Diagnosis (debugging)
 
-- `/debug/pprof/goroutine?debug=1` groups goroutines by identical stack with a count per group; `?debug=2` lists every goroutine ungrouped in traceback form and shows how long each has been blocked (whole minutes, only once blocked 1 minute or more) - that separates "parked and cycling" from "parked since deploy"
+- `/debug/pprof/goroutine?debug=1` groups goroutines by identical stack with a count per group; `?debug=2` lists every goroutine ungrouped in traceback form and shows roughly how long each has been blocked (whole minutes stamped by GC cycles: off by minutes either way, absent until a GC has seen it parked) - that separates "parked and cycling" from "parked since deploy"
 - **Growth decides, signature explains.** Rank stacks by count growth across snapshots; only a growing stack is the leak. A flat count is a steady state even when its signature looks suspicious - say so rather than reporting it as a second leak. A flat count can still be a `[Must]` on the source (an uncancellable loop) - report it as a defect, not as the leak
 - Counts carry structure: N blocked `heartbeat` goroutines means N live owners (N constructors called), not one
 - Stack signature -> cause:
@@ -220,9 +241,10 @@ case <-ctx.Done():
   - `sync.WaitGroup.Wait` / `errgroup.(*Group).Wait` = a worker never returns; both block until every goroutine returns - `WithContext` only cancels a ctx the workers must check
   - `select` = no arm can ever fire (nil channel, ctx never cancelled)
   - `time.Sleep` in a bare `for` = a background loop with no `ctx.Done()` arm
+  - a growing `sync.(*Mutex).Lock` / `(*RWMutex).RLock` = callers queued behind a holder parked elsewhere; the cause is the holder's stack, whose own count can be flat
 - Each leaked goroutine retains its stack plus everything it references, so RSS tracks goroutine count and never recovers without a restart; a sender blocked under a lock also stalls every other caller of that lock
 - Dump line numbers come from the deployed build; when they differ from the tree, match on function name and say which build the dump is from. Working from a dump with no source: name the cause from the signature and mark the inferred clauses `(inferred)`
-- `goleak.VerifyTestMain(m)` gates a whole package (`VerifyNone(t)` only the test it annotates); export `runtime.NumGoroutine()` as a gauge and alert on sustained growth
+- `goleak.VerifyTestMain(m)` (`go.uber.org/goleak`) gates a whole package (`VerifyNone(t)` only the test it annotates); export `runtime.NumGoroutine()` as a gauge and alert on sustained growth
 
 ## Output Format
 
@@ -230,7 +252,7 @@ Emit these headings, in this order, for the engagement:
 
 | Engagement | Headings |
 |------------|----------|
-| Design / implementation | `## Concurrency Design` with `### Goroutines`, `### Fan-Out`, `### Synchronization`, then top-level `## Verification` |
+| Design / implementation | `## Concurrency Design` with `### Goroutines`, `### Fan-Out`, `### Synchronization`; code follows the tables, each block under a `###` heading naming it, and each decision no table holds is one sentence under the tables, then top-level `## Verification` |
 | Review | `## Findings`, then `## Concurrency Design` with the three subsections describing the code as it exists today, then `## Verification` |
 | Debug (leak / hang) | two opening lines `**Failing:**` and `**First fix:**`, then `## Leak Diagnosis`, `## Findings`, `## Verification` - all three top-level |
 
@@ -258,7 +280,7 @@ Emit these headings, in this order, for the engagement:
 |-------|-------|
 ```
 
-Cell values: `Owner` is the function or type that starts the goroutine and waits for it (`Settler.SettleAll`, `main`); a goroutine the framework owns (Asynq worker, `http.Server` conn) gets one row naming the framework as `Owner`. `Termination Path` is the exit the code actually gives the goroutine (`ctx.Done()`, `channel closed`, `returns when done`, `none` when nothing closes or cancels it); the owner's join belongs in `Owner`. `Required?` is `Required | Optional`. `Failure Behavior` is `cancel siblings | record and continue | abort batch | none` - `none` when the code neither propagates nor records the failure (it is dropped, or the batch hangs). `Protection` is `Mutex | RWMutex | atomic | Once | channel | errgroup | WaitGroup | external (DB lock, limiter) | none`. `Count Trend` is `Growing | Flat | unknown` - one row per signature in the dump; code with no dump row is a Finding, not a row. `Timeout` is a duration or `none`. Every `Protection: none` row over state that more than one goroutine writes is also a `[Must]` finding - a Design engagement adds `## Findings` after `## Verification` to hold it. A cell the input does not supply is `unknown` and a column that does not apply to the row is `n/a`, whichever enum the column carries. `Verification` rows are the checks that would catch this class of defect - `goleak`, `go test -race`, a bounded-return-on-cancel test, a concurrency-ceiling assertion - each naming the package or CI step that runs it. `**Failing:**` names the symptom and the stack signature that carries it (`goroutines 1.2k -> 9.8k, chan send in Broadcaster.Publish`); `**First fix:**` names the one smallest edit that stops the growth - a second edit, even to the same type, is a Finding. `(inferred)` suffixes the clause it qualifies, not the whole cell. When the dump's frames disagree with the source, the dump wins and the `Defect:` line names the discrepancy. On a review every `## Concurrency Design` cell describes the code as written and the intended value goes in the finding's `Fix`; on a design the cells are the design.
+Cell values: `Owner` is the function or type that starts the goroutine and waits for it (`Settler.SettleAll`, `main`), `none` when nothing waits; a goroutine the framework owns (Asynq worker, `http.Server` conn) gets one row naming the framework as `Owner`. `Termination Path` is the exit the code actually gives the goroutine (`ctx.Done()`, `channel closed`, `returns when done`, `none` when nothing closes or cancels it); the owner's join belongs in `Owner`. `Required?` is `Required | Optional`. `Failure Behavior` is `cancel siblings | wait all, return first | record and continue | abort batch | none` - `wait all, return first` is a zero-value `errgroup.Group`, a batch that records per-item errors and stops on an infrastructure-wide one is `record and continue + abort batch`, and `none` is code that neither propagates nor records the failure (it is dropped, or the batch hangs). `Protection` is `Mutex | RWMutex | atomic | Once | channel | errgroup | WaitGroup | external (DB lock, limiter) | none`. `Count Trend` is `Growing | Flat | unknown` - one row per signature in the dump with a frame from the module's packages; code with no dump row is a Finding, not a row. `Timeout` is a duration or `none`. Every `Protection: none` row over state that more than one goroutine writes is also a `[Must]` finding - a Design engagement adds `## Findings` after `## Verification` to hold it, and any Rule the existing code it was handed violates. A cell the input does not supply is `unknown` and a column that does not apply to the row is `n/a`, whichever enum the column carries. `Verification` rows are the checks that would catch this class of defect - `goleak`, `go test -race`, a bounded-return-on-cancel test, a concurrency-ceiling assertion - each naming the package or CI step that runs it. `**Failing:**` names the symptom and the stack signature that carries it (`goroutines 1.2k -> 9.8k, chan send in Broadcaster.Publish`); `**First fix:**` names the one smallest edit that stops the growth the `**Failing:**` line names - a second edit, even to the same type, is a Finding. `(inferred)` suffixes the clause it qualifies, not the whole cell. When the dump's frames disagree with the source, the dump wins and the `Defect:` line names the discrepancy. On a review every `## Concurrency Design` cell describes the code as written and the intended value goes in the finding's `Fix`; on a design the cells are the design.
 
 Every finding carries exactly one label:
 
@@ -272,12 +294,10 @@ Every finding carries exactly one label:
 - Fix: {concrete edit}
 ```
 
-Owned findings: `[Must]` for a data race, a leak, a deadlock, a lost or silently dropped result, a goroutine that cannot be cancelled, a fan-out whose size the input sets with no bound, or a panic reachable in production (an unrecovered goroutine panic ends the process); `[Recommend]` otherwise. A defect that is currently masked (by lock ordering, by a caller that happens to serialize) is still `[Must]` - say what unmasks it. Cite `file:line` when the input carries line numbers, `file:<symbol>` when it does not; a range is `file:start-end`. Order owned findings `[Must]` first, then by file in the order the input listed them, then line. With no findings, `## Findings` holds the single line `None.` One root cause at several sites is one heading citing the first site, with the rest named on the `Defect:` line. A defect this skill does not own (a swallowed error, a transaction held open, an authorization gap) is still reported, never dropped: one block per such defect after every owned finding, in that same order among themselves, labelled `[Must]` when it risks incorrect behaviour, data loss or a security hole and `[Recommend]` otherwise, with its `Rule:` line reading `owned by <concern>` in plain words and any enum slot it cannot fill reading `n/a`.
+Owned findings: `[Must]` for a data race, a leak, a deadlock, a lost or silently dropped result, a goroutine no `ctx` or stop signal reaches, a fan-out whose size the input sets with no bound, or a panic reachable in production (an unrecovered goroutine panic ends the process); `[Recommend]` otherwise. A defect that is currently masked (by lock ordering, by a caller that happens to serialize) is still `[Must]` - say what unmasks it. Cite `file:line` when the input carries line numbers, `file:<symbol>` when it does not; a range is `file:start-end`. Order owned findings `[Must]` first, then by file in the order the input listed them, then line. A file the input did not name sorts as if the input listed it last. With no findings, `## Findings` holds the single line `None.` One root cause at several sites is one heading citing the first site, with the rest named on the `Defect:` line - sites share a root cause when one edit, or the same edit repeated, fixes them all. A defect this skill does not own (a swallowed error, a transaction held open, an authorization gap) is still reported, never dropped: one block per such defect after every owned finding, in that same order among themselves, labelled `[Must]` when it risks incorrect behaviour, data loss or a security hole and `[Recommend]` otherwise, with its `Rule:` line reading `owned by <concern>` in plain words and any enum slot it cannot fill reading `n/a`.
 
 ## Avoid
 
-- Goroutines without context + termination
-- Closing channels from the receiver
 - `time.Sleep` as synchronization
 - Unbuffered channels in hot paths
 - One errgroup for required + optional (the first error cancels the shared ctx, so optional work dies with the required)

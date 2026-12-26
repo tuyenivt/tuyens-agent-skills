@@ -48,6 +48,12 @@ Both share a `*sql.DB` pool via `db.DB()`.
 ### Consumer-defined Repository Interface
 
 ```go
+import (
+    "context"
+
+    "gorm.io/gorm"
+)
+
 // service/payment.go - interface lives with the caller
 type PaymentRepository interface {
     FindByID(ctx context.Context, id string) (*Payment, error)
@@ -69,6 +75,7 @@ type User struct {
     gorm.Model // ID, CreatedAt, UpdatedAt, DeletedAt (soft delete; queries auto-filter, use Unscoped() for hard delete)
     Name   string  `gorm:"not null"`
     Email  string  `gorm:"uniqueIndex;not null"`
+    Status string  `gorm:"not null;default:active"`
     Orders []Order `gorm:"foreignKey:UserID"`
 }
 ```
@@ -81,10 +88,10 @@ db.Find(&users)
 for i := range users { db.Where("user_id = ?", users[i].ID).Find(&users[i].Orders) }
 
 // Good: Preload (two queries via IN)
-db.Preload("Orders").Find(&users)
+db.WithContext(ctx).Preload("Orders").Find(&users)
 
 // Good: filter by a has-many without duplicating parents - EXISTS, not a bare JOIN
-db.Where("EXISTS (SELECT 1 FROM orders WHERE orders.user_id = users.id AND orders.total > ?)", 100).
+db.WithContext(ctx).Where("EXISTS (SELECT 1 FROM orders WHERE orders.user_id = users.id AND orders.total > ?)", 100).
     Preload("Orders").Find(&users)
 ```
 
@@ -95,6 +102,8 @@ A plain `JOIN` onto a has-many returns one parent row per matching child; use it
 Use the closure form - it commits on `return nil`, rolls back on non-nil return or panic, and avoids the connection leak that a `db.Begin()` without a deferred `Rollback` rots into.
 
 ```go
+import "fmt"
+
 return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
     if err := tx.Create(order).Error; err != nil {
         return fmt.Errorf("create order: %w", err)
@@ -133,9 +142,15 @@ This keeps repositories ignorant of each other while preserving atomicity. Avoid
 
 #### Post-commit dispatch (canonical)
 
-Side effects that leave the database - Asynq enqueue, HTTP call, mailer, cache invalidation - happen **after** `Transaction(...)` returns nil. Enqueueing inside the tx races commit: a worker can read the row before commit completes, or rollback leaves the task referencing a non-existent row.
+Side effects that leave the database - Asynq enqueue, HTTP call, mailer, cache invalidation - happen **after** `Transaction(...)` returns nil. Enqueueing inside the tx races commit: a worker can run before the commit and not find the row, or rollback leaves the task referencing a non-existent row.
 
 ```go
+import (
+    "log/slog"
+
+    "github.com/hibiken/asynq"
+)
+
 // Bad - worker may run before commit; rollback orphans the task
 return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
     if err := tx.Create(&order).Error; err != nil { return err }
@@ -193,6 +208,8 @@ A write that must bracket a provider call (insert `pending` -> call Stripe -> ma
 Holding a tx across user input, HTTP calls, or broker dispatch ties up a pool connection and lengthens lock windows. Symptoms: `too many connections`, lock waits, deadlocks. An external client with no timeout makes the hold unbounded.
 
 ```go
+import "net/http"
+
 // Bad - external HTTP inside the tx
 db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
     tx.Create(&order)
@@ -214,6 +231,8 @@ return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 Pessimistic row lock when concurrent writers contend on the same row (counters, balances, inventory). `FOR UPDATE` holds only for the enclosing transaction - on bare `db` the lock releases after the SELECT and the `Save` runs unprotected:
 
 ```go
+import "gorm.io/gorm/clause"
+
 return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
     if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
         Where("id = ?", id).First(&account).Error; err != nil {
@@ -384,6 +403,8 @@ Hooks are invisible to callers. Use only for genuine cross-cutting concerns (aud
 ### Named Query + Struct Scan
 
 ```go
+import "github.com/jmoiron/sqlx"
+
 type OrderSummary struct {
     UserID     int     `db:"user_id"`
     OrderCount int     `db:"order_count"`
@@ -392,7 +413,7 @@ type OrderSummary struct {
 
 const q = `SELECT u.id AS user_id, COUNT(o.id) AS order_count, SUM(o.total) AS total_spend
            FROM users u LEFT JOIN orders o ON o.user_id = u.id
-           WHERE u.status = :status GROUP BY u.id HAVING SUM(o.total) > :min_spend`
+           WHERE u.deleted_at IS NULL AND u.status = :status GROUP BY u.id HAVING SUM(o.total) > :min_spend`
 
 rows, err := r.db.NamedQueryContext(ctx, q, map[string]any{"status": "active", "min_spend": minSpend})
 if err != nil { return nil, fmt.Errorf("query: %w", err) }
@@ -447,6 +468,8 @@ sqlx queries bypass GORM's `deleted_at IS NULL` filter. When the table uses `gor
 Configure immediately after open:
 
 ```go
+import "time"
+
 sqlDB, err := db.DB()
 if err != nil { return err }
 sqlDB.SetMaxOpenConns(25)
@@ -457,14 +480,15 @@ sqlDB.SetConnMaxIdleTime(1 * time.Minute)
 
 **Replica fan-in math.** `sum over binaries of ((replicas + maxSurge) * SetMaxOpenConns) < DB max_connections - reserved`. Example: Postgres `max_connections=100`, reserve 10 for admin/migrations, 8 api replicas with `maxSurge: 2` and 4 workers -> the 90 slots split by need, say `api: (8 + 2) * 6 = 60`, `worker: (4 + 1) * 5 = 25` (worker surge assumed), 85 of 90. Count api and worker binaries separately - a worker's pool should track its concurrency, not the pod count - and size against the replica count during a rolling deploy (`replicas + maxSurge`), when old and new pods hold pools at once; when the manifest is not supplied, assume `maxSurge` = 25% of replicas rounded up and mark the figure `(assumed)`.
 
-When that arithmetic yields a per-replica limit too small to serve peak traffic, the answer is fewer replicas or PgBouncer in **transaction** pooling mode - never a pool sized over the budget - and with PgBouncer the formula changes: the app pools now size against PgBouncer's `max_client_conn`, and the server side counts `default_pool_size + reserve_pool_size` per (database, user) pair, capped by `max_db_connections`, against `max_connections`. Session mode does not multiplex - it holds one server connection per client connection for that connection's whole life, so it is a pass-through and the fan-in math still binds. Transaction mode has prerequisites: session state stops working - audit for `SET` (use `SET LOCAL`), session advisory locks, and `LISTEN` (`NOTIFY` is delivered at commit and works). Protocol-level prepared statements need PgBouncer 1.21+ with `max_prepared_statements` > 0 (default 200 since 1.24); below that use the simple protocol (`PreferSimpleProtocol` on GORM's Postgres driver, pgx `default_query_exec_mode=simple_protocol`) or pgx `exec` mode. `FOR UPDATE SKIP LOCKED` is transaction-scoped and safe.
+When that arithmetic yields a per-replica limit too small to serve peak traffic (demand measured with the defect fixed, not during the incident), the answer is fewer replicas or PgBouncer in **transaction** pooling mode - never a pool sized over the budget - and with PgBouncer the formula changes: the app pools now size against PgBouncer's `max_client_conn`, and the server side counts `default_pool_size + reserve_pool_size` per (database, user) pair, capped by `max_db_connections`, against `max_connections`. Session mode does not multiplex - it holds one server connection per client connection for that connection's whole life, so it is a pass-through and the fan-in math still binds. Transaction mode has prerequisites: session state stops working - audit for `SET` (use `SET LOCAL`), session advisory locks, and `LISTEN` (`NOTIFY` is delivered at commit and works). Protocol-level prepared statements need PgBouncer 1.21+ with `max_prepared_statements` > 0 (default 200 since 1.24); below that use the simple protocol (`PreferSimpleProtocol` on GORM's Postgres driver, pgx `default_query_exec_mode=simple_protocol`) or pgx `exec` mode. `FOR UPDATE SKIP LOCKED` is transaction-scoped and safe.
 
-Set `idle_in_transaction_session_timeout` server-side as containment: it caps the damage from any transaction that starts holding a connection across external I/O.
+Set `idle_in_transaction_session_timeout` server-side (PostgreSQL-only) as containment: it caps the damage from any transaction that starts holding a connection across external I/O.
 
 ## Edge Cases
 
 - `db.Save(&user)` updates zero values too; use `db.Model(&u).Updates(map[string]any{...})` for partial updates
 - Partial updates with a struct skip zero-valued fields silently; use `map[string]any{}` or `Select(...)` to set zeros explicitly
+- A session `SET` (`statement_timeout`, `search_path`) run through the pool reaches one connection, not the pool - on PostgreSQL set it per transaction with `SET LOCAL` or per role with `ALTER ROLE ... SET`; on MySQL `SET LOCAL` means `SET SESSION` and outlives the transaction, so set it in the DSN
 
 ## Output Format
 
@@ -476,7 +500,7 @@ Emit these headings, in this order, for the engagement:
 |------------|----------|
 | Design | `## Data Access Design` with `### Models`, `### Repository Interface`, `### Pool`; code for each decision follows the tables under `### <Decision>` headings, in the order the decision sentences list them. A design handed existing code that violates a Rule emits `## Findings` first. DDL belongs to `go-migration-safety`; the dispatch mechanism's queue or topic to `go-messaging-patterns` - name each in one sentence |
 | Review | `## Findings`, then `## Data Access Design` describing the layer as it exists today |
-| Debug | two opening lines `**Failing:**` and `**First fix:**`, then `## Findings`, then `## Data Access Design` as it exists today; a sizing question adds `### Sizing` under it: a table of the proposed budget with the columns Binary, Replicas (+surge), MaxOpen and Total, closed by a `PgBouncer: yes` or `PgBouncer: no` line with the reason |
+| Debug | two opening lines `**Failing:**` and `**First fix:**`, then `## Findings`, then `## Data Access Design` as it exists today; a sizing question adds `### Sizing` under it: a table of the proposed budget with the columns Binary, Replicas (+surge), MaxOpen and Total, closed by a `PgBouncer: yes` or `PgBouncer: no` line - whether the proposed budget needs it - with the reason |
 
 ```
 ## Data Access Design
@@ -494,7 +518,7 @@ Emit these headings, in this order, for the engagement:
 |--------|---------|-------|-----------|
 ```
 
-Cell values: on a review or debug every cell describes the code as written and the intended value goes in the finding's `Fix` (`### Sizing` alone holds the proposed budget); on a design the cells are the design. `Associations` lists GORM associations by name, or `none (FK column only)` when a foreign key exists without an association. `Soft Delete?` is `Yes | No | unknown` - `No` when the struct has no `DeletedAt`, `unknown` when the struct was not supplied, never inferred from the table name; a model the design does not own gets one row marked `(existing)`. `GORM/sqlx` is `GORM | sqlx | raw SQL`; `db.Raw` and `db.Exec` are `raw SQL`. `Query Type` is `PK lookup | Locking read | List | Keyset page | Aggregate | Stream | Write | Transactional write | Upsert | Claim | Tx boundary | n/a` - `PK lookup` covers any unique-key lookup, `Tx boundary` a method that opens a transaction for other repositories, `n/a` a non-query accessor (`DB()`, `WithTx`); an unbounded read is `List` plus a `[Must]` finding. `Pool` holds one row per setting per binary - `Binary` is the process (`api`, `worker`), `server`, or `pgbouncer`; a setting that is never called is `not configured (default: <the database/sql default>)`, since the default is the value in force - `MaxOpenConns` 0 (unlimited), `MaxIdleConns` 2, `ConnMaxLifetime` and `ConnMaxIdleTime` 0 (never). A server or proxy setting cites its source in `Rationale` as `<doc>:<setting>`. `Pool` includes the proxy and server settings the fan-in math depends on (`pool_mode`, `max_client_conn`, `default_pool_size`, `max_connections`) when one is in front of the database. A cell the input does not supply is `unknown` and a column that does not apply to the row is `n/a`, whichever enum the column carries. When the design turns on a transaction boundary, a lock strategy, an index, or an event-dispatch mechanism, state each in a sentence under the tables - those decisions have no column and must not be dropped. `**Failing:**` names the symptom; `**First fix:**` names the one change that must land before the others work (re-sizing a pool is inert while transactions still hold connections across external I/O) - the rest follow in `## Findings` order.
+Cell values: on a review or debug every cell describes the code as written and the intended value goes in the finding's `Fix` (`### Sizing` alone holds the proposed budget); on a design the cells are the design. `Associations` lists GORM associations by name, or `none (FK column only)` when a foreign key exists without an association. `Soft Delete?` is `Yes | No | unknown` - `No` when the struct has no `DeletedAt`, `unknown` when the struct was not supplied, never inferred from the table name; a model the design does not own gets one row marked `(existing)`. `GORM/sqlx` is `GORM | sqlx | raw SQL`; `db.Raw` and `db.Exec` are `raw SQL`. `Query Type` is `PK lookup | Locking read | List | Keyset page | Aggregate | Stream | Write | Transactional write | Upsert | Claim | Tx boundary | n/a` - `PK lookup` covers any unique-key lookup, `Tx boundary` a method that opens a transaction for other repositories, `n/a` a non-query accessor (`DB()`, `WithTx`); an unbounded read is `List` plus a `[Must]` finding. `Pool` holds one row per setting per binary - `Binary` is the process (`api`, `worker`), `db server`, or `pgbouncer`; a setting that is never called is `not configured (default: <the database/sql default>)`, since the default is the value in force - `MaxOpenConns` 0 (unlimited), `MaxIdleConns` 2, `ConnMaxLifetime` and `ConnMaxIdleTime` 0 (never). A server or proxy setting cites its source in `Rationale` as `<doc>:<setting>`. `Pool` includes the proxy and server settings the fan-in math depends on (`pool_mode`, `max_client_conn`, `default_pool_size`, `max_connections`) when one is in front of the database. A cell the input does not supply is `unknown` and a column that does not apply to the row is `n/a`, whichever enum the column carries. When the design turns on a transaction boundary, a lock strategy, an index, or an event-dispatch mechanism, state each in a sentence under the tables - those decisions have no column and must not be dropped. `**Failing:**` names the symptom; `**First fix:**` names the one change that must land before the others work (re-sizing a pool is inert while transactions still hold connections across external I/O) - the rest follow in `## Findings` order.
 
 Every finding carries exactly one label:
 
@@ -508,15 +532,9 @@ Every finding carries exactly one label:
 - Fix: {concrete edit}
 ```
 
-Owned findings: `[Must]` for injectable SQL, a leaked or long-held connection or transaction, unconfigured or oversubscribed pool limits, `AutoMigrate` on a production path, a dual write across the transaction boundary, data loss or corruption, unbounded memory, or a query that returns the wrong rows (missing tenant scope, missing soft-delete filter, page overlap); `[Recommend]` for a violated `Rules` line whose consequence here is structural (an interface in the repository package, a scope without `WithContext` on a path that has no deadline). Judge by consequence, not by matching the list. Cite `file:line` when the input carries line numbers, `file:<symbol>` when it does not (code the input names but does not supply, or telemetry); a range is `file:start-end`. Order owned findings `[Must]` first, then by file in the order the input listed them, then line. With no findings, `## Findings` holds the single line `None.` One root cause at several sites is one heading citing the first site, with the rest named on the `Defect:` line. A defect this skill does not own (goroutine lifecycle, authorization, error wrapping) is still reported, never dropped: one block per such defect after every owned finding, in that same order among themselves, labelled `[Must]` when it risks incorrect behaviour, data loss or a security hole and `[Recommend]` otherwise, with its `Rule:` line reading `owned by <concern>` in plain words and any enum slot it cannot fill reading `n/a`.
+Owned findings: `[Must]` for injectable SQL, a leaked or long-held connection or transaction, unconfigured or oversubscribed pool limits, `AutoMigrate` on a production path, a dual write across the transaction boundary, data loss or corruption, unbounded memory, or a query that returns the wrong rows (missing tenant scope, missing soft-delete filter, page overlap); `[Recommend]` for a violated `Rules` line whose consequence here is structural (an interface in the repository package, a scope without `WithContext` on a path that has no deadline). Judge by consequence, not by matching the list. Cite `file:line` when the input carries line numbers, `file:<symbol>` when it does not (code the input names but does not supply, or telemetry); a range is `file:start-end`. Order owned findings `[Must]` first, then by file in the order the input listed them, then line. A file the input did not name sorts as if the input listed it last. With no findings, `## Findings` holds the single line `None.` One root cause at several sites is one heading citing the first site, with the rest named on the `Defect:` line. A defect this skill does not own (goroutine lifecycle, authorization, error wrapping) is still reported, never dropped: one block per such defect after every owned finding, in that same order among themselves, labelled `[Must]` when it risks incorrect behaviour, data loss or a security hole and `[Recommend]` otherwise, with its `Rule:` line reading `owned by <concern>` in plain words and any enum slot it cannot fill reading `n/a`.
 
 ## Avoid
 
-- `AutoMigrate` in production
-- Pool defaults (unbounded)
 - Hooks for non-trivial business logic or outbound dispatch
 - GORM for complex reporting or window functions (use sqlx)
-- Missing `WithContext` / `*Context`
-- Repository interface in the repository package
-- `Limit`/`Offset` without `Order`
-- sqlx raw SQL on `gorm.Model` tables without an explicit `deleted_at IS NULL` filter

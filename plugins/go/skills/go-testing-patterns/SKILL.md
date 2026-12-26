@@ -33,6 +33,13 @@ user-invocable: false
 ### Table-Driven
 
 ```go
+import (
+    "testing"
+
+    "github.com/stretchr/testify/assert"
+    "github.com/stretchr/testify/require"
+)
+
 func TestPaymentTransition(t *testing.T) {
     t.Parallel()
     tests := []struct {
@@ -66,6 +73,14 @@ func TestPaymentTransition(t *testing.T) {
 The router below is Gin's; under another framework build its router and drive it the same way (Echo: `e := echo.New()`, then `e.ServeHTTP(rec, req)`).
 
 ```go
+import (
+    "context"
+    "net/http"
+    "net/http/httptest"
+
+    "github.com/gin-gonic/gin"
+)
+
 func TestGetUser_NotFound(t *testing.T) {
     t.Parallel()
     mockSvc := &MockUserService{
@@ -118,6 +133,12 @@ func (m *MockUserRepository) Save(ctx context.Context, u *User) error { return m
 ### Fixtures (functional options)
 
 ```go
+import (
+    "time"
+
+    "github.com/google/uuid"
+)
+
 // Every unique-constrained column gets a fresh value, so two parallel tests
 // using the bare fixture can never collide on a unique index.
 func newTestPayment(opts ...func(*Payment)) *Payment {
@@ -140,6 +161,11 @@ p := newTestPayment(withStatus("completed"), withAmount(5000))
 ```go
 //go:build integration
 
+import (
+    "github.com/testcontainers/testcontainers-go"
+    "github.com/testcontainers/testcontainers-go/modules/postgres" // its own Go module: go get it too
+)
+
 // Gate container-backed tests with a build tag. testing.Short() cannot be read in TestMain
 // before m.Run() without an explicit flag.Parse() (it panics "Short called before Parse"),
 // and -short still compiles and links the package; the tag keeps it out of the unit run entirely.
@@ -151,8 +177,7 @@ func TestUserRepo_Integration(t *testing.T) {
         postgres.WithDatabase("testdb"),
         postgres.WithUsername("test"),
         postgres.WithPassword("test"),
-        testcontainers.WithWaitStrategy(
-            wait.ForLog("database system is ready to accept connections").WithOccurrence(2)),
+        postgres.BasicWaitStrategies(), // the log line twice, then the mapped port
     )
     testcontainers.CleanupContainer(t, pg) // before require: Run can return a container AND an error
     require.NoError(t, err)
@@ -199,6 +224,13 @@ One container per test function costs minutes at suite scale. Share it per packa
 ```go
 //go:build integration
 
+import (
+    "log"
+    "os"
+
+    "github.com/jmoiron/sqlx"
+)
+
 var testDB *sqlx.DB // package-shared
 
 func TestMain(m *testing.M) {
@@ -228,6 +260,8 @@ func BenchmarkHashPassword(b *testing.B) {
 ### Outbound HTTP Client
 
 ```go
+import "io"
+
 srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
     paths <- r.URL.Path // buffered chan, not a captured var: the handler runs on the server goroutine
     w.WriteHeader(tt.status)
@@ -245,6 +279,8 @@ An SDK that resolves its own endpoint needs its backend overridden too (stripe-g
 Queue delivery is at-least-once, so every handler needs a test that runs it twice. Coverage percentage never reveals this gap - the line ran, the scenario did not.
 
 ```go
+import "github.com/hibiken/asynq"
+
 func TestSettle_DuplicateDeliveryIsIdempotent(t *testing.T) {
     t.Parallel()
     var sent int // handler is invoked synchronously here, so no atomic is needed
@@ -267,6 +303,8 @@ Also assert the permanent-failure path wraps `asynq.SkipRetry` - Asynq then arch
 Inject a clock for anything that expires, debounces, or rate-limits. It runs in microseconds, tests the exact boundary that a sleep can only approximate, and works on every Go version.
 
 ```go
+import "sync"
+
 type Clock interface{ Now() time.Time }
 
 type fakeClock struct { // mutex because the code under test may read Now() from another goroutine under -race
@@ -284,6 +322,8 @@ clk.Advance(time.Second) // no wall-clock wait, and the boundary is exact
 `testing/synctest` is the alternative when the code under test blocks on real timers rather than reading a clock. `synctest.Test(t, ...)` is stable in Go 1.25; on Go 1.24 only `synctest.Run(func(){...})` exists, behind `GOEXPERIMENT=synctest`. Neither helps when the goroutine blocks on I/O rather than time.
 
 ```go
+import "testing/synctest"
+
 synctest.Test(t, func(t *testing.T) { // Go 1.25+
     calls := 0
     fn := Debounce(func() { calls++ }, 100*time.Millisecond)
@@ -307,6 +347,7 @@ go test -tags=integration -race -p 2 -parallel 4 ./...           # integration, 
 
 - testcontainers: use `MappedPort()` / `ConnectionString()`, never hardcode ports
 - `t.Cleanup` runs LIFO - register container teardown before DB close
+- The test schema comes from the project's migration files (golang-migrate / goose `up` in `setupTestDB`), never `AutoMigrate` or a copied DDL - a drifted test schema passes tests the production schema fails
 - `gin.SetMode(gin.TestMode)` in the package's one `TestMain` to suppress debug noise; when the integration `TestMain` sits behind `//go:build integration`, the unit suite needs its own under `//go:build !integration` (a package declares only one), or the mode is set in an `init()` of an untagged test file
 - `t.Context()` (Go 1.24+) over `context.Background()` in tests - but it is already cancelled when `t.Cleanup` funcs run, so container/DB teardown needs its own context
 
@@ -318,9 +359,9 @@ Emit these headings, in this order, for the engagement:
 
 | Engagement | Headings |
 |------------|----------|
-| Design | `## Test Strategy` with `### Coverage`, `### Fixtures`, `### Mocks`; code for the key tests follows under `### <Test>` headings in `Coverage` order; existing tests kept as-is append `(existing)`, replaced ones `, replaces <name>`, to the `Key Scenarios` cell (Coverage) or the `Strategy` cell (Mocks); existing tests handed with the brief that violate a Rule emit `## Findings` first |
+| Design | `## Test Strategy` with `### Coverage`, `### Fixtures`, `### Mocks`; code for the key tests follows under `### <Test>` headings in `Coverage` order; existing tests kept as-is append `(existing)`, replaced ones `, replaces <name>`, to the `Key Scenarios` cell (Coverage) or the `Strategy` cell (Mocks); existing tests handed with the brief that violate a Rule, or a production defect an existing or proposed test exposes, emit `## Findings` first |
 | Review | `## Findings`, then `## Test Strategy` describing the suite as it exists today |
-| Triage (slow / flaky) | two opening lines `**Failing:**` and `**First fix:**`, then `## Findings`, then `## Fix Order` - numbered, isolation (per-test DB or rollback, tag gates) before parallelism, container consolidation before `-race` tuning, since several fixes are prerequisites for others - then `## Test Strategy` as it exists today |
+| Triage (slow / flaky) | two opening lines `**Failing:**` and `**First fix:**`, then `## Findings`, then `## Fix Order` - numbered, isolation (per-test DB or rollback, tag gates) before parallelism, container consolidation before `-race` tuning, since several fixes are prerequisites for others, and a fix with no prerequisite keeps its `## Findings` order - then `## Test Strategy` as it exists today |
 
 ```
 ## Test Strategy
@@ -338,7 +379,7 @@ Emit these headings, in this order, for the engagement:
 |-----------|---------|----------|
 ```
 
-Cell values: `Layer` is `handler | middleware | service | repository | worker | client | ci` - `client` for outbound HTTP and producer tests, `ci` for one row per CI or Makefile test invocation (`Type` and `Count` `n/a`, its flags in `Key Scenarios`). `Type` is `unit | handler | integration | job | benchmark | validation` - `validation` for a test that exercises DTO binding only, `integration` also for schema, query-plan and contention assertions, `unit` for a test of a test-local helper; table-driven is a style, named in `Key Scenarios`, not a `Type`. `Count` is test functions / subtest cases (`3 / 14`; a function with no subtests is `1 / 0`); for tests the design proposes, a delta (`+2 / +9`); when the inventory was not supplied, deltas only. `Strategy` is `function-field fake | hand-written mock | generated mock | real (container) | real (in-process broker) | real (substitute engine) | httptest server | not mocked` - `hand-written mock` covers `testify/mock` and a fixed-return stub, `real (in-process broker)` is `kfake` or `miniredis`, `real (substitute engine)` is SQLite standing in for Postgres and is always paired with a finding, `not mocked` a concrete dependency used as-is (its `Interface` cell names the type). `Package` is the package that declares the interface (the consumer, when the code follows the convention). `Builder` is `none (literal)` when tests construct the value inline. A table with no rows emits one row reading `(none)` with the reason, never an empty table. A cell the input does not supply is `unknown` and a column that does not apply to the row is `n/a`, whichever enum the column carries. `**Failing:**` names the symptoms; `**First fix:**` the one change the others depend on.
+Cell values: `Layer` is `handler | middleware | service | repository | worker | client | ci` - `client` for outbound HTTP and producer tests, `ci` for one row per CI or Makefile test invocation (`Type` and `Count` `n/a`, its flags in `Key Scenarios`). `Type` is `unit | handler | integration | job | benchmark | validation` - `validation` for a test that exercises DTO binding only, `integration` also for schema, query-plan and contention assertions, `unit` for a test of a test-local helper; table-driven is a style, named in `Key Scenarios`, not a `Type`. `Count` is test functions / subtest cases (`3 / 14`; a function with no subtests is `1 / 0`); for tests the design proposes, a delta net of the tests it replaces (`+2 / +9`); when the inventory was not supplied, deltas only. `Strategy` is `function-field fake | hand-written mock | generated mock | real (container) | real (in-process broker) | real (substitute engine) | real (external service) | httptest server | not mocked` - `hand-written mock` covers `testify/mock` and a fixed-return stub, `real (in-process broker)` is `kfake` or `miniredis`, `real (substitute engine)` is SQLite standing in for Postgres and `real (external service)` a live sandbox or shared broker, each always paired with a finding, `not mocked` a concrete dependency used as-is (its `Interface` cell names the type). `Package` is the package that declares the interface (the consumer, when the code follows the convention). `Builder` is `none (literal)` when tests construct the value inline. A table with no rows emits one row reading `(none)` with the reason, never an empty table. A cell the input does not supply is `unknown` and a column that does not apply to the row is `n/a`, whichever enum the column carries. `**Failing:**` names the symptoms; `**First fix:**` the one change the others depend on.
 
 Every finding carries exactly one label:
 
@@ -352,14 +393,10 @@ Every finding carries exactly one label:
 - Fix: {rewritten test code; for a CI or Makefile finding the corrected line; for an owned-by block the production change in one clause}
 ```
 
-Owned findings: `[Must]` when a test passes while the behavior it names is broken, fails without a code change (a timing wait, a captured signature), panics on its own failure path, races, leaks state into other tests, or a CI or Makefile setting masks failures (dropping `-race`, `-short` that never skips); `[Recommend]` otherwise. A missing test cites the production symbol as `<test file>:<missing Test...>`. Cite `file:line` when the input carries line numbers (a workflow file or Makefile is a file like any other), `file:<symbol>` when it does not; a range is `file:start-end`. Order owned findings `[Must]` first, then by file in the order the input listed them, then line. With no findings, `## Findings` holds the single line `None.` One root cause at several sites (TRUNCATE in every test) is one heading citing the first site, with the rest named on the `Defect:` line; one failure signature with one cause is one finding. A defect in the production code that a test exposes (a signature over the wrong bytes, a goroutine that outlives the request) is still reported, never dropped: one block per such defect after every owned finding, in that same order among themselves, labelled `[Must]` when it risks incorrect behaviour, data loss or a security hole and `[Recommend]` otherwise, with its `Rule:` line reading `owned by <concern>` in plain words and any enum slot it cannot fill reading `n/a`.
+Owned findings: `[Must]` when a test passes while the behavior it names is broken, fails without a code change (a timing wait, a captured signature), panics on its own failure path, races, leaks state into other tests, or a CI or Makefile setting masks failures (dropping `-race`, `-short` that never skips); `[Recommend]` otherwise - judge by consequence, not by matching the list. A missing test is cited as `<test file>:<missing Test...>`, with the untested production symbol named on the `Defect:` line. Cite `file:line` when the input carries line numbers (a workflow file or Makefile is a file like any other), `file:<symbol>` when it does not; a range is `file:start-end`. Order owned findings `[Must]` first, then by file in the order the input listed them, then line. A file the input did not name sorts as if the input listed it last. With no findings, `## Findings` holds the single line `None.` One root cause at several sites (TRUNCATE in every test) is one heading citing the first site, with the rest named on the `Defect:` line; one failure signature with one cause is one finding. A defect in the production code that a test exposes - an existing test, or one the deliverable proposes or reports missing - (a signature over the wrong bytes, a goroutine that outlives the request) is still reported, never dropped: one block per such defect after every owned finding, in that same order among themselves, labelled `[Must]` when it risks incorrect behaviour, data loss or a security hole and `[Recommend]` otherwise, with its `Rule:` line reading `owned by <concern>` in plain words and any enum slot it cannot fill reading `n/a`.
 
 ## Avoid
 
-- `time.Sleep` for sync
-- Testing private functions
-- Mocking the database
-- Missing `t.Parallel()`
 - Shared global state across tests
 - Hardcoded webhook signatures
 - `testing.Short()` as the container gate - use the build tag

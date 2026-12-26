@@ -35,6 +35,8 @@ user-invocable: false
 For expected, checkable conditions. A sentinel is a package-level `var`; a function returning a fresh struct value each call (`func ErrNotFound() error { return notFoundError{} }`) is not a sentinel - `errors.Is` compares with `==`, so it matches only while the struct is comparable and every field is equal, an accident of representation rather than an identity.
 
 ```go
+import "errors"
+
 var (
     ErrNotFound     = errors.New("not found")
     ErrUnauthorized = errors.New("unauthorized")
@@ -50,6 +52,8 @@ if errors.Is(err, ErrNotFound) { /* handle */ }
 When callers read fields off the error (a response body that shows `Remaining`, a validator that names the field). Identity alone (`errors.Is`) means a sentinel - a field-less struct type is overspecification, and one sentinel per distinct handling decision beats one per distinct message.
 
 ```go
+import "fmt"
+
 type ValidationError struct {
     Field, Message string
 }
@@ -84,7 +88,7 @@ if notFound { return nil, fmt.Errorf("userRepo.Find id=%d: %w", id, ErrNotFound)
 // Service: adds its own context, sentinel preserved through the chain
 if err != nil { return nil, fmt.Errorf("promote user %d: %w", id, err) }
 
-// Handler: delegates to centralized middleware; only a binding error is written here (the handler owns that 400's shape)
+// Handler: errors go to the centralized middleware; the handler writes a binding error itself (it owns that 400's shape)
 if err != nil { c.Error(err); return }
 ```
 
@@ -93,6 +97,12 @@ if err != nil { c.Error(err); return }
 Third-party SDK error types stop at the gateway; callers depend only on domain sentinels. The cause rides along as `%v`.
 
 ```go
+import (
+    "context"
+
+    "github.com/stripe/stripe-go/v82"
+)
+
 var (
     ErrPaymentDeclined = errors.New("payment declined")
     ErrGatewayTimeout  = errors.New("payment gateway timeout")
@@ -101,7 +111,10 @@ var (
     ErrIndeterminate   = errors.New("outcome indeterminate")
 )
 
-// stripe-go v82.1+: client-based API, ctx-first. sc := stripe.NewClient(key)
+// stripe-go v82.1+: client-based API, ctx-first
+type stripeGateway struct{ sc *stripe.Client } // stripe.NewClient(key)
+type ChargeRequest struct{ ID string }
+
 func (g *stripeGateway) Charge(ctx context.Context, req ChargeRequest) error {
     params := &stripe.PaymentIntentCreateParams{ /* ... */ }
     params.SetIdempotencyKey(req.ID) // the same key on every attempt is what makes a retry safe
@@ -110,16 +123,19 @@ func (g *stripeGateway) Charge(ctx context.Context, req ChargeRequest) error {
 
     var stripeErr *stripe.Error
     if errors.As(err, &stripeErr) {
-        switch stripeErr.Code {
-        case stripe.ErrorCodeCardDeclined:
+        switch {
+        case stripeErr.Type == stripe.ErrorTypeCard: // card_declined, expired_card, incorrect_cvc, ...
             return fmt.Errorf("charge %s: %w: %v", req.ID, ErrPaymentDeclined, err)
-        case stripe.ErrorCodeRateLimit:
+        case stripeErr.Code == stripe.ErrorCodeRateLimit:
             return fmt.Errorf("charge %s: %w: %v", req.ID, ErrRetryable, err)
+        case stripeErr.Code == stripe.ErrorCodeIdempotencyKeyInUse: // the first attempt is still running
+            return fmt.Errorf("charge %s: %w: %v", req.ID, ErrIndeterminate, err)
         }
     }
     // Anything that is not a Stripe-decoded rejection may have reached Stripe: a deadline, a reset
     // connection, the SDK's own timeout, a 5xx after send, a Canceled that fired after the write.
-    // All of it is indeterminate - resolve by read or same-key re-send, never a blind retry.
+    // All of it is indeterminate, never a blind retry: no response - re-send with the same key;
+    // a decoded 5xx - resolve by a read.
     if stripeErr == nil || stripeErr.HTTPStatusCode >= 500 {
         return fmt.Errorf("charge %s: %w: %w: %v", req.ID, ErrIndeterminate, ErrGatewayTimeout, err)
     }
@@ -136,6 +152,13 @@ func (g *stripeGateway) Charge(ctx context.Context, req ChargeRequest) error {
 Not every dependency exposes a matchable type. Extract the code first, then map it:
 
 ```go
+import (
+    "github.com/jackc/pgerrcode" // its own module, not part of pgx
+    "github.com/jackc/pgx/v5/pgconn"
+    "google.golang.org/grpc/codes"
+    "google.golang.org/grpc/status"
+)
+
 var ErrUpstreamDown = errors.New("upstream unavailable")
 
 // gRPC - status.Code returns codes.Unknown for non-status errors, so it is safe as the discriminator
@@ -144,14 +167,14 @@ case codes.NotFound:    return fmt.Errorf("%s: %w: %v", op, ErrNotFound, err)
 case codes.Unavailable: return fmt.Errorf("%s: %w: %w: %v", op, ErrRetryable, ErrUpstreamDown, err)
 }
 
-// Postgres - SQLSTATE off the driver error (pgx v5: github.com/jackc/pgx/v5/pgconn)
+// Postgres - SQLSTATE off the driver error (pgx v5)
 var pgErr *pgconn.PgError
 if errors.As(err, &pgErr) && pgErr.Code == pgerrcode.UniqueViolation { // "23505"
     return fmt.Errorf("%s: %w: %v", op, ErrConflict, err)
 }
 ```
 
-With `gorm.Config{TranslateError: true}` GORM replaces the driver error for the codes the dialector maps (23505 -> `gorm.ErrDuplicatedKey`, 23503 -> `gorm.ErrForeignKeyViolated`); match those with `errors.Is` - `errors.As(&pgErr)` no longer fires for them, and an unmapped SQLSTATE still arrives as `*pgconn.PgError`.
+With `gorm.Config{TranslateError: true}` GORM translates the driver error for the codes the dialector maps (23505 -> `gorm.ErrDuplicatedKey`, 23503 -> `gorm.ErrForeignKeyViolated`); match those with `errors.Is`, never `errors.As(&pgErr)` - `gorm.io/driver/mysql` and `gorm.io/driver/postgres` before v1.6.2 drop the driver error, and postgres v1.6.2+ wraps it beside the sentinel. An unmapped SQLSTATE still arrives as `*pgconn.PgError`.
 
 ### Retryable Classification (multi-`%w`, Go 1.20+)
 
@@ -188,6 +211,13 @@ return errors.Join(errs...) // nil when errs is empty
 ### Gin Centralized Error Middleware
 
 ```go
+import (
+    "log/slog"
+    "net/http"
+
+    "github.com/gin-gonic/gin"
+)
+
 func ErrorMiddleware() gin.HandlerFunc {
     return func(c *gin.Context) {
         c.Next()
@@ -215,7 +245,7 @@ func ErrorMiddleware() gin.HandlerFunc {
         case errors.Is(err, ErrForbidden):
             status, msg = http.StatusForbidden, "forbidden"
         case errors.Is(err, ErrIndeterminate):
-            status, msg = http.StatusAccepted, "pending" // outcome unknown: hand back the pending resource, never a retryable 5xx
+            status, msg = http.StatusAccepted, "pending" // outcome unknown: never a retryable 5xx; a handler that can return the pending resource writes the 202 itself
         case errors.Is(err, ErrRetryable), errors.Is(err, ErrGatewayTimeout), errors.Is(err, ErrUpstreamDown):
             status, msg = http.StatusServiceUnavailable, "service temporarily unavailable"
         case errors.Is(err, ErrGatewayFailure):
@@ -231,7 +261,7 @@ func ErrorMiddleware() gin.HandlerFunc {
 }
 ```
 
-Every sentinel the service can return has a case here; an unmapped expected condition falls to 500 and an error-level log. `gin.Recovery()` records a panic in `c.Errors` only for a dead-connection panic (broken pipe or connection reset by peer); every other panic becomes a bare `AbortWithStatus(500)` this middleware never sees. Return errors instead of panicking. A handler with partial-success semantics (batch import) writes its own multi-status response and does not call `c.Error` at all; one `c.Errors.Last()` cannot express "412 of 500 rows succeeded".
+Every sentinel the service can return has a case here; an unmapped expected condition falls to 500 and an error-level log. `gin.Recovery()` records a panic in `c.Errors` only for a dead-connection panic (broken pipe or connection reset by peer; from Gin v1.12 also `http.ErrAbortHandler`); every other panic becomes a bare `AbortWithStatus(500)` this middleware never sees. Return errors instead of panicking. A handler with partial-success semantics (batch import) writes its own multi-status response and does not call `c.Error` at all; one `c.Errors.Last()` cannot express "412 of 500 rows succeeded".
 
 A webhook handler's status is a protocol: `2xx` acknowledges and the provider stops redelivering, `5xx` asks for redelivery, and a signature failure is `400`; Stripe retries every non-2xx for up to 3 days, so a wrong secret shows as sustained 400s, and the only response that stops redelivery is the 2xx a bad signature must never receive.
 
@@ -249,7 +279,7 @@ Emit these headings, in this order, for the engagement:
 
 | Engagement | Headings |
 |------------|----------|
-| Design / implementation | `## Error Design` with `### Sentinels`, `### Custom Types`, `### Layer Mapping`, `### External Classification` |
+| Design / implementation | `## Error Design` with `### Sentinels`, `### Custom Types`, `### Layer Mapping`, `### External Classification`; code follows the tables, each block under a `###` heading naming it, and each decision no table holds is one sentence under the tables. A design handed existing code that violates a Rule emits `## Findings` first. |
 | Review | `## Findings`, then `## Error Design` holding `### Layer Mapping` and, when the input includes an external call, `### External Classification`, both describing the code as it exists today (the target state lives in each finding's `Fix`) |
 
 ```
@@ -272,7 +302,7 @@ Emit these headings, in this order, for the engagement:
 |----------------|--------------|------------|
 ```
 
-Cell values: `Declared In` is the package (one row per sentinel). `Matched By` is `errors.Is` or `errors.As` plus the layer that matches it (`errors.Is, middleware`). Layer Mapping has one row per layer per path through it - `Capture` via HTTP and `Capture` via the worker are two rows. `Input` is the error the layer receives (a driver type, a sentinel from the layer below, a `context` error); `Output` is what it returns (the sentinel or type it wraps to) or `handled (<what is returned instead>)` when it consumes the error. `Surface Result` is what the outermost caller sees on that path - an HTTP status, a worker decision, a process exit code (a CLI, a `log.Fatal`), or for a webhook route the status plus `ack` / `redeliver`. Worker decisions are `Retry | Drop | DeadLetter | Resolve`: on Asynq `Retry` = return the error, `Drop` = return nil, `DeadLetter` = wrap `asynq.SkipRetry` (archived at once, no retries), `Resolve` = an indeterminate outcome the handler must look up before deciding; on a Kafka consumer `Drop` = commit, `DeadLetter` = produce to the DLQ topic then commit, `Retry` = re-process in the handler loop with backoff, then `DeadLetter` - an uncommitted record is not redelivered to the same running consumer. `Retryable?` is `Yes | No | Indeterminate`. `External Error` covers anything crossing into the package: third-party SDK, gRPC status, driver/SQLSTATE, `context` errors. A table with no rows emits `None.` rather than being dropped; a cell the input does not supply is `unknown` and a column that does not apply to the row is `n/a`, whichever enum the column carries - a layer the input names but does not show gets one row of `unknown` cells.
+Cell values: `Declared In` is the package (one row per sentinel). `Matched By` is `errors.Is` or `errors.As` plus the layer that matches it (`errors.Is, middleware`). Layer Mapping has one row per layer, per entry point the input shows reaching it, per distinct `Output` - `Capture` via HTTP and `Capture` via the worker are separate rows; inputs mapped to one output share a row. `Input` is the error the layer receives (a driver type, a sentinel from the layer below, a `context` error); `Output` is what it returns (the sentinel or type it wraps to) or `handled (<what is returned instead>)` when it consumes the error. `Surface Result` is what the outermost caller sees on that path - an HTTP status, a worker decision, a process exit code (a CLI, a `log.Fatal`), or for a webhook route the status plus `ack` / `redeliver`. Worker decisions are `Retry | Drop | DeadLetter | Resolve`: on Asynq `Retry` = return the error, `Drop` = return nil, `DeadLetter` = wrap `asynq.SkipRetry` (archived at once, no retries), `Resolve` = an indeterminate outcome the handler must settle (a lookup, or a same-key re-send) before deciding; on a Kafka consumer `Drop` = commit, `DeadLetter` = produce to the DLQ topic then commit, `Retry` = re-process in the handler loop with backoff, then `DeadLetter` (a dependency down for every record stops the consumer - `go-messaging-patterns`) - an uncommitted record is not redelivered to the same running consumer. `Retryable?` is `Yes | No | Indeterminate` (on a review: as coded). `External Error` covers anything crossing into the package: third-party SDK, gRPC status, driver/SQLSTATE, `context` errors. A table with no rows emits `None.` rather than being dropped; a cell the input does not supply is `unknown` and a column that does not apply to the row is `n/a`, whichever enum the column carries - on a review a layer the input names but does not show gets one row of `unknown` cells, and on a design a layer still to be written is a row of the design.
 
 Every finding carries exactly one label:
 
@@ -286,7 +316,7 @@ Every finding carries exactly one label:
 - Fix: {concrete edit}
 ```
 
-Owned findings: `[Must]` when the defect loses information the caller needs (severed chain, swallowed error, string-matched status, a failure after a side effect that is only logged), corrupts state, panics on a reachable path, reaches the client with internal detail, or answers a processed webhook event with a status the sender redelivers; `[Recommend]` otherwise. Cite `file:line` when the input carries line numbers, `file:<symbol>` when it does not; a range is `file:start-end`. Order owned findings `[Must]` first, then by file in the order the input listed them, then line. With no findings, `## Findings` holds the single line `None.` One root cause at several sites is one heading citing the first site, with the rest named on the `Defect:` line. A defect this skill does not own (a detached goroutine, a signature computed over the wrong bytes, a transaction held open) is still reported, never dropped: one block per such defect after every owned finding, in that same order among themselves, labelled `[Must]` when it risks incorrect behaviour, data loss or a security hole and `[Recommend]` otherwise, with its `Defect:` line reading `owned by <concern>` in plain words and any enum slot it cannot fill reading `n/a`.
+Owned findings: `[Must]` when the defect loses information the caller needs (severed chain, swallowed error, string-matched status, a failure after a side effect that is only logged), corrupts state, panics on a reachable path, reaches the client with internal detail, or answers a processed webhook event with a status the sender redelivers; `[Recommend]` otherwise. Cite `file:line` when the input carries line numbers, `file:<symbol>` when it does not; a range is `file:start-end`. Order owned findings `[Must]` first, then by file in the order the input listed them, then line. A file the input did not name sorts as if the input listed it last. With no findings, `## Findings` holds the single line `None.` One root cause at several sites is one heading citing the first-sorted site, with the rest named on the `Defect:` line. A defect this skill does not own (a detached goroutine, a signature computed over the wrong bytes, a transaction held open) is still reported, never dropped: one block per such defect after every owned finding, in that same order among themselves, labelled `[Must]` when it risks incorrect behaviour, data loss or a security hole and `[Recommend]` otherwise, with its `Defect:` line reading `owned by <concern>` in plain words and any enum slot it cannot fill reading `n/a`.
 
 ## Avoid
 

@@ -67,6 +67,11 @@ const (
 Crossing DB, JSON and logs with one vocabulary - a hand-written table when the token must parse back:
 
 ```go
+import (
+    "database/sql/driver"
+    "fmt"
+)
+
 var statusNames = [...]string{"unknown", "pending", "paid", "shipped", "cancelled"}
 
 func (s OrderStatus) String() string {
@@ -98,13 +103,15 @@ func (s *OrderStatus) parse(tok string) error {
 }
 ```
 
-`encoding/json` never calls `Value`/`Scan`, and `database/sql` never calls `MarshalText` - each boundary needs its own method, all reading one table so the vocabulary cannot drift. Reject out-of-range values in `Value()` and `MarshalText()` rather than persisting `OrderStatus(9)`.
+`encoding/json` never calls `Value`/`Scan`, and `database/sql` never calls `MarshalText` - each boundary needs its own method, all reading one table so the vocabulary cannot drift. Reject out-of-range values in `Value()` and `MarshalText()` rather than persisting `OrderStatus(9)`. An existing string-backed status is already one vocabulary across those boundaries - keep the strings and name the type when it has none (`type Status string`; `""` is its unset value).
 
 ### Struct tag conventions
 
 One struct often carries tags for multiple consumers - keep the order consistent so they scan top-to-bottom:
 
 ```go
+import "time"
+
 type User struct {
     ID        int64  `json:"id"          gorm:"primaryKey"             db:"id"`
     Email     string `json:"email"       gorm:"uniqueIndex;not null"   db:"email"`
@@ -121,6 +128,11 @@ type User struct {
 ### Functional options
 
 ```go
+import (
+    "errors"
+    "log/slog"
+)
+
 type Server struct {
     addr     string
     timeout  time.Duration
@@ -159,6 +171,8 @@ Three or more optional knobs with sensible defaults. For 0-2 knobs a `Config` st
 Threshold: 3+ real instantiations, or an `interface{}` + type switch the generic removes. One or two instantiations is the Bad case (`Result[T]`, `Repo[T]` alike - any generic type or function); a family of near-identical types (11 repositories over one storage API) is the Good case even with no type switch in sight. One instantiation visible in the files under review is a `[Recommend]` that names the file to check for others.
 
 ```go
+import "gorm.io/gorm"
+
 // Bad - generics for a single concrete type (no callers benefit)
 type Repo[T any] struct{ db *gorm.DB }
 func (r *Repo[T]) Find(id int64) (*T, error) { ... }
@@ -176,6 +190,8 @@ ids := MapSlice(users, func(u User) int64 { return u.ID })
 Constraints worth knowing: `comparable` for map keys / equality, `cmp.Ordered` (Go 1.21+) for anything `<` works on - with the builtin `min`/`max` there is no reason to hand-roll either:
 
 ```go
+import "cmp"
+
 func Clamp[T cmp.Ordered](v, lo, hi T) T { return min(max(v, lo), hi) }
 ```
 
@@ -215,6 +231,8 @@ func Charge(orderID OrderID, userID UserID) error
 Embedding forwards the embedded type's methods to the outer type:
 
 ```go
+import "context"
+
 type loggingStore struct {
     Store            // forwards Get, List, Delete untouched
     log *slog.Logger
@@ -241,6 +259,8 @@ i = 2
 `for { defer x }` is a common bug - defers accumulate until the enclosing **function** returns, not the loop iteration:
 
 ```go
+import "os"
+
 // Bad - file handles leak until DoWork returns
 func DoWork(paths []string) error {
     for _, p := range paths {
@@ -277,7 +297,8 @@ When a type crosses a boundary (log, JSON, DB), implement the interface the cons
 | `slog.LogValuer` (redaction, every handler) | `LogValue() slog.Value` |
 | `encoding/json`, slog `JSONHandler` (`Any` values) | `MarshalText`/`UnmarshalText`, or `MarshalJSON`/`UnmarshalJSON` for non-string shapes |
 | `database/sql` | `Value() (driver.Value, error)` / `Scan(v any) error` |
-| `encoding.TextMarshaler` consumers (env, YAML, query strings) | `MarshalText` / `UnmarshalText` |
+| `encoding.TextMarshaler` consumers (env, YAML, Echo query binding) | `MarshalText` / `UnmarshalText` |
+| Gin query / form / URI binding | `UnmarshalParam(string) error`; `UnmarshalText` only with `parser=encoding.TextUnmarshaler` in the `form:` / `uri:` tag (Gin 1.12+) |
 
 slog's `JSONHandler` encodes `Any` values with `encoding/json`, so an `iota` enum logs as a number unless it has `MarshalText` - `String()` alone makes logs readable only on the `TextHandler`.
 
@@ -322,9 +343,9 @@ Implementation or written recommendation - one row per shape decision, ordered a
 | Embedded file | `go:embed migrations/*.sql` | ship in binary | - |
 ```
 
-`Rejected` names the alternative and why it loses, or `-` when none was in play. Code for a decision goes below the table under a `### <Concern>` heading repeating the row's `Concern` text exactly, in the same order as the rows. A secret-holding field changes type in place (`APIKey Token`), not behind a wrapper struct. An implementation handed existing code that violates a Rule emits `## Findings` first, then the table.
+`Rejected` names the alternative and why it loses, or `-` when none was in play. Code for a decision goes below the table under a `### <Concern>` heading repeating the row's `Concern` text exactly, in the same order as the rows. A secret-holding field changes type in place (`APIKey Token`), not behind a wrapper struct. An implementation handed existing code emits `## Findings` first - what a Review of that code reports - then the table, and fixes those in the declarations the request edits; the rest stay listed.
 
-Review - one block per non-idiomatic shape. A convention the input establishes (logrus throughout, `validate:` tags) is one line above the first finding: `Convention: <what>, kept`. Every finding carries exactly one label:
+Review - one block per non-idiomatic shape. A convention the input establishes (logrus throughout, `validate:` tags read by a standalone `validator.New()`) is one line above the first finding: `Convention: <what>, kept`. Every finding carries exactly one label:
 
 ```
 ## Findings
@@ -336,7 +357,7 @@ Review - one block per non-idiomatic shape. A convention the input establishes (
 - Recommendation: {concrete edit}
 ```
 
-Owned findings: `[Must]` when the shape is a live defect - it loses data, crashes on a request path (a start-time fail-fast is not a crash), leaks a secret, makes a code path unreachable, or holds a resource past its scope (a `context.Context` field, a `defer` in a loop over many files). Those are examples, not the whole set: judge by consequence, not by matching the list. `[Recommend]` when the shape only costs clarity or future flexibility (an alias, a constructor returning an interface, a one-instantiation generic); a zero value that is a live state is `[Must]` when a missing or unset column then reads as that state. Cite `file:line` when the input carries line numbers, `file:<symbol>` when it does not (a missing doc comment cites the identifier); a range is `file:start-end`. Order owned findings `[Must]` first, then by file in the order the input listed them, then by start line. One shape at several sites, in one file or many, is one heading citing the first site, with the rest named on the `Code:` line. A defect in a file the input did not name is still a block, its heading suffixed `_(out of scope)_`. A defect this skill does not own (an unparameterised query, `InsecureSkipVerify`, a sentinel built as a function, an ignored error) is still reported, never dropped: one block per such defect after every owned finding, in that same order among themselves, labelled `[Must]` when it risks incorrect behaviour, data loss or a security hole and `[Recommend]` otherwise, with its `Non-idiomatic because:` line reading `owned by <concern>` in plain words and any enum slot it cannot fill reading `n/a`. With no findings, emit `No non-idiomatic shapes found.`
+Owned findings: `[Must]` when the shape is a live defect - it loses data, crashes on a request path (a start-time fail-fast is not a crash), leaks a secret, makes a code path unreachable, or holds a resource past its scope (a `context.Context` field, a `defer` in a loop over many files). Those are examples, not the whole set: judge by consequence, not by matching the list. `[Recommend]` when the shape only costs clarity or future flexibility (an alias, a constructor returning an interface, a one-instantiation generic); a zero value that is a live state is `[Must]` when a missing or unset column then reads as that state. Cite `file:line` when the input carries line numbers, `file:<symbol>` when it does not (a missing doc comment cites the identifier); a range is `file:start-end`. Order owned findings `[Must]` first, then by file in the order the input listed them, then by start line. One shape at several sites, in one file or many, is one heading citing the first site, with the rest named on the `Code:` line. A file the input did not name sorts as if the input listed it last, and its headings carry the suffix `_(out of scope)_`. A defect this skill does not own (an unparameterised query, `InsecureSkipVerify`, a sentinel built as a function, an ignored error) is still reported, never dropped: one block per such defect after every owned finding, in that same order among themselves, labelled `[Must]` when it risks incorrect behaviour, data loss or a security hole and `[Recommend]` otherwise, with its `Non-idiomatic because:` line reading `owned by <concern>` in plain words and any enum slot it cannot fill reading `n/a`. With no findings, emit `No non-idiomatic shapes found.`
 
 ## Avoid
 

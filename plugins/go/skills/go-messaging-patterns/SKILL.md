@@ -20,7 +20,7 @@ user-invocable: false
 
 ## Rules
 
-- Handlers must be idempotent - check state before acting (at-least-once delivery). A status guard is check-then-act and can still race a redelivery; when the side effect leaves the process (a charge, an email), carry an idempotency key derived from the entity ID so the provider deduplicates what the guard misses
+- Handlers must be idempotent - check state before acting (at-least-once delivery). A status guard that reads then acts can still race a redelivery (an atomic conditional `UPDATE` closes that race for the row, not for a side effect outside the database); when the side effect leaves the process (a charge, an email), carry an idempotency key derived from the entity ID so the provider deduplicates what the guard misses; a provider with no dedupe key (SMTP) leaves a choice the design states - claim a unique-keyed row before the send (at-most-once) or mark after it (a rare duplicate)
 - Payloads carry IDs / primitives, never structs with unexported fields or DB models
 - Configure max retries, timeout, and dead-letter strategy per task type. A task with no timeout holds a worker slot for the broker's default and starves every queue on that server
 - `task Timeout < server ShutdownTimeout < platform grace period`. Asynq's `ShutdownTimeout` defaults to 8s; when it expires the server cancels the task's `ctx` and requeues the task straight to `pending`, and a SIGKILL after the grace period leaves it to lease expiry, which the recoverer counts as an attempt (retry set, or archived once `Retried >= MaxRetry`) - either way a surviving task is redelivered, which is how a non-idempotent handler duplicates its side effect on every rolling deploy
@@ -34,6 +34,13 @@ user-invocable: false
 ### Asynq Task Definition
 
 ```go
+import (
+    "encoding/json"
+    "time"
+
+    "github.com/hibiken/asynq"
+)
+
 const TypeProcessOrder = "order:process"
 
 type ProcessOrderPayload struct {
@@ -57,6 +64,12 @@ func NewProcessOrderTask(orderID string) (*asynq.Task, error) {
 Enqueueing inside a transaction can race the commit - the worker may pick the task up before the row is visible.
 
 ```go
+import (
+    "errors"
+    "fmt"
+    "log/slog"
+)
+
 order, err := s.repo.Create(ctx, req) // commits internally
 if err != nil { return nil, fmt.Errorf("create order: %w", err) }
 
@@ -77,11 +90,13 @@ Asynq's persistence protects a task that reached Redis - given AOF (`appendonly 
 Asynq retries by default. Wrap permanent errors with `asynq.SkipRetry`; resolve indeterminate ones before deciding.
 
 ```go
+import "context"
+
 func HandleProcessOrder(repo OrderRepository, svc FulfillmentService) asynq.HandlerFunc {
     return func(ctx context.Context, t *asynq.Task) error {
         var p tasks.ProcessOrderPayload
         if err := json.Unmarshal(t.Payload(), &p); err != nil {
-            // carry the cause - bare SkipRetry leaves a blank dead-task log
+            // carry the cause - bare SkipRetry archives the task with only "skip retry for the task"
             return fmt.Errorf("unmarshal payload: %v: %w", err, asynq.SkipRetry) // permanent
         }
 
@@ -116,6 +131,8 @@ func HandleProcessOrder(repo OrderRepository, svc FulfillmentService) asynq.Hand
 ### Server with Queue Priorities
 
 ```go
+import "log"
+
 srv := asynq.NewServer(
     asynq.RedisClientOpt{Addr: cfg.RedisAddr},
     asynq.Config{
@@ -134,7 +151,7 @@ mux.HandleFunc(tasks.TypeProcessOrder, handlers.HandleProcessOrder(repo, svc))
 if err := srv.Run(mux); err != nil { log.Fatalf("asynq: %v", err) } // Run blocks, traps SIGTERM/SIGINT, and shuts down itself
 ```
 
-`srv.Run` installs its own signal handler; `srv.Shutdown()` is for the `srv.Start` form, and either waits at most `ShutdownTimeout` for in-progress tasks. Asynq's per-task timeout defaults to 30 minutes when `asynq.Timeout` is unset, so an untimed task holds its worker slot for that long. A task that genuinely needs longer than the grace period allows cannot be made legal by raising `Timeout` - split it into chunks that each fit, each chunk persisting its progress so a redelivery resumes.
+`srv.Run` installs its own signal handler; `srv.Shutdown()` is for the `srv.Start` form, and either waits at most `ShutdownTimeout` for in-progress tasks. Asynq's per-task timeout defaults to 30 minutes when neither `asynq.Timeout` nor `asynq.Deadline` is set, so an untimed task holds its worker slot for that long. A task that genuinely needs longer than the grace period allows cannot be made legal by raising `Timeout` - split it into chunks that each fit, each chunk persisting its progress so a redelivery resumes.
 
 ### Scheduled Tasks
 
@@ -150,6 +167,8 @@ if err := scheduler.Run(); err != nil { log.Fatalf("scheduler: %v", err) }
 ### Kafka Consumer (franz-go)
 
 ```go
+import "github.com/twmb/franz-go/pkg/kgo"
+
 client, err := kgo.NewClient(
     kgo.SeedBrokers(brokers...),
     kgo.ConsumerGroup(groupID),
@@ -163,7 +182,7 @@ for {
     fetches := client.PollFetches(ctx)
     if fetches.IsClientClosed() || ctx.Err() != nil { return nil }
     fetches.EachError(func(_ string, _ int32, err error) {
-        slog.Error("kafka fetch error", "err", err) // transient: the next poll retries; never log.Fatal here
+        slog.Error("kafka fetch error", "err", err) // franz-go retries leader changes itself: this is an outage or a non-retryable error (a missing ACL) that repeats until fixed - alert, never log.Fatal
     })
     // EachRecord cannot break, so latch the first unresolvable error and skip the
     // rest rather than committing offsets for work that never happened.
@@ -181,9 +200,11 @@ for {
 
 ### Dead-Letter Queue
 
-A record that can never succeed must leave the partition, or it blocks its own partition indefinitely - the poison-message wedge (other partitions keep moving, so lag shows as one stuck partition). Bound both exits: permanent errors go straight to the DLQ, transient ones get a fixed attempt budget and then follow. A failure every record would share (the store is down) is neither: return it and halt - parking then drains valid records into the DLQ.
+A record that can never succeed must leave the partition, or it blocks its own partition indefinitely - the poison-message wedge (in a sequential poll loop like the one above every partition assigned to that member stalls with it; only per-partition handling shows one stuck partition). Bound both exits: permanent errors go straight to the DLQ, transient ones get a fixed attempt budget and then follow. A failure every record would share (the store is down) is neither: return it and halt - parking then drains valid records into the DLQ.
 
 ```go
+import "strconv"
+
 // Returns nil when the record is resolved - processed, or parked in the DLQ.
 // Non-nil only when neither was possible, because the alternative is committing
 // an offset for work that never happened.
@@ -211,6 +232,8 @@ Alert on DLQ depth and on Asynq's archived set; a task failing its full retry bu
 ### In-Process Worker Pool
 
 ```go
+import "golang.org/x/sync/errgroup"
+
 g, ctx := errgroup.WithContext(ctx)
 for range concurrency {
     g.Go(func() error {
@@ -234,6 +257,8 @@ return g.Wait()
 Dual-write to DB + broker is not atomic. Write the event row in the same transaction; a relay publishes:
 
 ```go
+import "github.com/jackc/pgx/v5"
+
 // In the business transaction
 var order Order
 err := s.db.RunInTx(ctx, func(tx pgx.Tx) error {
@@ -249,7 +274,7 @@ err := s.db.RunInTx(ctx, func(tx pgx.Tx) error {
 
 // Relay (separate goroutine/process; consumers stay idempotent under double-delivery).
 // ClaimPending is one UPDATE ... WHERE id IN (SELECT ... FOR UPDATE SKIP LOCKED) RETURNING * that
-// sets status = 'processing' and claimed_at (see go-data-access): the row lock ends with the claiming transaction (autocommit here, so with the statement),
+// sets status = 'processing' and claimed_at (PostgreSQL; the MySQL claim and the rest are in go-data-access): the row lock ends with the claiming transaction (autocommit here, so with the statement),
 // so the claim must be the mark - a bare SELECT double-publishes once the relay has two replicas.
 // Rows whose claimed_at is older than the lease (5 min) are re-claimable: that is the retry path.
 events, err := r.outboxRepo.ClaimPending(ctx, 100)
@@ -283,7 +308,7 @@ Emit these headings, in this order, for the engagement:
 
 | Engagement | Headings |
 |------------|----------|
-| Design | `## Messaging Design` with the five tables; code for each new task, consumer, relay or inbound handler follows under `### <Task, loop or inbound handler>` headings in table order; decisions with no column (grace-period change, worker `Concurrency` against the DB pool share - sizing in `go-data-access`, outbox vs sweep) are one sentence each under the tables |
+| Design | `## Messaging Design` with the five tables; code for each new or changed task, producer, consumer, relay or inbound handler follows under `### <Task, producer, loop or inbound handler>` headings in table order; decisions with no column (outbox vs sweep) are one sentence each under the tables; a grace-period change and worker `Concurrency` against the DB pool share (sizing in `go-data-access`) are `Lifecycle` rows. A design handed existing code that violates a Rule emits `## Findings` first. |
 | Review | `## Findings`, then `## Messaging Design` describing the system as it exists today |
 | Incident | two opening lines `**Failing:**` and `**First fix:**`, then `## Findings`, then `## Messaging Design` as it exists today |
 
@@ -311,7 +336,7 @@ Emit these headings, in this order, for the engagement:
 |---------|-------|-----------|
 ```
 
-Cell values: `Classification` is `Transient | Permanent | Indeterminate | Ignore | Fatal` - `Ignore` for work that is no longer needed (entity deleted), `Fatal` for "cannot process and cannot park" or a dependency down for every record, which must stop the consumer rather than commit; on a review or incident it is the class the code **gives** the error today (a bare `return err` is `Transient`), and the intended class goes in the finding's `Fix`. `Idempotency Check` is `status guard | provider key | inbox row | none`; a handler with two checks lists both joined by `+`. `Delivery` is `at-least-once | at-most-once | effectively-once` - `at-most-once` when an offset can be committed or a task marked done while its side effect is still in flight (autocommit or commit-on-revoke with handling that outlives the next poll, `GreedyAutoCommit`, an async produce followed by the mark); `effectively-once` is at-least-once plus an inbox row or provider key on every side effect; `unknown` when the consumer is not visible. `Producer` is this service's loop or binary, or `external`; a DLQ topic's producer is the consumer that parks into it. `Outbox?` is `Yes | No | n/a (external producer)` - `unknown` when the relay is visible but its insert site is not. `Consumer Group` is `none` for a topic this service only produces. `Timeout` and `MaxRetry` state the effective value, naming the default when unset (Asynq: `MaxRetry` 25, `Timeout` 30 min). A task that cannot finish inside the grace period checkpoints per unit and re-enqueues its remainder; its `Timeout` still sits under `ShutdownTimeout`. `Fatal` is a consumer-loop class; a startup `log.Fatalf` is not a classification row. A task type enqueued with no registered handler keeps its `Task Types` row, `Idempotency Check` reading `none`. `Dispatch Timing` has one row per enqueue site; a task type defined but never enqueued reads `never enqueued`; an inbound event (webhook, consumed record) reads `on receipt, inside the inbox transaction`. `Lifecycle` has one row per setting per process (`ShutdownTimeout`, `Concurrency`, queue weights, the platform grace period) and one row per loop that is not a broker task (outbox relay, consumer with its commit mode, ticker, scheduler entry), naming its owner and exit. On a design engagement an existing task kept as-is is marked `(existing)`. A table with no rows (no Kafka, no Asynq) keeps its heading and holds the single line `None.` A cell the input does not supply is `unknown` and a column that does not apply to the row is `n/a`, whichever enum the column carries. `**Failing:**` names the symptom; `**First fix:**` the one change that stops it - the rest follow in `## Findings` order.
+Cell values: `Classification` is `Transient | Permanent | Indeterminate | Ignore | Fatal` - `Ignore` for work that is no longer needed (entity deleted), `Fatal` for "cannot process and cannot park" or a dependency down for every record, which must stop the consumer rather than commit; on a review or incident it is the class the code **gives** the error today (a bare `return err` is `Transient`), and the intended class goes in the finding's `Fix`. `Idempotency Check` is `status guard | provider key | inbox row | none` - an atomic conditional `UPDATE` is a `status guard`, a claim row in a unique-keyed table an `inbox row`; a handler with two checks lists both joined by `+`. `Delivery` is `at-least-once | at-most-once | effectively-once` - `at-most-once` when an offset can be committed or a task marked done while its side effect is still in flight (autocommit or commit-on-revoke with handling that outlives the next poll, `GreedyAutoCommit`, an async produce followed by the mark); `effectively-once` is at-least-once plus, on every side effect, a provider key or an inbox row committed in the same transaction as the effect (a claim row committed before an external send is `at-most-once`); `unknown` when the consumer is not visible. `Producer` is this service's loop or binary, or `external`; a DLQ topic's producer is the consumer that parks into it. `Outbox?` is `Yes | No | n/a (external producer)` - `unknown` when the relay is visible but its insert site is not. `Consumer Group` is `none` for a topic this service only produces. `Timeout` and `MaxRetry` state the effective value, naming the default when unset (Asynq: `MaxRetry` 25, `Timeout` 30 min with no `Deadline` either). A task that cannot finish inside the grace period checkpoints per unit and re-enqueues its remainder; its `Timeout` still sits under `ShutdownTimeout`. `Fatal` is a consumer-loop class; a startup `log.Fatalf` is not a classification row. A task type enqueued with no registered handler keeps its `Task Types` row, `Idempotency Check` reading `none`. `Dispatch Timing` has one row per enqueue site; a task type defined but never enqueued reads `never enqueued`; an inbound event (webhook, consumed record) reads `on receipt, inside the inbox transaction`. `Lifecycle` has one row per setting per process (`ShutdownTimeout`, `Concurrency`, queue weights, the platform grace period) and one row per loop that is not a broker task (outbox relay, consumer with its commit mode, ticker, scheduler entry), naming its owner and exit. On a design engagement an existing task kept as-is is marked `(existing)`. A table with no rows (no Kafka, no Asynq) keeps its heading and holds the single line `None.`; on another broker `Kafka Topics` holds its subjects, streams or exchanges under the same columns. A cell the input does not supply is `unknown` and a column that does not apply to the row is `n/a`, whichever enum the column carries. `**Failing:**` names the symptom; `**First fix:**` the one change that stops it - with several symptoms, the one losing or duplicating work now - and the rest follow in `## Findings` order.
 
 Every finding carries exactly one label:
 
@@ -325,10 +350,10 @@ Every finding carries exactly one label:
 - Fix: {concrete edit}
 ```
 
-Owned findings: `[Must]` for a duplicated or lost side effect, a dropped dispatch (including an enqueue client that can be nil), a wedged or unboundedly lagging consumer, a queue starved by untimed work, an unbounded retry, work lost on deploy, or a panic in a handler or consumer goroutine; `[Recommend]` otherwise - judge by consequence, not by matching the list. Cite `file:line` when the input carries line numbers (a Kubernetes manifest is a file like any other), `file:<symbol>` or the task type / subsystem when the input is incident evidence; a range is `file:start-end`. Order owned findings `[Must]` first, then by file in the order the input listed them, then line. With no findings, `## Findings` holds the single line `None.` One root cause at several sites (the same unguarded handler shape in three task types) is one heading citing the first site, with the rest named on the `Defect:` line; when distinct findings share one cause, say so - fixing idempotency and timeouts usually collapses most of an incident's list. An incident question is answered inside the `Defect:` line of the finding it concerns. A defect this skill does not own (webhook authentication, the HTTP handling of a webhook, DB pool sizing) is still reported, never dropped: one block per such defect after every owned finding, in that same order among themselves, labelled `[Must]` when it risks incorrect behaviour, data loss or a security hole and `[Recommend]` otherwise, with its `Rule:` line reading `owned by <concern>` in plain words and any enum slot it cannot fill reading `n/a`.
+Owned findings: `[Must]` for a duplicated or lost side effect, a dropped dispatch (including an enqueue client that can be nil), a wedged or unboundedly lagging consumer, a queue starved by untimed work, an unbounded retry, work lost on deploy, or a panic in a handler or consumer goroutine; `[Recommend]` otherwise - judge by consequence, not by matching the list. Cite `file:line` when the input carries line numbers (a Kubernetes manifest is a file like any other), `file:<symbol>` or the task type / subsystem when the input is incident evidence; a range is `file:start-end`. Order owned findings `[Must]` first, then by file in the order the input listed them, then line. A file the input did not name sorts as if the input listed it last. With no findings, `## Findings` holds the single line `None.` One root cause at several sites (the same unguarded handler shape in three task types) is one heading citing the first site, with the rest named on the `Defect:` line; when distinct findings share one cause, say so - fixing idempotency and timeouts usually collapses most of an incident's list. An incident question is answered inside the `Defect:` line of the finding it concerns. A defect this skill does not own (webhook authentication, the HTTP handling of a webhook, DB pool sizing) is still reported, never dropped: one block per such defect after every owned finding, in that same order among themselves, labelled `[Must]` when it risks incorrect behaviour, data loss or a security hole and `[Recommend]` otherwise, with its `Rule:` line reading `owned by <concern>` in plain words and any enum slot it cannot fill reading `n/a`.
 
 ## Avoid
 
 - Ignoring `EnqueueContext` errors
 - Auto-committing Kafka offsets before handler success
-- `log.Fatal` inside a consumer loop - a broker election becomes a crash loop that skips polled records
+- `log.Fatal` inside a consumer loop - a passing broker outage becomes a crash loop, and records polled but not yet committed replay on every restart

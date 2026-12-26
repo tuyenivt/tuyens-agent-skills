@@ -9,7 +9,7 @@ user-invocable: false
 
 # Go Overengineering Review
 
-> Load `Use skill: stack-detect` first. This skill reads `Framework`, `Database` and `ORM`: Category 1's GORM-specific checks (`gorm` tags, `TranslateError`) apply only when `ORM` is GORM - stack-detect leaves `ORM` empty for sqlx/pgx - while its binding and DB-constraint checks apply to any module; the driver is the `go.mod` require line (pgx v5 vs lib/pq). The framework guarantees it cites are Gin's (`binding:` tags validate on `ShouldBind*`; `gin.Recovery()` only when installed); under Echo there are no binding tags and no default recover, so a presence check or a `recover()` is not redundant "because the framework" - cite a different constraint or do not flag. Driver codes are PostgreSQL on pgx v5; lib/pq is `*pq.Error` with `Code pq.ErrorCode`, MySQL `*mysql.MySQLError` `Number` 1062 / 1452, SQLite enforces FKs only with `PRAGMA foreign_keys = ON`.
+> Load `Use skill: stack-detect` first. This skill reads `Framework`, `Database` and `ORM`: Category 1's GORM-specific checks (`gorm` tags, `TranslateError`) apply only when `ORM` is GORM - stack-detect leaves `ORM` empty for sqlx/pgx - while its binding and DB-constraint checks apply to any module; the driver is the `go.mod` require line (pgx v5 vs lib/pq). The framework guarantees it cites are Gin's (`binding:` tags validate on `ShouldBind*`; `gin.Recovery()` only when installed); under Echo there are no binding tags and no default recover, so a presence check or a `recover()` is not redundant "because the framework" - cite a different constraint or do not flag. Driver codes are PostgreSQL on pgx v5; lib/pq is `*pq.Error` with `Code pqerror.Code` (`pq.ErrorCode` before v1.12), MySQL `*mysql.MySQLError` `Number` 1062 / 1452, SQLite enforces FKs only with `PRAGMA foreign_keys = ON`.
 
 ## When to Use
 
@@ -65,7 +65,7 @@ if err := db.Create(&User{Email: req.Email}).Error; err != nil {
 }
 ```
 
-With `gorm.Config{TranslateError: true}` the mapped codes arrive as `gorm.ErrDuplicatedKey` / `gorm.ErrForeignKeyViolated` (GORM v1.25.2+) instead - match those with `errors.Is` (driver versions and unmapped codes: `go-error-handling`).
+With `gorm.Config{TranslateError: true}` the mapped codes arrive as `gorm.ErrDuplicatedKey` / `gorm.ErrForeignKeyViolated` (GORM v1.25.2+) - match those with `errors.Is`; the `errors.As` above still matches only on `gorm.io/driver/postgres` v1.6.2+, which wraps both (driver versions and unmapped codes: `go-error-handling`).
 
 #### Service-layer presence guard duplicating binding + FK
 
@@ -126,7 +126,7 @@ if err != nil { return nil, fmt.Errorf("fulfill order %d: %w", id, err) }
 defer func() { if r := recover(); r != nil { log.Printf("panic: %v", r) } }()
 ```
 
-`recover()` is legitimate in framework / middleware (`gin.Recovery()`, which exists only when installed with `gin.Default()` or `r.Use`). In business code let panics surface: `[Must]` when the recover logs and returns success, `[Recommend]` when it converts the panic into a returned error (redundant with the middleware, but not misleading).
+`recover()` is legitimate in framework / middleware (`gin.Recovery()`, which exists only when installed with `gin.Default()` or `r.Use`). In business code let panics surface: `[Must]` when the recover logs and returns success, `[Recommend]` when it converts the panic into a returned error and a recovery middleware is installed (redundant with it, but not misleading); with none installed it is not a finding.
 
 ### Category 3: Premature Abstraction
 
@@ -181,7 +181,7 @@ Justified when dispatched to a tracked async system - a worker pool, Asynq, an o
 
 #### Pure pass-through layer
 
-A type whose every method only forwards to one dependency. `Redundant because:` the consumer can hold the dependency directly - the layer adds an indirect call and a parallel API to keep in sync (`[Must]`, maintenance cost).
+A type whose every method only forwards one call, to one dependency or several. `Redundant because:` the consumer can hold the dependency directly - the layer adds a hop for every reader and a parallel API to keep in sync (`[Must]`, maintenance cost).
 
 ```go
 // Bad - middleman: all 5 methods look like this
@@ -194,11 +194,11 @@ Justified when sibling methods on the same type carry real logic (API consistenc
 
 #### Generic type with fewer than three instantiations
 
-`Repo[T]` / `Service[T]` instantiated once or twice. `Redundant because:` fewer than three instantiations - inline the concrete type (bad/good pair in go-idioms). `[Must]` when it is embedded or adds an indirect call on every path (`BaseRepository[T]`), `[Recommend]` otherwise.
+`Repo[T]` / `Service[T]` instantiated once or twice. `Redundant because:` fewer than three instantiations - inline the concrete type (bad/good pair in go-idioms). `[Must]` when it is embedded (`BaseRepository[T]`: every child's API is tied to the shared type) or is called through an interface on every path, `[Recommend]` otherwise.
 
 #### Speculative struct tags
 
-Tags for a consumer the module never uses (`mapstructure:` with no viper; `db:` with no sqlx, pgx `RowToStructByName` or scany) - one finding per struct, listing the tags. Config keys nothing reads are Category 4.
+Tags for a consumer the module never uses (`mapstructure:` with neither viper nor a direct `mapstructure` decode; `db:` with no sqlx, pgx `RowToStructByName` or scany) - the tags of one struct are one site. Config keys nothing reads are Category 4.
 
 #### Custom error type when a sentinel `var Err... = errors.New(...)` would do
 
@@ -225,7 +225,7 @@ Types, methods, request fields or config keys that nothing reads (`ListByOrder` 
 
 ## Output Format
 
-Emit one block per finding, ordered `[Must]` first, then `[Recommend]`; within a label, in-hunk findings by file in the order the input listed them then line, then `pre-existing` blocks by path, then owned-by blocks; the consuming workflow merges them. Every finding carries exactly one label:
+Emit one block per finding, ordered `[Must]` first, then `[Recommend]`; within a label, in-hunk findings by file in the order the input listed them (path order when it listed none) then line, then `pre-existing` blocks by path, then owned-by blocks; the consuming workflow merges them. Every finding carries exactly one label:
 
 ```
 ### [{Must | Recommend}] {file:line | file:start-end | file:<symbol>}{ pre-existing}
@@ -238,7 +238,7 @@ Emit one block per finding, ordered `[Must]` first, then `[Recommend]`; within a
 - Justified when: {one-line note if legitimate reason might apply; otherwise omit}
 ```
 
-`pre-existing` marks a finding outside the PR hunks that the hunks build on; Close with one line `Checked, not flagged: <abstractions whose justification the repo confirmed>` (or `none`). Cite `file:line` when the input carries line numbers, `file:<symbol>` when it does not; a range is `file:start-end`. One shape at several sites is one block citing the first site, with the rest named on the `Code:` line. For each category with zero findings, emit exactly: `No <category> findings.` (using the category name from the enum) so the workflow knows the check ran; omit the line for categories that have at least one finding. A defect this skill does not own (an aborting `BindJSON`, an unparameterised query, a missing transaction) is still reported, never dropped: one block per such defect, sorted per the order above, labelled `[Must]` when it risks incorrect behaviour, data loss or a security hole and `[Recommend]` otherwise, with its `Redundant because:` line reading `owned by <concern>` in plain words and any enum slot it cannot fill reading `n/a`.
+`pre-existing` marks a finding outside the PR hunks, in code a hunk references directly (the type it embeds, the function it calls) - one step, never the whole call path; with no diff (a package, a file list) nothing is `pre-existing`, and a file the input did not name sorts as if the input listed it last; Close with one line `Checked, not flagged: <abstractions whose justification the repo confirmed>` (or `none`). Cite `file:line` when the input carries line numbers, `file:<symbol>` when it does not; a range is `file:start-end`. One shape at several sites is one block citing the first site, with the rest named on the `Code:` line - sites share a root cause when one edit, or the same edit repeated, fixes them all. For each category with zero findings, emit exactly: `No <category> findings.` (using the category name from the enum) so the workflow knows the check ran; omit the line for categories that have at least one finding. A defect this skill does not own (an aborting `BindJSON`, an unparameterised query, a missing transaction) is still reported, never dropped: one block per such defect, sorted per the order above, labelled `[Must]` when it risks incorrect behaviour, data loss or a security hole and `[Recommend]` otherwise, with its `Redundant because:` line reading `owned by <concern>` in plain words and any enum slot it cannot fill reading `n/a`.
 
 ## Avoid
 
