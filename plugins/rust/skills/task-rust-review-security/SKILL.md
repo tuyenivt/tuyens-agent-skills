@@ -26,6 +26,12 @@ Stack-specific delegate of `task-code-review-security` for Rust.
 
 **Depth.** This workflow always runs full - security has cliff-edge consequences. Scope by file, not by depth. A parent-supplied depth is ignored; the Summary and the writer's `depth` always carry `deep`.
 
+**Whole-service sweep** (the periodic drift sweep or a flow audit, with no feature branch). When Step 3 fails fast on trunk, do not stop - skip the diff gate and run Steps 4-11 repo-wide at `HEAD` (Step 9 confirmation-only, Step 10 on round 2+); Step 4's surface is read in full, not per changed file, and findings cite current code. Three things the sweep changes:
+
+- **Writer inputs.** The fail-fast returns no handle, so resolve them here: `branch` = `base_ref` = `head_ref` = the trunk name; `base_sha` = `head_sha` = the full `git rev-parse <trunk>` - when the current branch is not the trunk, stop and ask the user to check out the trunk or name a feature branch; `scope` / `stack` as on a diff review. The fail-fast also returns no `prior_checkpoint`: read the frontmatter of `review-security-<sanitized trunk>.md` in the repo root yourself, with `review-precondition-check`'s filename and validity rules, and use it as `report_path` / `prior_checkpoint` for Step 3's round paragraph and Step 10; Step 10's `diff` / `name_status` (read with `-M`) then span `<prior_head_sha>...<trunk sha>` with `<prior_head_sha>` as the reconciler's `base_ref`, overriding its full-range inputs: a sweep has no base, so the commits since the prior sweep separate touched files from untouched ones.
+- **Verify attribution.** Run `review-finding-verify` for confirmation only, with an empty `diff`, against the code at `HEAD`; skip its attribution and de-escalation. Labels come from the tier; every heading carries `_(pre-existing)_` plus any annotation the confirmation returned. Tally `<N> confirmed, - reattributed, <U> unverified, <K> dropped`.
+- **Target.** Fill the Summary's `Target:` slot with what was swept.
+
 **Envelope precedence.** Every atomic this workflow loads declares its own Output Format; they are rule sets here, and only this skill's Output Format is emitted. Where this rubric and `rust-security-patterns` disagree on a tier, this rubric wins; a defect this rubric does not classify takes the higher of the two tiers, naming the clause applied.
 
 ## Severity Rubric
@@ -55,11 +61,13 @@ When several bullets fire on one handler, file **one** finding at the elevated t
 
 | Form | Meaning |
 |------|---------|
-| `/task-rust-review-security` | Current branch vs base; fails fast on trunk |
+| `/task-rust-review-security` | Current branch vs base; on trunk, runs the whole-service sweep above |
 | `/task-rust-review-security <branch>` | `<branch>` vs base (3-dot) |
 | `/task-rust-review-security pr-<N>` | PR head fetched into local branch (user runs fetch) |
 
-**Subagent runs** (of `task-code-review-security` or `task-rust-review`). The parent passes the `review-precondition-check` handle, `base_ref` / `head_ref`, `base_sha` / `head_sha`, the pre-read diff and commit log, the pre-confirmed stack, and the data-access mix. Step 3 is skipped whole, SHA capture included - never re-run its git reads. Steps 9 and 10 are skipped (the parent verifies and reconciles the merged set once): labels come from the tier (Critical / High -> `[Must]`, Medium / Low -> `[Recommend]`), a finding whose cited line the diff did not add carries `_(pre-existing)_` and no other annotation (the parent's verify adds `newly reachable via`) so the parent's verify pass starts from it, and the `Findings verified` and `Round` lines are omitted. Step 11 returns **the entire Output Format below except the report file** - Summary, OWASP Triage, Findings, Out of Lens, Recommendations, Next Steps - not the `## Findings` section alone; the parent's merge consumes all of it.
+Pass `--base <branch>` when the PR was opened against a non-trunk base.
+
+**Subagent runs** (spawned by `task-rust-review`; a dispatch from `task-code-review-security` forwards only the arguments and is a standalone run). The parent passes the `review-precondition-check` handle, `base_ref` / `head_ref`, `base_sha` / `head_sha`, the pre-read diff and commit log, the pre-confirmed stack, and the data-access mix. Step 3 is skipped whole, SHA capture included - never re-run its git reads. Steps 9 and 10 are skipped (the parent verifies and reconciles the merged set once): labels come from the tier (Critical / High -> `[Must]`, Medium / Low -> `[Recommend]`), a finding whose cited line the diff did not add carries `_(pre-existing)_` and no other annotation (the parent's verify adds `newly reachable via`) so the parent's verify pass starts from it, and the `Findings verified` and `Round` lines are omitted. Step 11 returns **the entire Output Format below except the report file** - Summary, OWASP Triage, Findings, Out of Lens, Recommendations, Next Steps - not the `## Findings` section alone; the parent's merge consumes all of it.
 
 ## Workflow
 
@@ -79,9 +87,9 @@ Detect: data access, JWT library (`jsonwebtoken`, `josekit`, `jwt-simple`), pass
 
 Standalone only - skip the whole step, SHA capture included, when a subagent received the handle.
 
-Use skill: `review-precondition-check` with `report_type: review-security`. Any fail-fast: surface verbatim and stop. On success, print each handle `notes` entry in chat, one line each, before the report body (nothing when it has none; the handle itself stays internal). Capture `base_sha = git rev-parse <base_ref>` and `head_sha = git rev-parse <head_ref>` (full SHAs) and resolve the round below; only then read diff, log and `git diff -M --name-status <base_ref>...<head_ref>`, once, for reuse. The writer's `branch` is the handle's `head_short_name` in every invocation mode; `head_ref` is the handle's.
+Use skill: `review-precondition-check` with `report_type: review-security`. Forward `--base` if passed. A trunk fail-fast switches to the whole-service sweep under **When to Use**; any other fail-fast: surface verbatim and stop. On success, print each handle `notes` entry in chat, one line each, before the report body (nothing when it has none; the handle itself stays internal). Capture `base_sha = git rev-parse <base_ref>` and `head_sha = git rev-parse <head_ref>` (full SHAs) and resolve the round below; only then read diff, log and `git diff -M --name-status <base_ref>...<head_ref>`, once, for reuse. The writer's `branch` is the handle's `head_short_name` and `head_ref` is the handle's (whole-service sweep: both per its paragraph).
 
-**Resolve the round from the handle, before any surface is read.** No `prior_checkpoint`, or `prior_checkpoint: legacy` -> `round: 1`. Valid -> `round = prior_checkpoint.round + 1`, `prior_head_sha = prior_checkpoint.head_sha`. **When `prior_checkpoint.head_sha` equals the current `head_sha`, print `No new commits on <head_short_name> since prior security review at <sha_short>. Prior report unchanged.` and stop** - do not re-review and do not overwrite (`<sha_short>` is the first 7 characters of `head_sha`). On a genuine round 2+, re-review the full range; Step 10 reconciles the prior findings.
+**Resolve the round from the handle, before any surface is read.** No `prior_checkpoint`, or `prior_checkpoint: legacy` -> `round: 1`. Valid -> `round = prior_checkpoint.round + 1`, `prior_head_sha = prior_checkpoint.head_sha`. **When `prior_checkpoint.head_sha` equals the current `head_sha` and `prior_checkpoint.base_ref` equals the current `base_ref`, print `No new commits on <head_short_name> since prior security review at <sha_short>. Prior report unchanged.` and stop** - do not re-review and do not overwrite (`<sha_short>` is the first 7 characters of `head_sha`). On a genuine round 2+, re-review the full range; Step 10 reconciles the prior findings.
 
 ### Step 4 - Read the Security Surface
 
@@ -101,7 +109,7 @@ Cite real lines, each file read at `head_ref` (`git show <head_ref>:<path>`, on 
 
 When the diff **weakens the authorization posture** - removes a layer, registers a new route outside the authed sub-router or after its `.layer`, drops `iss`/`aud`/`exp` validation, deletes alg-pinning, widens a limit, or lowers a work factor - `git log -p` the prior revision; the blame trail is authoritative. Any of these is evidence of Insecure Design (A06:2025); call it out even when each change looks "small" in isolation. The team's stated rationale ("internal only, behind the VPC", "we'll add it back later", "QA kept getting locked out") is not a compensating control - a network boundary is not authentication, and a schedule is not a control. Record each removal, the rationale offered, and why it does not compensate, in the Summary paragraph.
 
-**Defects outside the diff.** A defect on a line the diff did not add: in this lens and made newly reachable by the diff -> a finding (Step 9 attributes it); in this lens and untouched by the diff -> a finding at its tier label with `_(pre-existing)_` (Step 9 de-escalates it to `[Recommend]`; on a subagent run the parent's verify does), at most the three most consequential (highest tier first; within a tier a defect an incident record or measurement in the repo names before any other, then a file the diff touches before one it does not, then path and line order), counting only findings this round publishes for the first time, the rest one line each under `## Out of Lens`; owned by another lens (a leaked task, a missing index) -> `## Out of Lens` with `file:line` and the owning lens.
+**Defects outside the diff.** A defect on a line the diff did not add: in this lens and made newly reachable by the diff -> a finding (Step 9 attributes it); in this lens and untouched by the diff -> a finding at its tier label with `_(pre-existing)_` (Step 9 de-escalates it to `[Recommend]`; on a subagent run the parent's verify does), at most the three most consequential (highest tier first; within a tier a defect an incident record or measurement in the repo names before any other, then a file the diff touches before one it does not, then path and line order) on a diff review, counting only findings this round publishes for the first time (a sweep publishes every one), the rest one line each under `## Out of Lens`; owned by another lens (a leaked task, a missing index) -> `## Out of Lens` with `file:line` and the owning lens.
 
 ### Step 5 - OWASP Triage (Rust Lens)
 
@@ -134,7 +142,7 @@ Use skill: `rust-security-patterns` for the canonical AuthN, AuthZ, validation, 
 
 **AuthN diff triage:**
 
-- [ ] Exact algorithm pinned with `Validation::new(Algorithm::RS256)` (or `ES256`); an algorithm read from `decode_header` is not a pin; `iss` / `aud` set via `set_issuer` / `set_audience`; `exp` enforced (`validate_exp` stays `true`, `exp` stays in `required_spec_claims`); neither `insecure_disable_signature_validation()` (removed in jsonwebtoken 11) nor `dangerous::insecure_decode` appears outside tests
+- [ ] Exact algorithm pinned with `Validation::new(Algorithm::RS256)` (or `ES256`); an algorithm read from `decode_header` is not a pin; `iss` / `aud` set via `set_issuer` / `set_audience` and, with `exp`, required through `set_required_spec_claims(&["exp", "iss", "aud"])` (a claim the token omits is otherwise skipped, not rejected); `validate_exp` stays `true`; neither `insecure_disable_signature_validation()` (removed in jsonwebtoken 11) nor `dangerous::insecure_decode` appears outside tests
 - [ ] Access token lifetime short; refresh rotation; revocation surface (`jti` denylist or refresh UUID)
 - [ ] Password hashing via `Argon2::default()` (Argon2id) or `bcrypt` cost >= 10, run inside `spawn_blocking`; verify via `PasswordVerifier`
 - [ ] Auth rejection is 401 with no body details; brute-force rate limit on `/auth/login`, `/auth/refresh`, `/auth/reset-password`
@@ -168,11 +176,11 @@ Pattern bank in `rust-security-patterns`. Diff-level checks:
 
 - [ ] No `format!` interpolation into SQL; `query!` / `query_as!` with `$1`, `.bind(...)` on runtime queries, `QueryBuilder::push_bind` for dynamic parts; a dynamic `ORDER BY` column chosen from a fixed `match`, never pushed raw
 - [ ] No runtime template built from user input (`Tera::one_off(user_template, ..)` is SSTI); askama templates compile-time and autoescaped, with no `|safe` on user data
-- [ ] No `bincode` / `rmp_serde` / `ciborium` decode of an untrusted body without a size limit (a length prefix drives the allocation); JSON bodies stay under Axum's default body limit, or a deliberate `DefaultBodyLimit::max`
+- [ ] No `bincode` / `rmp_serde` / `ciborium` decode of an untrusted body without a size limit (in `bincode` a length prefix drives the allocation, so it also needs its own decode limit; `rmp_serde` and `ciborium` cap preallocation, so there the bound is on the body read); JSON bodies stay under Axum's default body limit, or a deliberate `DefaultBodyLimit::max`
 - [ ] `unsafe` blocks audited: each carries a `// SAFETY:` invariant, the crate root has `#![forbid(unsafe_code)]` where none is needed; edition 2024 `unsafe { std::env::set_var(..) }` after the runtime starts is a data race
 - [ ] No panicking `unwrap()` / `expect()` / slice index on attacker-controlled input in a handler; under `panic = "abort"` one request kills the process, otherwise `CatchPanicLayer` keeps it a 500
 - [ ] No `danger_accept_invalid_certs(true)` / custom no-op `ServerCertVerifier` outside a test fixture
-- [ ] Open redirect: `Redirect::to(&input)` validated against an allowlist, or relative-path-only (`starts_with('/') && !starts_with("//")`)
+- [ ] Open redirect: `Redirect::to(&input)` validated against an allowlist, or resolved with `Url::join` against the app's own base URL and redirected to only when its `origin()` equals the base's; a bare `starts_with('/') && !starts_with("//")` check is a finding (`/\evil.com` passes it and browsers resolve it to `https://evil.com/`)
 - [ ] Tokens, nonces, secrets from `OsRng` / `getrandom` / `rand::rng()` (a CSPRNG); never `SmallRng`, `fastrand`, or a `seed_from_u64` RNG
 - [ ] HMAC / signature compare via `Mac::verify_slice` or `subtle::ConstantTimeEq` - not `==` on bytes
 - [ ] `tracing` level `info` or stricter in prod; `console_subscriber` / profiling endpoint behind a cargo feature or admin auth; no `{e:?}` in client responses
@@ -197,7 +205,7 @@ Assign each draft finding its label first - Critical / High -> `[Must]`, Medium 
 
 Use skill: `review-finding-verify` with those findings, the diff already read, and `base_ref` / `head_ref`. Publish only rows whose Verdict is not `Dropped`. **The label it returns is final** - it de-escalates `[Must]` to `[Recommend]` on untouched pre-existing code, and that survives into the finding heading and into Next Steps. Never re-derive a label from the severity tier after this step; a `### Critical` finding tagged `[Recommend]` because it is pre-existing is the correct output, not a contradiction. Carry its `Annotation` column verbatim onto the heading (`_(pre-existing)_`, `_(pre-existing; newly reachable via <file:line>)_`, `_(unverified: <reason>)_`, `_(mechanism: <actual>)_`; only Step 10's projection splits the combined group) and its tally into the Summary's `Findings verified` slot; the tally counts this round's drafts only, a carried finding among them only when this round re-drafted it. A finding on a file the name-status does not list gets `_(pre-existing)_`, written first, unless its annotations already have a group opening `pre-existing` or `unverified`. The verify table is working material; only the tally and the surviving rows' labels and annotations reach the report.
 
-Subagent runs skip this step entirely (see Invocation).
+Subagent runs skip this step entirely (see Invocation); whole-service sweeps run confirmation only (see When to Use).
 
 ### Step 10 - Reconcile Prior Findings (round 2+, standalone)
 
@@ -207,21 +215,21 @@ Skip on round 1. Otherwise read the prior report at the handle's `report_path` a
 
 Standalone only - subagent runs return the Output Format to the parent, which writes the single merged report.
 
-Use skill: `review-report-writer` with `report_type: review-security` and every required input: `report_body`, `branch` (the handle's `head_short_name`), `base_ref` / `head_ref` from the handle, `base_sha` / `head_sha` from Step 3, `stack` per Step 2, `scope: +sec`, `depth: deep` (this workflow always runs full depth), `mode: full`, and the `round` / `prior_head_sha` resolved in Step 3. Write before ending; chat then carries the handle notes, the report body and the writer's confirmation line, in that order.
+Use skill: `review-report-writer` with `report_type: review-security` and every required input: `report_body`, `branch` (the handle's `head_short_name`), `base_ref` / `head_ref` from the handle, `base_sha` / `head_sha` from Step 3 (whole-service sweep: all five per its paragraph), `stack` per Step 2, `scope: +sec`, `depth: deep` (this workflow always runs full depth), `mode: full`, and the `round` / `prior_head_sha` resolved in Step 3. Write before ending; chat then carries the handle notes, the report body and the writer's confirmation line, in that order.
 
 ## Self-Check
 
-Mark a line N/A with its reason when the diff has no matching surface, or when the invocation mode makes it inapplicable (subagent, round 1).
+Mark a line N/A with its reason when the diff has no matching surface, or when the invocation mode makes it inapplicable (subagent, sweep, round 1).
 
 - [ ] Step 1: behavioral-principles loaded
 - [ ] Step 2: stack confirmed Rust (or stopped with `/task-code-review-security`); data-access mix with versions, JWT library, password hash recorded
-- [ ] Step 3: `review-precondition-check` ran with `report_type: review-security` (or handle received); diff, log and name-status read once; `base_sha` / `head_sha` captured; round resolved from the handle; same-SHA no-op honoured; approval obtained when `head_matches_current` was false
+- [ ] Step 3: `review-precondition-check` ran with `report_type: review-security` (or handle received; or trunk fail-fast routed to the sweep); diff, log and name-status read once; `base_sha` / `head_sha` captured; round resolved from the handle (sweep: from the self-read checkpoint); same-SHA no-op honoured; approval obtained when `head_matches_current` was false
 - [ ] Step 4: security surface read directly; layer order and routes added after the auth layer checked; static file serving checked; prior revision consulted when a control was removed; defects outside the diff routed per the Step 4 rule
 - [ ] Step 5: OWASP triage produced one verdict per category from the three-value enum, with a reason; not duplicated as standalone findings
 - [ ] Step 6: `rust-security-patterns` applied; AuthN, AuthZ, DTO / mass-assignment triage done; **every new route has an auth layer OR is explicitly public-listed**
 - [ ] Step 7: injection, templates, binary decoders, `unsafe`, panics on input, TLS verification, redirect, randomness, constant-time compare, debug surfaces, SSRF, webhook, queue trust, `cargo audit` / `cargo deny` checked where the diff touches them
 - [ ] Step 8: data protection (encryption at rest, struct on the wire, `tracing` redaction, secrets in URLs, TLS / HSTS, typed config) checked
-- [ ] Step 9 (standalone): findings labelled before verify; verify's labels and annotations carried onto the headings verbatim; tally in the Summary
+- [ ] Step 9 (standalone): findings labelled before verify; verify's labels and annotations carried onto the headings verbatim; tally in the Summary (sweep: confirmation only)
 - [ ] Step 10 (round 2+): prior report projected and reconciled with `head_sha` and `base_ref`; table inserted; `Still open` / `Needs re-check` rows carried into Findings
 - [ ] Step 11 (standalone): report written via `review-report-writer` with all checkpoint fields; confirmation printed. Subagent: Output Format returned, no file written. Either way: severity rubric applied consistently; every finding has an attack scenario, "regression risk" rationale, or "topology-dependent" framing; Next Steps tagged `[Implement]` or `[Delegate]`, ordered Must > Recommend (omitted only when no issues)
 
@@ -229,9 +237,9 @@ Mark a line N/A with its reason when the diff has no matching surface, or when t
 
 The fence below delimits the template for display only - it is not part of the report. Emit `report_body` as raw Markdown so headings, tables, and lists render; never wrap the whole report in a code fence.
 
-**Fill rules.** `Overall Posture` counts every published finding by tier, whatever its label: `Issues Found - <N> Critical / <N> High / <N> Medium / <N> Low`. `Depth` is always `deep`. `Password Hash` is `argon2 | bcrypt | scrypt | weak (<algorithm>) | none | not observable` - `weak` for an unsalted or fast digest (`sha2`, `md5`) used as a password hash, `none` for a password stored or compared in plaintext, `not observable` when the tree neither hashes nor verifies a stored password (a verify call alone settles it: `Argon2::default().verify_password` is `argon2`). `Authorization` is `sub-router auth layer + ownership checks | per-handler extractor | inline checks | partial - <where missing> | none`. `Findings verified` is omitted on subagent runs, its parenthetical when K is 0. Any field whose value the repo cannot settle takes the value plus `(inferred from <evidence>)`.
+**Fill rules.** `Overall Posture` counts every published finding by tier, whatever its label: `Issues Found - <N> Critical / <N> High / <N> Medium / <N> Low`. `Depth` is always `deep`. `Password Hash` is `argon2 | bcrypt | scrypt | weak (<algorithm>) | none | not observable` - `weak` for an unsalted or fast digest (`sha2`, `md5`) used as a password hash, `none` for a password stored or compared in plaintext, `not observable` when the tree neither hashes nor verifies a stored password (a verify call alone settles it: `Argon2::default().verify_password` is `argon2`). `Authorization` is `sub-router auth layer + ownership checks | per-handler extractor | inline checks | partial - <where missing> | none`. `Findings verified` is omitted on subagent runs, its parenthetical when K is 0 and on a sweep; a sweep writes `-` for reattributed. `Target` and `Review shape` appear only on a whole-service sweep. Any field whose value the repo cannot settle takes the value plus `(inferred from <evidence>)`.
 
-**Each finding is its own numbered block** under its severity heading, headed `#### <n>. [Label] file:line _(annotations)_` where the label and annotations come from Step 9 verbatim (tier-derived label and `_(pre-existing)_` on subagent runs; `_(carried from round <N>)_` on carried findings). Numbering continues across tiers so Recommendations and Next Steps can cite `finding <n>`. Blank lines separate the field lines; consecutive bare `**Label:** value` lines collapse into one paragraph when the report renders.
+**Each finding is its own numbered block** under its severity heading, headed `#### <n>. [Label] file:line _(annotations)_` where the label and annotations come from Step 9 verbatim (tier-derived label and `_(pre-existing)_` on subagent runs and sweeps; `_(carried from round <N>)_` on carried findings). Numbering continues across tiers so Recommendations and Next Steps can cite `finding <n>`. Blank lines separate the field lines; consecutive bare `**Label:** value` lines collapse into one paragraph when the report renders.
 
 ```markdown
 ## Rust Security Review Summary
@@ -241,6 +249,8 @@ The fence below delimits the template for display only - it is not part of the r
 - **JWT Library:** jsonwebtoken <version> | josekit <version> | jwt-simple <version> | none
 - **Password Hash:** argon2 | bcrypt | scrypt | weak (<algorithm>) | none | not observable
 - **Authorization:** sub-router auth layer + ownership checks | per-handler extractor | inline checks | partial - <where missing> | none
+- **Review shape:** whole-service sweep at `HEAD` on <trunk>     {sweep only}
+- **Target:** <what was swept>                                    {sweep only}
 - **Depth:** deep
 - **Overall Posture:** Clean | Issues Found - <N> Critical / <N> High / <N> Medium / <N> Low
 - **Round:** <N>                                {round 2 onward; omitted on subagent runs}

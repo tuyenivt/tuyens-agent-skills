@@ -19,8 +19,8 @@ user-invocable: false
 
 ## Rules
 
-- Every spawned task has an owner and a termination path: a held `JoinHandle`, a `JoinSet`, or a `TaskTracker` drained at shutdown. Dropping a `JoinHandle` detaches the task - it runs on, and its result and its panic reach no one
-- A panic inside a task is caught by the runtime and surfaces only as a `JoinError` from its handle; the owner checks `is_panic()` and never discards it
+- Every spawned task has an owner and a termination path: a held `JoinHandle`, a `JoinSet`, or a `TaskTracker` drained at shutdown. Dropping a `JoinHandle` detaches the task - it runs on, and no code receives its result or its panic
+- A panic inside a task is caught by the runtime: the panic hook prints it to stderr, and the program sees it only as a `JoinError` from its handle; the owner checks `is_panic()` and never discards it
 - Every long-running task observes a `CancellationToken` (or its input channel closing) in the same `select!` as its work. Drop is not a shutdown mechanism - `Drop` cannot `.await`
 - `select!` drops every losing branch each time it completes: a branch future inside a loop is cancel-safe, or is created once outside the loop and polled by `&mut`
 - Never block a worker thread: no `std::thread::sleep`, blocking `std::fs` / `std::net`, `reqwest::blocking`, sync drivers, or CPU work longer than ~100 µs between `.await`s. Those go to `spawn_blocking`
@@ -120,9 +120,10 @@ let permits = Arc::new(Semaphore::new(max_concurrency));
 let mut set = JoinSet::new();
 for item in items {
     let permit = permits.clone().acquire_owned().await?; // before spawn: at most n tasks exist
+    while let Some(joined) = set.try_join_next() { joined??; } // a failure stops the spawning
     set.spawn(async move { let _permit = permit; process(item).await });
 }
-while let Some(joined) = set.join_next().await { joined??; }
+while let Some(joined) = set.join_next().await { joined??; } // all-must-succeed; an independent batch matches each result and keeps going
 ```
 
 Acquiring inside the spawned task creates all N tasks at once. Without spawning, `futures::stream::iter(items).map(process).buffer_unordered(n)` bounds concurrency on the current task. A bound is not a rate: a provider quota (25 req/s) needs a shared limiter (`governor`) awaited before each call. Size the bound against shared resources too - n tasks each holding a database connection need `n + every other consumer of the pool <= max_connections`. Limits are per replica: divide a provider quota by the replica count, or run the batch on one replica.
@@ -133,7 +134,7 @@ Acquiring inside the spawned task creates all N tasks at once. Without spawning,
 
 | Branch future | Cancel-safe? | What a lost race costs |
 |---------------|--------------|------------------------|
-| `mpsc::Receiver::recv`, `broadcast::Receiver::recv`, `watch::Receiver::changed`, `CancellationToken::cancelled`, `Interval::tick`, `TcpListener::accept`, `AsyncReadExt::read` | Yes | nothing |
+| `mpsc::Receiver::recv`, `broadcast::Receiver::recv`, `watch::Receiver::changed`, `JoinSet::join_next`, `CancellationToken::cancelled`, `Interval::tick`, `TcpListener::accept`, `AsyncReadExt::read` | Yes | nothing |
 | `mpsc::Sender::send` | No | the unsent value is dropped - `reserve()` in the branch, then `permit.send(v)` |
 | `Mutex::lock`, `Semaphore::acquire` | No (fairness only) | the queue position, never data |
 | `read_exact`, `read_to_end`, `AsyncBufReadExt::read_line`, `AsyncWriteExt::write_all` | No | bytes already read or written |
@@ -182,7 +183,7 @@ let hash = hash_password(&password)?;
 let hash = tokio::task::spawn_blocking(move || hash_password(&password)).await??;
 ```
 
-For password hashing, compression, image work, large `serde_json` parses, and sync SDKs. The blocking pool caps at 512 threads by default (`max_blocking_threads`), so callers still bound concurrency upstream. A blocking task cannot be aborted once it starts, and runtime shutdown waits for it unless the runtime is shut down with `shutdown_timeout`. A loop that blocks for the life of the process gets `std::thread::spawn`, not a pool thread. `block_in_place` panics on a current-thread runtime, which is what `#[tokio::test]` builds by default. Dropping a `reqwest::blocking::Client` inside async code panics. Data parallelism across cores (rayon) is `rust-concurrency`.
+For password hashing, compression, image work, large `serde_json` parses, and sync SDKs. The blocking pool caps at 512 threads by default (`max_blocking_threads`), so callers still bound concurrency upstream. A blocking task cannot be aborted once it starts, and runtime shutdown waits for it unless the runtime is shut down with `shutdown_timeout` or `shutdown_background`. A loop that blocks for the life of the process gets `std::thread::spawn`, not a pool thread. `block_in_place` panics on a current-thread runtime, which is what `#[tokio::test]` builds by default. Creating a `reqwest::blocking::Client` or sending with one inside async code panics in a debug build and silently blocks the worker in a release build. Data parallelism across cores (rayon) is `rust-concurrency`.
 
 ### Graceful Shutdown of Background Tasks
 
@@ -191,8 +192,8 @@ use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 let token = CancellationToken::new();
 let tracker = TaskTracker::new();
-tracker.spawn(run_sweeper(token.child_token()));
-tracker.spawn(run_relay(token.child_token(), pool.clone()));
+let sweeper = tracker.spawn(run_sweeper(token.child_token())); // keep the handle: wait() reports no panic
+let relay = tracker.spawn(run_relay(token.child_token(), pool.clone()));
 
 shutdown_signal().await;                  // signal handling: rust-web-patterns
 token.cancel();
@@ -200,9 +201,13 @@ tracker.close();                          // wait() resolves only once closed an
 if tokio::time::timeout(drain_budget, tracker.wait()).await.is_err() {
     tracing::error!(remaining = tracker.len(), "drain exceeded budget"); // report it, never a silent Ok
 }
+for (name, h) in [("sweeper", sweeper), ("relay", relay)] {
+    if !(tracker.is_empty() || h.is_finished()) { continue; } // still running past the budget: reported above
+    if let Err(e) = h.await { tracing::error!(task = name, panicked = e.is_panic(), "task failed"); }
+}
 ```
 
-In-flight units finish inside `drain_budget` or stop at the next cancellation check; work that must survive persists progress per unit (a `processed_at` column) so the next run resumes. The deepest single path's timeouts sum to less than `drain_budget`, and `drain_budget` is under the platform's kill deadline (k8s `terminationGracePeriodSeconds`). `TaskTracker` frees each task as it ends and keeps no outputs - the fit for spawn-per-request work; `JoinSet` keeps every output until joined. The HTTP server's own drain is `rust-web-patterns`; a queue consumer's is `rust-messaging-patterns`.
+In-flight units finish inside `drain_budget` or stop at the next cancellation check; work that must survive persists progress per unit (a `processed_at` column) so the next run resumes. The deepest single path's timeouts sum to less than `drain_budget`, and `drain_budget` is under the platform's kill deadline (k8s `terminationGracePeriodSeconds`). `TaskTracker` frees each task as it ends and keeps no outputs, so `wait()` reports neither an error nor a panic - the fit for spawn-per-request work; `JoinSet` keeps every output until joined. The HTTP server's own drain is `rust-web-patterns`; a queue consumer's is `rust-messaging-patterns`.
 
 ## Task Leak Diagnosis (debugging)
 
@@ -211,7 +216,7 @@ In-flight units finish inside `drain_budget` or stop at the next cancellation ch
 - Counts carry structure: N idle sweeper tasks means N owners (N constructors called), not one
 - Await point -> cause:
   - idle on `Receiver::recv` = a `Sender` clone is still alive (held in a struct, captured by another task), so the channel never closes
-  - idle on `Sender::send` = the consumer is gone or stalled and the channel is full (backpressure policy: `rust-concurrency`)
+  - idle on `Sender::send` = the channel is full and its `Receiver` is alive but not draining: a stalled consumer, or a `Receiver` held by something that no longer calls `recv` - a dropped `Receiver` fails the `send` at once (backpressure policy: `rust-concurrency`)
   - idle on `join_next` / a `JoinHandle` = a child never returns
   - idle in a `select!` = no branch can complete and the token is never cancelled
   - busy for long polls, few yields = blocking work on a worker thread; other tasks show scheduled-but-not-running time
@@ -224,7 +229,7 @@ Emit these headings, in this order, for the engagement:
 
 | Engagement | Headings |
 |------------|----------|
-| Design / implementation | `## Async Design` with `### Tasks`, `### Fan-Out`, `### Blocking Work`, then top-level `## Verification` |
+| Design / implementation | `## Async Design` with `### Tasks`, `### Fan-Out`, `### Blocking Work`; code for each new task, group or fan-out follows the tables under `### <Task or operation>` headings in table order, and a decision no table holds is one sentence under the tables; then top-level `## Verification`. A design handed existing code that violates a Rule emits `## Findings` first |
 | Review | `## Findings`, then `## Async Design` with the three subsections describing the code as it exists today, then `## Verification` |
 | Debug (leak / hang / stall) | two opening lines `**Failing:**` and `**First fix:**`, then `## Task Diagnosis`, `## Findings`, `## Verification` - all three top-level |
 
@@ -252,7 +257,7 @@ Emit these headings, in this order, for the engagement:
 |-------|-------|
 ```
 
-Cell values: `Owner` is the function or type that spawns the task and joins it (`Settler::settle_all`, `main`); a task the framework owns (a hyper connection, a consumer library's poll loop) gets one row naming the framework as `Owner`; a dropped handle is `none (detached)`. `Termination Path` is the exit the code actually gives the task (`token.cancelled()`, `channel closed`, `returns when done`, `aborted on JoinSet drop`, `none` when nothing ends it); the owner's join belongs in `Owner`. `Required?` is `Required | Optional`. `Failure Behavior` is `cancel siblings | record and continue | abort batch | none` - `none` when the code neither propagates nor records the failure. `Bound` is the concurrency cap (`Semaphore(8)`, `buffer_unordered(16)`) or `none`. `Placement` is `spawn_blocking | block_in_place | dedicated thread | inline async | inline blocking` - `inline blocking` is a blocking call on a worker thread and always carries a finding. `Task Signature` is the spawn location plus the await point it idles on; `Count Trend` is `Growing | Flat | unknown` - one row per signature in the evidence; code with no evidence row is a Finding, not a row. `Timeout` is a duration or `none`. A cell the input does not supply is `unknown` and a column that does not apply to the row is `n/a`, whichever enum the column carries. `Verification` rows are the checks that would catch this class of defect - a test asserting the task returns within a bound after `token.cancel()`, `#[tokio::test(start_paused = true)]` with `tokio::time::advance` for timer logic (Tokio `test-util` feature), `flavor = "multi_thread"` for code that must not stall its siblings, the alive-task gauge - each naming the test module or CI step that runs it. `**Failing:**` names the symptom and the signature that carries it (`alive tasks 1.2k -> 9.8k, idle on Sender::send in Broadcaster::publish`); `**First fix:**` names the one smallest edit that stops the growth - a second edit, even to the same type, is a Finding. `(inferred)` suffixes the clause it qualifies, not the whole cell. When the evidence disagrees with the source, the evidence wins and the `Defect:` line names the discrepancy. On a review every `## Async Design` cell describes the code as written and the intended value goes in the finding's `Fix`; on a design the cells are the design.
+Cell values: `Owner` is the function or type that spawns the task and joins it (`Settler::settle_all`, `main`); a task the framework owns (a hyper connection, a consumer library's poll loop) gets one row naming the framework as `Owner`; a dropped handle is `none (detached)`. `Termination Path` is the exit the code actually gives the task (`token.cancelled()`, `channel closed`, `returns when done`, `aborted on JoinSet drop`, `none` when nothing ends it, a token nothing cancels included); the owner's join belongs in `Owner`. `Required?` is `Required | Optional | Independent` - `Independent` for a batch whose items neither need nor cancel each other. `Failure Behavior` is `cancel siblings | record and continue | abort batch | none` - `none` when the code neither propagates nor records the failure, two values joined by `+` when an item error and an infrastructure-wide error are handled differently (`record and continue + abort batch`). `Bound` is the concurrency cap (`Semaphore(8)`, `buffer_unordered(16)`) or `none`. `Placement` is `spawn_blocking | block_in_place | dedicated thread | inline async | inline blocking` - `inline blocking` is a blocking call on a worker thread and always carries a finding. `Task Signature` is the spawn location plus the await point it idles on; `Count Trend` is `Growing | Flat | unknown` - one row per signature in the evidence, a `Flat` row reading `steady state` in `Root Cause` and `n/a` in `Fix`; code with no evidence row is a Finding, not a row. `Timeout` is a duration or `none`. A cell the input does not supply is `unknown` and a column that does not apply to the row is `n/a`, whichever enum the column carries. `Verification` rows are the checks that would catch this class of defect - a test asserting the task returns within a bound after `token.cancel()`, `#[tokio::test(start_paused = true)]` with `tokio::time::advance` for timer logic (Tokio `test-util` feature), `flavor = "multi_thread"` for code that must not stall its siblings, the alive-task gauge - each naming the test module or CI step that runs it. `**Failing:**` names the symptom and the signature that carries it (`alive tasks 1.2k -> 9.8k, idle on Sender::send in Broadcaster::publish`); `**First fix:**` names the one smallest edit that stops the growth - a second edit, even to the same type, is a Finding. `(inferred)` suffixes the clause it qualifies, not the whole cell. When the evidence disagrees with the source, the evidence wins and the `Defect:` line names the discrepancy. On a review every `## Async Design` cell describes the code as written and the intended value goes in the finding's `Fix`; on a design the cells are the design.
 
 Every finding carries exactly one label:
 

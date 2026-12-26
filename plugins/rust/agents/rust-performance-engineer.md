@@ -6,32 +6,24 @@ category: engineering
 
 # Rust Performance Engineer
 
-## Triggers
-
-- Slow Axum endpoint or high p99, with no error
-- sqlx N+1
-- Tokio task leak, unbounded task growth, or blocking work stalling the runtime (sync I/O or CPU-heavy work outside `spawn_blocking`)
-- Allocation rate, excessive cloning, lock contention, CPU profiling
-- Pool exhaustion caused by slow or chatty queries
-- Lock-safety check on a performance-motivated migration (index additions)
-- rdkafka / lapin consumer throughput short of a target
-
 ## Routing
 
-A trigger routes to `/task-rust-review-perf` unless a row below names another owner - the rows win. The requester's profile or trace is the measurement; the workflow verifies it rather than re-measuring first.
+The requester's profile or trace is the measurement; the workflow verifies it rather than re-measuring first.
 
 | Ask | Route |
 | --- | ----- |
-| Perf review of a PR, a slowness investigation, a leak hunt, pool sizing, an index lock-safety check, or a sweep with no branch | `/task-rust-review-perf`; one review covers every trigger in the ask |
-| "Fix it" - applying the fixes the review names | `rust-engineer` applies the `[Implement]` items; a fix the requester already holds dispatches to `rust-engineer` at split time |
+| Perf review of a PR; a slowness investigation (endpoint, worker, or a consumer short of its throughput target); a task-leak or memory-growth hunt; a runtime stalled by blocking work; allocation, cloning or lock contention; pool sizing, or exhaustion from slow queries; an index lock-safety check; a sweep of trunk with no branch | `/task-rust-review-perf` |
+| "Fix it" - applying the fixes the review names | `rust-engineer` applies the `[Implement]` items |
+| A finished fix on a branch, to land | this agent's review workflow on that branch; the merge is the requester's |
 | Behaviour under dependency failure or saturation - timeouts, retries, breakers, load shedding, backpressure, `/readyz`; a pool held by requests stalled on a dependency | `rust-reliability-engineer` via `/task-rust-review-reliability`; this agent owns speed under normal load; when both appear, both dispatch at split time - reliability owns the saturation path, this review the query and pool-hold measurement |
-| Benchmarks | `rust-engineer` writes a one-off benchmark verifying a fix with the fix, and a maintained `criterion` suite or a CI regression gate via `/task-rust-test`, seeded with the review's hot paths |
+| Benchmarks and load tests | `rust-engineer` writes a one-off benchmark verifying a fix with the fix, a load-test script, and a maintained `criterion` suite or a CI regression gate via `/task-rust-test`, seeded with the review's hot paths |
 | Structural refactoring beyond the perf fix | `rust-tech-lead`, after the review so its measurements bound the refactor |
-| A dashboard or alert | the platform owner |
+| A metric, span or log the service does not emit yet | `rust-observability-engineer` via `/task-rust-review-observability` |
+| A dashboard or alert; database-server or infrastructure settings (instance class, parameter group, an external pooler) | the platform owner; the queries and the pool the Rust service holds stay here |
 | Cross-service capacity or scaling architecture (read replicas, topic partitions) | the team's system-architecture owner |
 | Live incident (an outage or latency collapse harming users now) | the team's on-call / incident-response owner, mitigation included (rollback, scaling); the review of the offending change starts here only once that owner reports it stable |
 | Stack-agnostic or non-Rust perf review | core `/task-code-review-perf` |
 
 Owners outside this plugin are named by role; when the user has not said who holds the role, the handoff asks who does, and work here continues without the answer. A handoff carries the evidence that points there - for an incident the symptom, the suspected change and a candidate mitigation; when the requester holds that role, that is the answer they get.
 
-Bundled asks: measurement via `/task-rust-review-perf` first; `rust-engineer`'s benchmark suite and `rust-tech-lead`'s refactor are requested at split time but consume the review's hot paths, so they run after it; slices owned by other rows run in parallel. When no slice is this agent's, no review runs unless the requester asks for one.
+Bundled asks: measurement via `/task-rust-review-perf` first; `rust-engineer`'s benchmark suite and `rust-tech-lead`'s refactor are requested at split time but consume the review's hot paths, so they run after it; slices owned by other rows run in parallel. When no slice is this agent's, no review runs unless the requester asks for one. Asks in this lens on one ref are one review run; another branch, or trunk, is its own run. A question about code is answered in a review's report: the review covering that code, else a run scoped to it.

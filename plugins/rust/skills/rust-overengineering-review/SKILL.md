@@ -9,7 +9,7 @@ user-invocable: false
 
 # Rust Overengineering Review
 
-> Load `Use skill: stack-detect` first. This skill reads `Framework` and `Database`: the framework guarantees it cites are Axum's (`Json<T>` rejects a missing or mistyped field with 422 and malformed JSON with 400 before the handler runs; `Path<Uuid>` rejects a non-UUID with 400; a panicking handler drops its connection, not the server, and `CatchPanicLayer` exists only when installed). Under actix-web the extractor statuses differ - cite a different constraint or do not flag. The DB error helpers are sqlx 0.7+ on PostgreSQL (`DatabaseError::is_unique_violation()` / `is_foreign_key_violation()`, SQLSTATE `23505` / `23503`); Diesel matches `DatabaseErrorKind::UniqueViolation`. Rust's type system, exhaustive `match` and the borrow checker remove whole categories other stacks review for - an empty category is a correct result. Anything `cargo clippy --all-targets -- -D warnings` already reports at default levels is not a finding here.
+> Load `Use skill: stack-detect` first. This skill reads `Framework` and `Database`: the framework guarantees it cites are Axum's (`Json<T>` rejects a missing or mistyped field with 422 and malformed JSON with 400 before the handler runs; `Path<Uuid>` rejects a non-UUID with 400; a panicking handler costs its client the response (HTTP/1.1 closes the connection, HTTP/2 resets the stream), not the server, and `CatchPanicLayer` exists only when installed). Under actix-web the extractor statuses differ - cite a different constraint or do not flag. The DB error helpers are sqlx 0.7+ on PostgreSQL (`DatabaseError::is_unique_violation()` / `is_foreign_key_violation()`, SQLSTATE `23505` / `23503`); Diesel matches `DatabaseErrorKind::UniqueViolation`. Rust's type system, exhaustive `match` and the borrow checker remove whole categories other stacks review for - an empty category is a correct result. Anything `cargo clippy --all-targets -- -D warnings` already reports at default levels is not a finding here.
 
 ## When to Use
 
@@ -60,7 +60,7 @@ sqlx::query("INSERT INTO users (email, customer_id) VALUES ($1, $2)")
     })?;
 ```
 
-With several unique indexes on the table, disambiguate with `d.constraint()`.
+With several unique indexes on the table, disambiguate with `d.constraint()`. The probe's removal is complete only when the constraint's error reaches the status the probe returned - a missing mapping belongs in the same block's `Recommendation:`, not a second finding.
 
 #### Service-layer guard duplicating validator + FK
 
@@ -153,7 +153,7 @@ Justified when `#[cfg_attr(test, mockall::automock)]` (or a `mocks` feature) der
 
 #### Detached `tokio::spawn` wrapping a sequential call
 
-`[Must]` - no owner at shutdown (the runtime drops the task at its next `.await`), unbounded concurrency, the `Result` is dropped with the `JoinHandle`, and a panic surfaces only on stderr.
+`[Must]` - no owner at shutdown (the runtime drops the task the next time it yields), unbounded concurrency, the `Result` is dropped with the `JoinHandle`, and a panic surfaces only on stderr.
 
 ```rust
 // Bad
@@ -223,11 +223,11 @@ Same shape: `Vec<T>` -> `&[T]`, `Box<T>` -> `&T`. `[Must]` when confirmed on a h
 
 #### Gratuitous `async` and `#[async_trait]`
 
-An `async fn` with no `.await` in its body forces every caller to `.await` a future that does nothing - drop `async`. `#[async_trait]` on a trait never used as `dyn` boxes every call's future; native `async fn` in traits (Rust 1.75+) does not. `[Recommend]`.
+An `async fn` with no `.await` in its body forces every caller to `.await` a future that never suspends - drop `async`, unless a signature requires it (an Axum handler, a trait method). `#[async_trait]` on a trait never used as `dyn` boxes every call's future; native `async fn` in traits (Rust 1.75+) does not. `[Recommend]`.
 
 ### Category 5: Dead Code
 
-Items, request fields or config keys nothing reads (a `pub fn list_by_order` with no caller, a DTO field the handler ignores, a `cfg(feature = "x")` block no `Cargo.toml` or CI invocation enables). `dead_code` does not fire for `pub` items of a library crate, and `#[allow(dead_code)]` hides the rest - so `Redundant because:` no reader, naming the grep that proved it (workspace-wide, including `[features]` and `--features` in CI). `[Recommend]`, unless the dead path also hides a defect - cite it as `Cost:` and label `[Must]`.
+Items, request fields or config keys nothing reads (a `pub fn list_by_order` with no caller, a DTO field the handler ignores, a `cfg(feature = "x")` block no `Cargo.toml` or CI invocation enables). `dead_code` does not fire for items a library crate exports (`pub` and reachable from the crate root), and `#[allow(dead_code)]` hides the rest - so `Redundant because:` no reader, naming the grep that proved it (workspace-wide, including `[features]` and `--features` in CI). `[Recommend]`, unless the dead path also hides a defect - cite it as `Cost:` and label `[Must]`.
 
 ## Output Format
 
@@ -244,7 +244,7 @@ Emit one block per finding, ordered `[Must]` first, then `[Recommend]`; within a
 - Justified when: {one-line note if legitimate reason might apply; otherwise omit}
 ```
 
-`pre-existing` marks a finding outside the PR hunks that the hunks build on. Close with one line `Checked, not flagged: <abstractions whose justification the repo confirmed>` (or `none`). Cite `file:line` when the input carries line numbers, `file:<symbol>` when it does not; a range is `file:start-end`. One shape at several sites is one block citing the first site in that order, with the rest named on the `Code:` line; a trait and the `dyn` field consuming it are one shape. For each of the five categories with zero findings, emit exactly: `No <category> findings.` (using the category name from the enum) so the workflow knows the check ran; omit the line for categories that have at least one finding. A defect this skill does not own (an `unwrap()` on a request path, an unparameterised query, a missing transaction) is still reported, never dropped: one block per such defect, sorted per the order above, labelled `[Must]` when it risks incorrect behaviour, data loss or a security hole and `[Recommend]` otherwise, with its `Redundant because:` line reading `owned by <concern>` in plain words and its `Category:` reading `n/a`, a value only such a block takes.
+`pre-existing` marks a finding outside the PR hunks that the hunks build on; with no diff in the input no block carries it. Close with one line `Checked, not flagged: <abstractions and guards whose justification the repo confirmed>` (or `none`). Cite `file:line` when the input carries line numbers, `file:<symbol>` when it does not; a range is `file:start-end`. One shape at several sites is one block citing the first site in that order, with the rest named on the `Code:` line; a trait and the `dyn` field consuming it are one shape. For each of the five categories with zero findings, emit exactly: `No <category> findings.` (using the category name from the enum) so the workflow knows the check ran; omit the line for categories that have at least one finding. A defect this skill does not own (an `unwrap()` on a request path, an unparameterised query, a missing transaction) is still reported, never dropped: one block per such defect, sorted per the order above, labelled `[Must]` when it risks incorrect behaviour, data loss or a security hole and `[Recommend]` otherwise, with its `Redundant because:` line reading `owned by <concern>` in plain words and its `Category:` reading `n/a`, a value only such a block takes.
 
 ## Avoid
 

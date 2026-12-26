@@ -9,7 +9,7 @@ user-invocable: false
 
 # Rust Data Access (sqlx)
 
-> Load `Use skill: stack-detect` first. This skill reads `Database`; on `unknown` the sqlx feature list in the crate's `Cargo.toml` (`postgres`, `mysql`, `sqlite`) names the engine. The Rust version is `rust-version` in the crate's `Cargo.toml` (else the `rust-toolchain.toml` channel; a `## Tech Stack` `Language:` line may carry a version, and the manifest wins when they differ). In a Cargo workspace the crate under review decides: its own `[dependencies]` (or the `[workspace.dependencies]` entries it inherits) in place of the detected values. A form that needs a newer toolchain or crate than the manifest pins is written in its older equivalent. The SQL here is PostgreSQL (`$1`, `ON CONFLICT`, `RETURNING`, `= ANY($1)`, `UNNEST`, `FOR UPDATE SKIP LOCKED`); on MySQL use `?`, `ON DUPLICATE KEY UPDATE`, `last_insert_id()` in place of `RETURNING`, and an expanded `IN (...)` built with `QueryBuilder::push_bind`; on `unknown` or any other engine, keep the PostgreSQL form. A pattern below with no MySQL form (`RETURNING`, `UNNEST`, partial or `CONCURRENTLY` indexes) is emitted marked `PostgreSQL-only`. Baseline: Rust 1.94+ (edition 2024), sqlx 0.9 (`&mut *tx` as executor; runtime `query*()` take `impl SqlSafeStr` - a `&'static str` or an explicit `AssertSqlSafe(..)`), PgBouncer 1.21+.
+> Load `Use skill: stack-detect` first. This skill reads `Database`; on `unknown` the sqlx feature list in the crate's `Cargo.toml` (`postgres`, `mysql`, `sqlite`) names the engine. The Rust version is `rust-version` in the crate's `Cargo.toml` (else the `rust-toolchain.toml` channel; a `## Tech Stack` `Language:` line may carry a version, and the manifest wins when they differ). In a Cargo workspace the crate under review decides: its own `[dependencies]` (or the `[workspace.dependencies]` entries it inherits) in place of the detected values. A form that needs a newer toolchain or crate than the manifest pins is written in its older equivalent. The SQL here is PostgreSQL (`$1`, `ON CONFLICT`, `RETURNING`, `= ANY($1)`, `UNNEST`, `FOR UPDATE SKIP LOCKED`); on MySQL use `?`, `ON DUPLICATE KEY UPDATE`, `last_insert_id()` in place of `RETURNING`, and an expanded `IN (...)` built with `QueryBuilder::push_bind`; on `unknown` or any other engine, keep the PostgreSQL form. A pattern below with no MySQL form (`UNNEST`, partial or `CONCURRENTLY` indexes) is emitted marked `PostgreSQL-only`. Baseline: Rust 1.94+ (edition 2024), sqlx 0.9 (`&mut *tx` as executor; runtime `query*()` take `impl SqlSafeStr` - a `&'static str` or an explicit `AssertSqlSafe(..)`), PgBouncer 1.21+.
 
 ## When to Use
 
@@ -39,7 +39,7 @@ user-invocable: false
 | SQL assembled at runtime (optional filters, sort allowlist) | `QueryBuilder` + `query_as::<_, T>` with `#[derive(FromRow)]` |
 | Bulk insert | `UNNEST` arrays in one `query!` |
 
-The macros infer nullability from the schema: a column of an outer join or an aggregate comes back `Option<T>`. Override in the alias - `count(*) AS "total!"` (non-null), `o.note AS "note?"` (nullable), `status AS "status: OrderStatus"` (a `sqlx::Type` enum).
+The macros infer nullability from the schema: an aggregate or other expression comes back `Option<T>`. A `NOT NULL` column from the optional side of an outer join is detected only from the query plan and can be missed, failing at runtime on the first unmatched row - alias it `"col?"`. Override in the alias - `count(*) AS "total!"` (non-null), `o.note AS "note?"` (nullable), `status AS "status: OrderStatus"` (a `sqlx::Type` enum).
 
 ## Patterns
 
@@ -121,13 +121,14 @@ Insert an `outbox_messages` row inside the writing transaction; a relay claims r
 
 ```sql
 -- claim = mark in one statement; the row lock lasts only for the claiming transaction
-UPDATE outbox_messages SET status = 'processing', claimed_at = NOW()
-WHERE id IN (
+WITH due AS MATERIALIZED ( -- evaluated once: as a bare IN subquery the planner may re-run it per row and claim past the LIMIT
     SELECT id FROM outbox_messages
     WHERE status = 'pending' OR (status = 'processing' AND claimed_at < NOW() - INTERVAL '5 minutes')
     ORDER BY id LIMIT $1
     FOR UPDATE SKIP LOCKED
-) RETURNING id, topic, payload
+)
+UPDATE outbox_messages SET status = 'processing', claimed_at = NOW()
+WHERE id IN (SELECT id FROM due) RETURNING id, topic, payload
 ```
 
 A bare `SELECT ... WHERE status = 'pending'` followed by a separate update double-publishes once the relay runs two replicas. The `claimed_at` clause is the lease: a relay that dies mid-publish returns its rows after the interval. MySQL has no `RETURNING` and rejects `LIMIT` inside an `IN` subquery: claim in one short transaction (`SELECT id ... ORDER BY id LIMIT ? FOR UPDATE SKIP LOCKED`, 8.0+, then `UPDATE ... WHERE id IN (...)`, commit) and publish from the selected rows.
@@ -200,7 +201,7 @@ qb.push(format_args!(" ORDER BY {order_col} DESC, id DESC LIMIT ")).push_bind(li
 let rows: Vec<PaymentRow> = qb.build_query_as().fetch_all(&pool).await?;
 ```
 
-`push` writes SQL text and `push_bind` a placeholder: a request value passed to `push` is injection. `LIKE` binds the pattern as a value (`push_bind(format!("%{}%", escaped))`) after escaping `%` and `_`.
+`push` writes SQL text and `push_bind` a placeholder: a request value passed to `push` is injection. `LIKE` binds the pattern as a value (`push_bind(format!("%{}%", escaped))`) after escaping `\` first, then `%` and `_`.
 
 ### List with Count
 
@@ -218,7 +219,7 @@ let rows = sqlx::query_as!(OrderPage,
     .fetch_all(&pool).await?;
 ```
 
-`OrderPage` is the project's page row (`id`, `created_at`, `total`). One query with `$2 IS NULL OR (created_at, id) < ...` also works, but can lose the index once PostgreSQL switches sqlx's prepared statement to a generic plan. Backed by an index on `(merchant_id, created_at, id)` - equality columns first. Fetch `limit + 1` to derive `has_more`. Keyset has no page numbers and no total; if a count is needed, serve an estimate (`reltuples`) or a cached rollup. Sign or opaquely encode the cursor and re-apply the principal scope - its contents land in a `WHERE` clause. MySQL's optimizer wants the expanded `created_at < ? OR (created_at = ? AND id < ?)`.
+`OrderPage` is the project's page row (`id`, `created_at`, `total`). One query with `($2::timestamptz IS NULL OR (created_at, id) < ($2, $3))` also works, but can lose the index once PostgreSQL switches sqlx's prepared statement to a generic plan. Backed by an index on `(merchant_id, created_at, id)` - equality columns first. Fetch `limit + 1` to derive `has_more`. Keyset has no page numbers and no total; if a count is needed, serve an estimate (`reltuples`) or a cached rollup. Sign or opaquely encode the cursor and re-apply the principal scope - its contents land in a `WHERE` clause. MySQL's optimizer wants the expanded, parenthesized `(created_at < ? OR (created_at = ? AND id < ?))`.
 
 ### Streaming Large Reads
 
@@ -264,9 +265,9 @@ let pool = PgPoolOptions::new()
     .await?;
 ```
 
-**Replica fan-in math.** `sum over binaries of ((replicas + maxSurge) * max_connections) < max_connections(server) - reserved`. Count api and worker binaries separately - a worker's pool tracks its concurrency, not the pod count - and size against `replicas + maxSurge`, when old and new pods hold pools at once; when the manifest is not supplied, assume `maxSurge` = 25% of replicas rounded up and mark the figure `(assumed)`. `min_connections` holds connections open on every replica even when idle and counts against the same budget.
+**Replica fan-in math.** `sum over binaries of ((replicas + maxSurge) * max_connections) < max_connections(server) - reserved`. Count api and worker binaries separately - a worker's pool tracks its concurrency, not the pod count - give every other client of the server (a migrator init container, a CronJob, a reporting role) its own term, and size against `replicas + maxSurge`, when old and new pods hold pools at once; when the manifest is not supplied, assume `maxSurge` = 25% of replicas rounded up and mark the figure `(assumed)`. `min_connections` holds connections open on every replica even when idle and counts against the same budget.
 
-When the arithmetic yields a per-replica limit too small for peak, the answer is fewer replicas or PgBouncer in **transaction** mode - never a pool sized over the budget. With PgBouncer the app pools size against `max_client_conn`, and the server side counts `default_pool_size + reserve_pool_size` per (database, user) pair per PgBouncer instance against `max_connections`. Transaction mode breaks session state: a `SET` (use `SET LOCAL`), session advisory locks, `LISTEN`, and the `options` startup parameter (PgBouncer rejects it, or silently drops it when listed in `ignore_startup_parameters`) - move `statement_timeout` to `ALTER ROLE ... SET`. sqlx caches named prepared statements per connection: they need PgBouncer 1.21+ with `max_prepared_statements` > 0, else `statement_cache_capacity(0)` on `PgConnectOptions`. `FOR UPDATE SKIP LOCKED` is transaction-scoped and safe.
+When the arithmetic yields a per-replica limit too small for peak, the answer is fewer replicas or PgBouncer in **transaction** mode - never a pool sized over the budget. With PgBouncer the app pools size against `max_client_conn`, and the server side counts `default_pool_size + reserve_pool_size` per (database, user) pair per PgBouncer instance against `max_connections`. Transaction mode breaks session state: a `SET` (use `SET LOCAL`), session advisory locks, `LISTEN`, and the `options` startup parameter (PgBouncer rejects it, or silently drops it when listed in `ignore_startup_parameters`) - move `statement_timeout` to `ALTER ROLE ... SET`. sqlx caches named prepared statements per connection: they need PgBouncer 1.21+ with `max_prepared_statements` > 0; `statement_cache_capacity(0)` on `PgConnectOptions` is no substitute - it only switches to the unnamed statement, still prepared and bound in separate round trips. `FOR UPDATE SKIP LOCKED` is transaction-scoped and safe.
 
 Set `idle_in_transaction_session_timeout` server-side as containment for any transaction left holding a connection across external I/O.
 

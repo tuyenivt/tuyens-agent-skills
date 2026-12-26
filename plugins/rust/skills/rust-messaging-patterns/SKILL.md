@@ -20,10 +20,10 @@ user-invocable: false
 
 ## Rules
 
-- Handlers must be idempotent - check state before acting (at-least-once delivery). A status guard is check-then-act and can still race a redelivery; when the side effect leaves the process (a charge, an email), carry an idempotency key derived from the entity ID so the provider deduplicates what the guard misses
+- Handlers must be idempotent - check state before acting (at-least-once delivery). A status guard is check-then-act and can still race a redelivery; when the side effect leaves the process (a charge, an email), carry an idempotency key derived from the entity ID so the provider deduplicates what the guard misses; when the provider takes no key (SMTP), insert a unique `(entity, effect)` row around the call - before it for at-most-once, after it for at-least-once - and say which failure the design accepts
 - Payloads carry IDs / primitives, never `sqlx::FromRow` models or internal structs
 - Configure max attempts, a per-job timeout, and a dead-letter state per job kind. A job with no timeout holds a worker for as long as the call hangs and starves every kind behind it
-- `job timeout < drain budget < platform grace period` (Kubernetes default 30s). On SIGTERM the worker stops claiming and finishes its current job inside the drain budget; when the process exits first, dropping the runtime cancels the job at its next `.await`, the row stays `running` until its lease lapses, and it is redelivered - which is how a non-idempotent handler duplicates its side effect on every rolling deploy
+- `job timeout < drain budget < platform grace period` (Kubernetes default 30s). On SIGTERM the worker stops claiming and finishes its current job inside the drain budget; when the process exits first, dropping the runtime cancels the job the next time it yields, the row stays `running` until its lease lapses, and it is redelivered - which is how a non-idempotent handler duplicates its side effect on every rolling deploy
 - Classify errors transient (retry) vs permanent (dead-letter at once). A third class matters: an *indeterminate* outcome (the call timed out, or `tokio::time::timeout` dropped the future mid-request, so the side effect may or may not have happened) is resolved by re-sending under the same idempotency key (Stripe keeps keys for at least 24h, so the retry schedule must end inside that window) or by a read keyed on a reference you set (`metadata`, your order id - a not-found right after a timeout proves nothing while the provider's search index lags), never by a blind retry
 - A job reaches its queue atomically with the state change: a Postgres job row is inserted **inside** the business transaction; an external broker (Kafka, Redis, AMQP) is never called inside it - publish through the outbox, or after commit backed by a reconciliation sweep
 - Workers own their lifecycle: tracked in a `JoinSet`, stopped by a `CancellationToken`, never a detached `tokio::spawn`
@@ -45,7 +45,7 @@ pub struct ProcessOrder { pub order_id: Uuid } // the ID, never the row
 // Called with the order insert's transaction: the job becomes visible exactly when the order does,
 // so there is no "worker ran before commit" race and no lost dispatch on a crash after commit.
 pub async fn enqueue_process_order(tx: &mut Transaction<'_, Postgres>, order_id: Uuid) -> Result<(), sqlx::Error> {
-    sqlx::query("INSERT INTO jobs (kind, payload, max_attempts, timeout_secs) VALUES ($1, $2, 5, 30)")
+    sqlx::query("INSERT INTO jobs (kind, payload, max_attempts, timeout_secs) VALUES ($1, $2, 5, 20)")
         .bind(KIND_PROCESS_ORDER)
         .bind(Json(ProcessOrder { order_id }))
         .execute(&mut **tx)
@@ -77,7 +77,7 @@ pub enum JobError {
 // A lapsed lease - the worker died mid-job - is reclaimable: that is the redelivery path.
 const CLAIM: &str = "UPDATE jobs SET status = 'running', attempts = attempts + 1,
        locked_until = now() + make_interval(secs => timeout_secs + 30)
- WHERE id IN (SELECT id FROM jobs
+ WHERE id = (SELECT id FROM jobs
                WHERE (status = 'queued' AND run_at <= now()) OR (status = 'running' AND locked_until < now())
                ORDER BY run_at LIMIT 1 FOR UPDATE SKIP LOCKED)
  RETURNING id, kind, payload, attempts, max_attempts, timeout_secs";
@@ -92,7 +92,11 @@ pub async fn run_worker(pool: PgPool, deps: Deps, token: CancellationToken) {
             tokio::select! { _ = token.cancelled() => break, _ = tokio::time::sleep(Duration::from_secs(1)) => {} }
             continue;
         };
-        let outcome = tokio::time::timeout(Duration::from_secs(job.timeout_secs as u64), dispatch(&deps, &job)).await;
+        let outcome = if job.attempts > job.max_attempts { // earlier attempts died unsettled (panic, OOM kill): park it, never run it again
+            Ok(Err(JobError::Permanent(anyhow::anyhow!("attempts exhausted without settling"))))
+        } else {
+            tokio::time::timeout(Duration::from_secs(job.timeout_secs as u64), dispatch(&deps, &job)).await
+        };
         if let Err(e) = settle(&pool, &job, outcome).await { // lease lapses, job redelivers; handlers are idempotent
             tracing::error!(job_id = job.id, error = %e, "settle failed");
         }
@@ -115,7 +119,7 @@ async fn settle(pool: &PgPool, job: &Job, outcome: Result<Result<(), JobError>, 
 }
 ```
 
-`Deps` is the service's own bundle of repositories and clients. A job too long for the grace period cannot be made legal by raising `timeout_secs` - split it into chunks that each fit, each persisting its progress so a redelivery resumes.
+`Deps` is the service's own bundle of repositories and clients. A job too long for the grace period cannot be made legal by raising `timeout_secs` - split it into chunks that each fit, each persisting its progress so a redelivery resumes. Changing the claim on a live table accounts for the rows already there: give `running` rows a `locked_until`, and leave `dead` or stuck rows of a kind unreplayed until its idempotency guard is deployed.
 
 ### Handler with Error Classification
 
@@ -254,7 +258,11 @@ for _ in 0..concurrency {
                 _ = token.cancelled() => break,
                 j = async { rx.lock().await.recv().await } => match j { Some(j) => j, None => break },
             };
-            if let Err(e) = dispatch(&deps, &job).await { tracing::error!(job_id = job.id, error = %e, "job failed"); }
+            match tokio::time::timeout(Duration::from_secs(job.timeout_secs as u64), dispatch(&deps, &job)).await {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => tracing::error!(job_id = job.id, error = %e, "job failed"),
+                Err(_) => tracing::error!(job_id = job.id, "job timed out"), // untimed, one hung call holds its worker
+            }
         }
     });
 }
@@ -276,7 +284,8 @@ sqlx::query("INSERT INTO outbox (aggregate_id, event_type, payload) VALUES ($1, 
 tx.commit().await?;
 
 // Relay (its own task or binary; consumers stay idempotent under double delivery).
-// CLAIM_OUTBOX is one UPDATE ... WHERE id IN (SELECT ... FOR UPDATE SKIP LOCKED) RETURNING id,
+// CLAIM_OUTBOX is one statement - WITH due AS MATERIALIZED (SELECT id ... LIMIT $1 FOR UPDATE SKIP LOCKED)
+// UPDATE ... WHERE id IN (SELECT id FROM due) RETURNING id,
 // aggregate_id::text AS key, payload::text AS body, setting claimed_at (see rust-db-access): the claim
 // must be the mark - a bare SELECT double-publishes once the relay has two replicas. Rows whose
 // claimed_at is older than the lease (5 min) are re-claimable: that is the retry path.
@@ -297,7 +306,7 @@ for ev in events {
 }
 ```
 
-Set `enable.idempotence=true` on the producer (it implies `acks=all`) so a librdkafka retry does not duplicate within a partition.
+Set `enable.idempotence=true` on the producer (it implies `acks=all`) so a librdkafka retry does not duplicate within a partition. `Timeout::After` bounds only the wait for queue space; delivery is bounded by `message.timeout.ms` (default 5 min) - set it under the claim lease.
 
 ### Inbound Events (webhooks, consumed topics)
 
@@ -314,7 +323,7 @@ Emit these headings, in this order, for the engagement:
 
 | Engagement | Headings |
 |------------|----------|
-| Design | `## Messaging Design` with the five tables; code for each new job kind, consumer, relay or inbound handler follows under `### <Job, loop or inbound handler>` headings in table order; decisions with no column (grace-period change, worker count against the DB pool share - sizing in `rust-db-access`, job table vs outbox) are one sentence each under the tables |
+| Design | `## Messaging Design` with the five tables; code for each new job kind, consumer, relay or inbound handler follows under `### <Job, loop or inbound handler>` headings in table order; decisions with no column (grace-period change, worker count against the DB pool share - sizing in `rust-db-access`, job table vs outbox) are one sentence each under the tables. A design handed existing code that violates a Rule emits `## Findings` first |
 | Review | `## Findings`, then `## Messaging Design` describing the system as it exists today |
 | Incident | two opening lines `**Failing:**` and `**First fix:**`, then `## Findings`, then `## Messaging Design` as it exists today |
 
@@ -342,7 +351,7 @@ Emit these headings, in this order, for the engagement:
 |---------|-------|-----------|
 ```
 
-Cell values: `Classification` is `Transient | Permanent | Indeterminate | Ignore | Fatal` - `Ignore` for work that is no longer needed (entity deleted), `Fatal` for "cannot process and cannot park" or a dependency down for every record, which must stop the consumer rather than commit; on a review or incident it is the class the code **gives** the error today (an unclassified error bubbled with `?` takes whatever the worker's catch-all arm does with it), and the intended class goes in the finding's `Fix`. `Idempotency Check` is `status guard | provider key | inbox row | none`; a handler with two checks lists both joined by `+`. `Delivery` is `at-least-once | at-most-once | effectively-once` - `at-most-once` when an offset can be committed or a job marked done while its side effect is still in flight (`enable.auto.commit` left on, a commit before the handler returns, a publish not awaited before the mark); `effectively-once` is at-least-once plus an inbox row or provider key on every side effect; `unknown` when the consumer is not visible. `Producer` is this service's loop or binary, or `external`; a DLQ topic's producer is the consumer that parks into it. `Outbox?` is `Yes | No | n/a (external producer)` - `unknown` when the relay is visible but its insert site is not. `Consumer Group` is `none` for a topic this service only produces. `Queue` is the job table, apalis storage or broker queue. `Timeout` and `Max Attempts` state the effective value, naming the default when unset (the column default, or `none` when nothing bounds it). A job that cannot finish inside the grace period checkpoints per unit and re-enqueues its remainder; its `Timeout` still sits under the drain budget. `Fatal` is a consumer-loop class; a startup `expect` is not a classification row. A job kind enqueued with no dispatch arm keeps its `Job Types` row, `Idempotency Check` reading `none`. `Dispatch Timing` has one row per enqueue site, `Dispatch Point` reading `inside <transaction> (job row)`, `inside <transaction> (outbox row)`, `after <transaction> commits` (an autocommit write is its own transaction), or `inside <transaction> (external broker call)` - the last always paired with a finding; an enqueue with no state change to join (a ticker's period job) reads `no transaction (single statement)`; a job kind defined but never enqueued reads `never enqueued`; an inbound event (webhook, consumed record) reads `on receipt, inside the inbox transaction`, or `on receipt, no inbox` - paired with a finding unless every side effect carries a provider key. `Lifecycle` has one row per setting per process (drain budget, worker count, channel capacity, the platform grace period) and one row per loop that is not a job (outbox relay, consumer with its commit mode, ticker), naming its owner and exit. On a design engagement an existing job kept as-is is marked `(existing)`. A table with no rows (no Kafka, no job table) keeps its heading and holds the single line `None.` A cell the input does not supply is `unknown` and a column that does not apply to the row is `n/a`, whichever enum the column carries. `**Failing:**` names the symptom; `**First fix:**` the one change that stops it - the rest follow in `## Findings` order.
+Cell values: `Classification` is `Transient | Permanent | Indeterminate | Ignore | Fatal` - `Ignore` for work that is no longer needed (entity deleted), `Fatal` for "cannot process and cannot park" or a dependency down for every record, which must stop the consumer rather than commit; on a review or incident it is the class the code **gives** the error today (an unclassified error bubbled with `?` takes whatever the worker's catch-all arm does with it), and the intended class goes in the finding's `Fix`. `Idempotency Check` is `status guard | provider key | inbox row | none`, a unique row recording an outbound effect counting as `inbox row`; a handler with two checks lists both joined by `+`. `Delivery` is `at-least-once | at-most-once | effectively-once` - `at-most-once` when an offset can be committed or a job marked done while its side effect is still in flight (`enable.auto.commit` left on, a commit before the handler returns, a publish not awaited before the mark); `effectively-once` is at-least-once plus an inbox row committed with the state change or a provider key on every side effect; `unknown` when the consumer is not visible. `Producer` is this service's loop or binary, or `external`; a DLQ topic's producer is the consumer that parks into it. `Outbox?` is `Yes | No | n/a (external producer)` - `unknown` when the relay is visible but its insert site is not. `Consumer Group` is `none` for a topic this service only produces. On another broker `### Kafka Topics` holds its exchanges, queues or subjects under the same columns. `Queue` is the job table, apalis storage or broker queue. `Timeout` and `Max Attempts` state the effective value, naming the default when unset (the column default, or `none` when nothing bounds it). A job that cannot finish inside the grace period checkpoints per unit and re-enqueues its remainder; its `Timeout` still sits under the drain budget. `Fatal` is a consumer-loop class; a startup `expect` is not a classification row. A job kind enqueued with no dispatch arm keeps its `Job Types` row, `Idempotency Check` reading `none`. `Dispatch Timing` has one row per enqueue site, `Dispatch Point` reading `inside <transaction> (job row)`, `inside <transaction> (outbox row)`, `after <transaction> commits` (an autocommit write is its own transaction), `inside <transaction> (external broker call)`, or `before <transaction> commits (own connection)` for an enqueue written on the pool while the business transaction is still open - the last two always paired with a finding, `<transaction>` being the one that holds the state change; an enqueue with no state change to join (a ticker's period job) reads `no transaction (single statement)`; a job kind defined but never enqueued reads `never enqueued`; an inbound event (webhook, consumed record) reads `on receipt, inside the inbox transaction`, or `on receipt, no inbox` - paired with a finding unless every side effect carries a provider key. `Lifecycle` has one row per setting per process (drain budget, worker count, channel capacity, the platform grace period) and one row per loop that is not a job (outbox relay, consumer with its commit mode, ticker), naming its owner and exit. On a design engagement an existing job kept as-is is marked `(existing)`. A table with no rows (no Kafka, no job table) keeps its heading and holds the single line `None.` A cell the input does not supply is `unknown` and a column that does not apply to the row is `n/a`, whichever enum the column carries. `**Failing:**` names the symptom; `**First fix:**` the one change that stops it. When the request asks what to fix first or in what order, `## Findings` closes with one line `Fix order: <heading locators, first to last>`.
 
 Every finding carries exactly one label:
 

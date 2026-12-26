@@ -36,15 +36,15 @@ Use skill: `behavioral-principles`.
 
 Use skill: `stack-detect`. Accept pre-confirmed from parent. When the code under test is not Rust, stop and say so: this workflow is Rust-only. In a Cargo workspace the member crate under test is the stack, its `Cargo.toml` read in place of the primary stack `stack-detect` picked; name the member in the header.
 
-`stack-detect` emits `ORM` (Diesel or SeaORM; sqlx is a query library and leaves it empty), `Database`, and `Test framework` (`rstest` or another declared test crate, else `cargo test`) - take those. `Database` stays `unknown` when only `sqlx` is declared: read its features (`postgres`, `mysql`, `sqlite`). Read the rest off `Cargo.toml`, `Cargo.lock`, and the repository constructors:
+`stack-detect` emits `ORM` (Diesel or SeaORM; sqlx is a query library and leaves it empty), `Database`, and `Test framework` (`rstest` or another declared test crate, else `cargo test`) - take those. When `Database` is `unknown`, read the `sqlx` features in the member crate's `Cargo.toml` or the `[workspace.dependencies]` entry it inherits (`postgres`, `mysql`, `sqlite`). Read the rest off `Cargo.toml`, `Cargo.lock`, and the repository constructors:
 
-- **Versions:** the toolchain from `rust-toolchain.toml` / `rust-version`, the edition, and the resolved Axum (or the substitute named in Step 5), Tokio, sqlx and Diesel versions from `Cargo.lock` - these override any version `stack-detect` carried from an instruction file, in every header slot that renders one
+- **Versions:** the toolchain from `rust-toolchain.toml` / `rust-version`, the edition, and the resolved Axum (or the substitute named in Step 5), Tokio, sqlx, Diesel and SeaORM versions from `Cargo.lock` (the requirement as written when no lock file is committed) - these override any version `stack-detect` carried from an instruction file, in every header slot that renders one
 - **Data Access:** sqlx macros (`query!` / `query_as!`) | sqlx runtime (`query_as::<_, T>`) | sqlx macros + runtime | Diesel | SeaORM | tokio-postgres | mixed - sqlx <v> + Diesel <v>
 - **DB error type:** sqlx raises `sqlx::Error::Database` (`code()`, `is_unique_violation()`), Diesel `DatabaseError(DatabaseErrorKind::UniqueViolation, _)`, tokio-postgres `Error::code()` against `SqlState` - *different* types (Step 5)
 - **Messaging:** Postgres job table | apalis | Kafka (`rdkafka`) | AMQP (`lapin`) | in-process Tokio channel | none
 - **Mock Framework:** `mockall` | hand-written fakes (a test struct implementing the trait) | **none present** - when none, propose hand-written fakes rather than adding a crate the project has not chosen. HTTP stubs: `wiremock` | `mockito` | `httpmock` | none. A vendored tree (`cargo vendor` with a `[source]` replacement in `.cargo/config.toml`) or an offline CI blocks new dependencies: propose only what is already vendored, else hand-written fakes
 
-Every one of these has a slot in the header block (see Output Format).
+Each of these except the DB error type has a slot in the header block (see Output Format); the DB error type and the Tokio version feed Step 5.
 
 ### Step 3 - Read Code Under Test + Existing Tests
 
@@ -61,7 +61,7 @@ If no existing tests, no `Makefile`/CI, or no `tests/common`: say which is absen
 
 If exactly one existing test embodies a pattern `Avoid` rejects: write the new tests correctly alongside it, name the redundancy, and recommend deleting the old one - do not rewrite files the request did not ask you to touch. Watch for name collisions inside one `mod tests` and for a second `mod common` declaration in the same test crate.
 
-**A test that asserts the desired behaviour of a defect present today** (the code returns 500 where the contract says 404) is written against the contract and marked `#[ignore = "defect: <file:line> - <what>"]`, so the suite stays green and the defect stays visible; list it under `Findings`, as is an existing test the requested design collides with. A test that merely pins today's wrong behaviour is never written.
+**A test that asserts the desired behaviour of a defect present today** (the code returns 500 where the contract says 404) is written against the contract, named with a `defect_` prefix and marked `#[ignore = "defect: <file:line> - <what>"]`, so the suite stays green and the defect stays visible (a run that passes `--include-ignored` also passes `--skip defect_`); list it under `Findings`, as is an existing test the requested design collides with. A test that merely pins today's wrong behaviour is never written.
 
 ### Step 4 - Rust Test Pyramid
 
@@ -96,7 +96,7 @@ Use skill: `rust-testing-patterns` for canonical async tests, fixtures, Testcont
 
 - The production router-building function, not a hand-built `Router`; same layers (trace, request-id, error mapping, auth) in the same order
 - `app(state).oneshot(request).await` (`tower` with its `util` feature), the body read with `http_body_util::BodyExt::collect`
-- One test per `(method, path, principal-state, outcome)` triple
+- One test per `(method, path, principal-state, outcome)` combination
 - Auth via a test-issued JWT signed with a test key, a test-only layer inserting fixed claims, or a seeded key on an API-key service
 - Authorization: "anonymous -> 401" per protected endpoint; "wrong role -> 403" when a role gate exists (N/A otherwise, said so); "another owner's / tenant's resource -> 404 or 403, whichever the contract fixes" for per-owner resources
 - Validation: "rejects invalid payload" per DTO body. Axum's `Json` rejects a deserialization failure (unknown field, wrong type) with 422 and malformed JSON with 400 unless the project maps rejections - assert what the contract says, and a mismatch is a `Findings` entry
@@ -120,9 +120,9 @@ async fn send(app: Router, req: Request<Body>) -> (StatusCode, Bytes) {
 
 **Repository / data-layer integration:**
 
-- Real PostgreSQL - **not SQLite, not in-memory**. SQLite has no arrays, `LATERAL`, `FOR UPDATE`, jsonb containment / existence operators (`@>`, `?`) or GIN indexes, or SQLSTATE error codes, and its typing and FK checks are loose by default (it does have partial indexes, window functions, and `ON CONFLICT` upsert)
+- Real PostgreSQL - **not SQLite, not in-memory**. SQLite has no arrays, `LATERAL`, `FOR UPDATE`, jsonb containment / existence operators (`@>`, `?`) or GIN indexes, or SQLSTATE error codes, and its typing is loose by default (it does have partial indexes, window functions, and `ON CONFLICT` upsert)
 - `#[sqlx::test]` hands each test a fresh database on the server `DATABASE_URL` names, with `migrations/` applied - the default where CI provides a Postgres service. Without one, start a Testcontainers Postgres once per test binary behind a `tokio::sync::OnceCell` that holds the **connection URL**, never a pool: each `#[tokio::test]` runs its own runtime, and a pool built on one runtime fails on the next. A container held in a `static` is never dropped, so the CI job, not the test, removes it. Under `cargo nextest` every test is its own process, so the `OnceCell` starts a container per test: there the one server is a CI service container
-- Per-test isolation, in preference order: **a fresh database per test** (`#[sqlx::test]`, or one cloned from a migrated template); **transactional rollback** when the repository methods take `&mut PgConnection` or an `Executor` - a `Transaction` dropped without `commit` rolls back. A test that must commit follows the atomic's committed-rows recipe (serial, explicit cleanup). Never edit production constructors just to inject a transaction
+- Per-test isolation, in preference order: **a fresh database per test** (`#[sqlx::test]`, or one cloned from a migrated template); **transactional rollback** when the repository methods take `&mut PgConnection` or an `Executor` - a `Transaction` dropped without `commit` rolls back. A test that must commit takes the fresh database (`#[sqlx::test]`), where it stays parallel-safe. Never edit production constructors just to inject a transaction
 - One test per non-trivial query; assert SQL semantics (filter, sort, joins), not just "method returns something"
 - N+1 detection: sqlx logs each statement as a `tracing` event on target `sqlx::query`; a test subscriber layer counting those events is the counter. Skip the check rather than fake it
 - Constraint tests: insert violating data; assert the data layer's real error type - **sqlx `Error::Database(e)` with `e.code().as_deref() == Some("23505")` or `e.is_unique_violation()`; Diesel `DatabaseErrorKind::UniqueViolation`**. A repository that maps to a domain `Conflict` variant is asserted on that variant
@@ -170,7 +170,7 @@ fn rejects_blank_reason() {
 - Reserve for full-stack: auth flow end-to-end, commit + job dispatch, scheduled job behaviour
 - `axum::serve` on a `TcpListener` bound to `127.0.0.1:0` in a spawned task, `reqwest` against it, Testcontainers Postgres + broker
 
-**Concurrency:** safe Rust rules out data races, not logical ones (two requests transitioning one row, a lost update, a lock held across `.await`). A default `#[tokio::test]` is a current-thread runtime and never runs two tasks at once: concurrency tests use `#[tokio::test(flavor = "multi_thread", worker_threads = 4)]`, drive the calls through `tokio::join!` or a `JoinSet`, and assert against the real database. `loom` is for hand-written lock-free primitives only.
+**Concurrency:** safe Rust rules out data races, not logical ones (two requests transitioning one row, a lost update, a lock held across `.await`). A default `#[tokio::test]` is a current-thread runtime and never runs two tasks at once: concurrency tests use `#[tokio::test(flavor = "multi_thread", worker_threads = 4)]`, spawn each call as its own task (`JoinSet::spawn`; `tokio::join!` over bare futures polls them on one task), and assert against the real database. `loom` is for hand-written lock-free primitives only.
 
 ### Step 6 - Test Boundaries
 
@@ -224,9 +224,9 @@ Failing boxes are listed under the Coverage Assessment's `Infrastructure` gap li
 - [ ] One database server per test binary (a CI service, or under `cargo test` a `OnceCell`-held container URL), a fresh database or rollback per test - never a container per test, never a pool shared across runtimes
 - [ ] Concurrency tests on the multi-thread runtime in CI
 - [ ] Test configuration overrides only what differs from prod - never silently disables auth
-- [ ] Docker-backed tests segregated (`#[ignore = "requires docker"]` run by a CI job with `--include-ignored`, or an `integration` cargo feature) and still compiled on every run
+- [ ] Docker-backed tests segregated (`#[ignore = "requires docker"]` run by a CI job with `--include-ignored --skip defect_`, or an `integration` cargo feature) and still compiled on every run
 - [ ] HTTP stubs via `wiremock` / `mockito`; never real network in CI
-- [ ] **SDK clients bypassing the stub** - it only intercepts when the system under test points at the stub's URL. Bypass surfaces: (a) `aws-sdk-*` - set `endpoint_url` on the config loader; (b) a `reqwest::Client` wrapper with a hard-coded base URL - the URL must be injected; (c) `tonic` gRPC - serve the real service on `127.0.0.1:0`, NOT an HTTP/1 stub; (d) a client that reads an emulator variable (`STORAGE_EMULATOR_HOST`) - the bypass is a test that never sets it. Verify with `wiremock`'s `.expect(1)`, checked when the `MockServer` drops. "No calls were made" as green signal is the failure mode
+- [ ] **SDK clients bypassing the stub** - it only intercepts when the system under test points at the stub's URL. Bypass surfaces: (a) `aws-sdk-*` - set `endpoint_url` on the config loader; (b) a `reqwest::Client` wrapper with a hard-coded base URL - the URL must be injected; (c) `tonic` gRPC - serve the real service on `127.0.0.1:0`, NOT an HTTP/1 stub; (d) a client that reads an emulator variable (`gcloud-pubsub`'s `PUBSUB_EMULATOR_HOST`) - the bypass is a test that never sets it. Verify with `wiremock`'s `.expect(1)`, checked when the `MockServer` drops. "No calls were made" as green signal is the failure mode
 - [ ] Coverage via `cargo llvm-cov --html`; thresholds enforced with `--fail-under-lines` and documented per crate
 - [ ] `cargo sqlx prepare --check -- --all-targets` in CI, so `.sqlx/` data cannot drift from the queries; `cargo test --doc` beside `cargo nextest run`, which skips doctests
 
@@ -304,7 +304,7 @@ Whatever the row, when Step 8 runs and its trigger fires (coverage under ~50% or
 
 **Suite Review:** `## Rust Test Suite Review`, the header block (its `Coverage` reading `not measured - suite review` when no other deliverable runs Step 8), then `**Scope:**` (the Step 3 scope and its test-file count), then `**Verdict:**` (`Sound` when no owned finding is `[Must]`, else `Unsound - <n> Must / <n> Recommend`, owned findings only), then `rust-testing-patterns`' Review engagement as that skill defines it (its `**Engine:**` line not emitted: the header's `DB engine / driver` slot, filled at Step 2, stands in for it) - `## Findings`, which is this deliverable's Findings slot and carries production defects as its owned-by blocks, then `## Test Strategy` describing the reviewed tests as they exist - then `**Open decisions:**` and `**Residuals:**` as on the Strategy Doc. On a combined delivery its `## Findings` is still written whole, `None.` when empty.
 
-**Test Scaffolds:** `## Rust Test Scaffolds`, the header block, then `**Prerequisites:**` (what the scaffolds assume - a `tests/common` bootstrap, the Docker segregation, a reachable `DATABASE_URL` or `.sqlx/` data, a dev-dependency feature (`tokio` `test-util`, `tower` `util`), a defect that stops the target being exercised at all (it does not build, it panics on setup) - a defect a test can observe follows Step 3's ignore-and-cite rule instead; `none` when the repo has it), then a file manifest (path, layer, `fns / cases`; a support file - a fake, `tests/common/mod.rs`, a `test_support` module - takes layer `support` and no count; Step 8 priority order when its trigger fired, else request order), then the scaffolds themselves, then `**Findings:**` (non-test defects met while scaffolding, each `file:line` - the ignored contract tests from Step 3, model-migration drift, an unmounted layer; `none` otherwise), then `**Open decisions:**` (as on the Strategy Doc; `none` otherwise), then `**Residuals:**` - prioritized work the request's scope excluded, named so it is not lost. Ready-to-run files using project conventions:
+**Test Scaffolds:** `## Rust Test Scaffolds`, the header block, then `**Prerequisites:**` (what the scaffolds assume - a `tests/common` bootstrap, the Docker segregation, a reachable `DATABASE_URL` or `.sqlx/` data, a dev-dependency feature (`tokio` `test-util`, `tower` `util`), a defect that stops the target being exercised at all (it does not build, it panics on setup) - a defect a test can observe follows Step 3's ignore-and-cite rule instead; `none` when the repo has it), then a file manifest (path, layer, `fns / cases`; a support file - a fake, `tests/common/mod.rs`, a `test_support` module - takes layer `support` and no count; Step 8 priority order when its trigger fired, else request order), then the scaffolds themselves, then `**Findings:**` (non-test defects met while scaffolding, each `file:line` - the ignored contract tests from Step 3, model-migration drift, an unmounted layer; `none` otherwise), then `**Open decisions:**` (as on the Strategy Doc; `none` otherwise), then `**Residuals:**` - prioritized work the request's scope excluded, named so it is not lost - then `**Verification:**` (the probe branch taken below, and every scaffold left uncompiled or unrun). Ready-to-run files using project conventions:
 
 - Right test type (handler / integration / unit / job)
 - Table-driven with `rstest` `#[case]` rows (one named test per case where `rstest` cannot be added)
@@ -314,7 +314,7 @@ Whatever the row, when Step 8 runs and its trigger fires (coverage under ~50% or
 - Jobs: idempotency + retry + max attempts when applicable
 - Isolation per test; no `sleep`; clippy-clean (`cargo clippy --all-targets -- -D warnings`)
 - **Verified before delivery.** Probe first (`cargo --version`, `docker info`, a reachable `DATABASE_URL`, and `.sqlx/` present when the query macros are used), then take the matching branch and state which:
-  - Toolchain and a database present -> `cargo build --all-targets` plus `cargo test` (or `cargo nextest run` + `cargo test --doc`) including the Docker-backed tests (`-- --include-ignored`, or `--features integration`).
+  - Toolchain and a database present -> `cargo build --all-targets` plus `cargo test` (or `cargo nextest run` + `cargo test --doc`) including the Docker-backed tests (`-- --include-ignored --skip defect_`, or `--features integration`).
   - Toolchain present, database absent -> run everything that needs none, **and compile the rest anyway with `cargo test --no-run --all-targets`** (plus the integration feature when that is the gate; `#[ignore]` skips only at run time). Without that they ship never compiled - and they are the riskiest scaffolds, carrying data-layer error types and version-sensitive container APIs. Query macros with no `.sqlx/` data cannot compile here either: say so. Name the skipped files and cases.
   - **No Rust toolchain** -> the scaffolds cannot be compiled. Do a static pass (duplicate names in one test module, fake-vs-trait signature conformance, unused imports, missing dev-dependency features), then label the delivery **unverified: not compiled** and say what would verify it. Do not claim a scaffold compiles when nothing compiled it.
   - **A build repair needed before anything runs** (a stale `.sqlx/` regenerated with `cargo sqlx prepare -- --all-targets` while a database is reachable, a missing `test-util` / `util` feature) is in scope when it is the only thing between you and a real measurement - make it, and say what you changed. Repairing the build is not the same as changing the code under test.
@@ -332,7 +332,7 @@ Whatever the row, when Step 8 runs and its trigger fires (coverage under ~50% or
 
 **Tooling:** [what this project will use, per the header's Mock framework and Messaging]
 
-**Database isolation:** <engine> via [#[sqlx::test] fresh database | cloned template database | transactional rollback | committed rows, serial - per Step 5's preference order]
+**Database isolation:** <engine> via [#[sqlx::test] fresh database | cloned template database | transactional rollback - per Step 5's preference order]
 
 **Concurrency:** multi-thread `#[tokio::test]` for contended paths; `cargo nextest` runs each test in its own process
 
@@ -359,7 +359,7 @@ Whatever the row, when Step 8 runs and its trigger fires (coverage under ~50% or
 Mark a line N/A with its reason when the routing table did not select that deliverable, or when the request's scope excludes it - an N/A line still names what was left undone.
 
 - [ ] Step 1: behavioral-principles loaded
-- [ ] Step 2: Rust confirmed (else stopped), workspace member named; versions, data access, DB error type, messaging, mock and test framework recorded in the header block
+- [ ] Step 2: Rust confirmed (else stopped), workspace member named; versions, data access, messaging, mock and test framework recorded in the header block; DB error type identified for Step 5
 - [ ] Step 3: code under test + existing tests + setup files read directly; absent ones named; contract-vs-defect tests ignored with the defect cited; a Suite Review's scope taken as Step 3 states
 - [ ] Step 4: pyramid stated as three numbers with Property, Job and Contract placed in their bands
 - [ ] Step 5: `rust-testing-patterns` applied; every API name adapted to the detected stack (framework, data-layer error type, transaction injection, queue client); the two stated overrides (custom-rule validator tests, real-worker await) applied as written; a shared container hands out its URL, never a pool
@@ -367,7 +367,7 @@ Mark a line N/A with its reason when the routing table did not select that deliv
 - [ ] Step 7: factories over literals; shared via `tests/common` or `test_support` without a dev-dependency cycle
 - [ ] Step 8: coverage number stated with its branch (N/A on a Suite Review alone); P1-P5 run when the trigger fires, bands `not determinable` named; out-of-scope bands listed as residuals
 - [ ] Step 9: hygiene boxes checked; failing ones listed under `Infrastructure` or `Prerequisites`, or on a Suite Review as findings in `## Findings`
-- [ ] Output: deliverables match the routing row; a Suite Review carries Scope, Verdict and the atomic's Review engagement; header block once; every emitted deliverable carries Findings, Open decisions and Residuals (`none` when empty; on a combined delivery a later document lists only what is new, a Suite Review's `## Findings` excepted), Scaffolds also Prerequisites and the manifest; verification branch taken and stated (N/A on a Suite Review alone), delivery labelled `unverified: not compiled` when nothing compiled it
+- [ ] Output: deliverables match the routing row; a Suite Review carries Scope, Verdict and the atomic's Review engagement; header block once; every emitted deliverable carries Findings, Open decisions and Residuals (`none` when empty; on a combined delivery a later document lists only what is new, a Suite Review's `## Findings` excepted), Scaffolds also Prerequisites and the manifest; verification branch taken and stated (N/A when neither a Strategy Doc nor Test Scaffolds is emitted), delivery labelled `unverified: not compiled` when nothing compiled it
 
 ## Avoid
 

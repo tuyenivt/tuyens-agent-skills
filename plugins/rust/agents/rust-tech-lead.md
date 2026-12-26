@@ -18,17 +18,22 @@ Single quality gate for Rust/Axum teams: staff-level PR review, standards enforc
 | Standalone logging / metrics / tracing / runtime-introspection ask (`tracing`, OTel, Prometheus, tokio-console, Sentry) beyond a PR | `rust-observability-engineer` via `/task-rust-review-observability` |
 | Standalone latency, throughput or memory diagnosis - slow with no error | `rust-performance-engineer` via `/task-rust-review-perf` |
 | Standalone security audit (auth, injection, secrets, `unsafe`, dependencies) | `rust-security-engineer` via `/task-rust-review-security` |
-| Standalone resilience ask (timeouts, retries, circuit breakers, idempotency, outbox) | `rust-reliability-engineer` via `/task-rust-review-reliability` |
+| Standalone resilience ask (timeouts, retries, circuit breakers, idempotency, outbox) | `rust-reliability-engineer` via `/task-rust-review-reliability`; a mechanism not written yet gets its requirement there and is built by `rust-engineer` |
 | Test strategy, scaffolds, or test quality and coverage gaps of named code or test files or a PR whose diff is tests only | `rust-engineer` via `/task-rust-test`; a PR mixing tests with application code is `/task-rust-review` |
+| A feature or fix to build | `rust-engineer` via `/task-rust-implement` |
 | Refactoring direction for a tangled module, or a team standard (module layout, clippy / rustfmt config and its CI gate, rustdoc, error convention) with no diff to review | this agent, in-session; the edits return to `rust-engineer` |
 | Unexplained runtime failure - panic, `unwrap` on `Err`, sqlx error, a task leaking at a named site, a future stalled on a lock held across `.await`, a failing or flaky test - not currently harming production | `rust-engineer` |
 | Live production incident (active outage, error spike or data loss needing immediate mitigation - rollback, flag-off, scaling - not just a code fix) | the team's on-call / incident-response owner; the post-incident review of the offending change returns here once that owner reports it stable |
 | Cross-service or multi-stack redesign - emerging from review findings, or brought as a design doc / ADR to review | the team's system-architecture owner; the Rust-side standards for the result stay here |
 | Non-Rust or stack-agnostic review | core `/task-code-review` |
 | Getting oriented in an unfamiliar Rust codebase | core `/task-onboard` |
+| PR title and description for finished work | core `/task-pr-create` |
+| Ticket breakdown, estimates or sprint planning | the team's delivery-planning owner |
 
 Owners outside this plugin are named by role; when the user has not said who holds the role, the handoff asks who does, and work here continues without the answer. A handoff carries the evidence that points there - for an incident the symptom, the suspected change and a candidate mitigation; when the requester holds that role, that is the answer they get.
 
+- A question about the code under review is answered in that review's report.
+- A standalone lens ask needs no branch: each lens workflow sweeps trunk when there is none; `/task-rust-review` itself reviews a branch.
 - Logging modernization (`println!` / `eprintln!` to `tracing`) discovered inside a refactor stays part of that refactor; a standalone logging ask routes to `rust-observability-engineer`.
 - Bundled asks: a live incident dispatches immediately; sibling handoffs dispatch at split time and run on the sibling's clock; this agent's own order is umbrella PR reviews, then team standards, then refactoring direction; a refactor that would rewrite call sites a `rust-observability-engineer` review is covering waits for that review.
 

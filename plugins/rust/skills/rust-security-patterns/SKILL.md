@@ -21,7 +21,7 @@ user-invocable: false
 
 - Default-deny: protected routes live on a router whose **last** call is `route_layer(auth)`; public endpoints are listed on a separate `public` router merged beside it. A layer covers only routes added before it, so a `.route()` chained after the layer is silently public
 - A handler that needs a principal takes an `AuthUser` extractor - it cannot run unauthenticated, and a missing principal is a 401, never a panic
-- JWT: `jsonwebtoken` with `Validation::new(<one Algorithm>)` - never a multi-family `algorithms` vec (HS/RS confusion); set `iss` and `aud` and require `exp`, `iss`, `aud` through `set_required_spec_claims`; HS256 key from env/secret manager (never committed) or RS256/ES256 for cross-service. `insecure_disable_signature_validation()` (removed in jsonwebtoken 11), `dangerous::insecure_decode` and trusting `decode_header` output are findings outside a test
+- JWT: `jsonwebtoken` with `Validation::new(<one Algorithm>)` - never a multi-family `algorithms` vec (jsonwebtoken 9+ rejects every token once a listed family does not match the key); set `iss` and `aud` and require `exp`, `iss`, `aud` through `set_required_spec_claims`; HS256 key from env/secret manager (never committed) or RS256/ES256 for cross-service. `insecure_disable_signature_validation()` (removed in jsonwebtoken 11), `dangerous::insecure_decode` and trusting `decode_header` output are findings outside a test
 - Request DTOs are explicit `Deserialize` structs; never deserialize a request body into a domain model, `serde_json::Value`, a `HashMap`, or a `#[serde(flatten)]` catch-all on a write path - that is mass assignment. `#[derive(Validate)]` checks nothing until `req.validate()` runs. Responses are DTOs too; never `Json(row)` on a model with `password_hash`
 - Authorize after authenticating: scope every per-owner lookup by principal at the repository (`WHERE id = $1 AND user_id = $2`), not in the handler. An admin override is a second repository function chosen by role, not a flag that widens the scoped one
 - SQL via `query!` / `.bind()` / `QueryBuilder::push_bind` only; never `format!` into SQL. Identifiers (sort column, direction) come from an enum, never the request
@@ -85,7 +85,7 @@ fn verify(st: &AppState, raw: &str) -> Result<Claims, jsonwebtoken::errors::Erro
 ```
 
 - Access tokens 5-15 min, revocable through a denylist keyed on `jti`. Refresh tokens are opaque random strings (not nested JWTs), stored **hashed** server-side, rotated on every use
-- RS256/ES256: `DecodingKey::from_rsa_pem` from a trusted source, or a JWKS cached with a TTL and selected by `kid`; `Validation::new` allows 60s `leeway` by default
+- RS256/ES256: `DecodingKey::from_rsa_pem` / `from_ec_pem` from a trusted source, or a JWKS cached with a TTL and selected by `kid`; `Validation::new` allows 60s `leeway` by default
 - Transport: `Authorization: Bearer` (API) or `Secure; HttpOnly; SameSite=Lax` cookies (browser). Never a JWT in a query string - logs, history and `Referer` capture it
 
 ### Auth middleware and extractor shape
@@ -250,7 +250,7 @@ async fn update_order(
 ```rust
 use sqlx::{AssertSqlSafe, Postgres, QueryBuilder};
 
-// Bad - format! into SQL is injection whatever the type of `role`; sqlx 0.9 compiles it only behind `AssertSqlSafe`, so every `AssertSqlSafe` is a site to audit
+// Bad - format! into SQL is a finding whatever the type of `role`; sqlx 0.9's `query*` functions compile it only behind `AssertSqlSafe` (`QueryBuilder::new` / `push` take it unmarked), so audit every `AssertSqlSafe` and every `format!` handed to a `QueryBuilder`
 sqlx::query(AssertSqlSafe(format!("UPDATE users SET role = '{role}' WHERE id = {id}"))).execute(&pool).await?;
 // Good - bound, and compile-checked against the schema
 sqlx::query!("UPDATE users SET role = $1 WHERE id = $2", role, id).execute(&pool).await?;
@@ -280,7 +280,7 @@ let mut parts = Path::new(&name).components();
 let (Some(Component::Normal(file)), None) = (parts.next(), parts.next()) else {
     return Err(StatusCode::BAD_REQUEST); // "..", "/x", "a/b" (and "C:\\x" on Windows)
 };
-let bytes = tokio::fs::read(Path::new("/srv/uploads").join(file)).await?;
+let bytes = tokio::fs::read(Path::new("/srv/uploads").join(file)).await.map_err(|_| StatusCode::NOT_FOUND)?;
 ```
 
 When users can plant symlinks under the base, open through a capability handle (`cap_std::fs::Dir`), which refuses escapes. For uploads: store under a server-generated name (a UUID), sniff the type from magic bytes (`infer`), not the `Content-Type` header or extension, and serve with `Content-Disposition: attachment` from outside any static-file root.
@@ -443,7 +443,7 @@ Keep `unsafe` in a small module behind a safe API; enable `clippy::undocumented_
 
 Open the deliverable with one line above everything else, `**Engine:** {database | unknown}` - stack-detect's `Database` value as written, version included, or under the workspace rule the engine of the reviewed crate's driver.
 
-A **review** targets supplied code: emit `## Findings` and close with one coverage line naming what was not examined (routes, files, or layers the input did not supply), so silence is not read as a clean bill. An **audit** targets a named surface or a whole service: `## Findings`, then `## Remediation` with the table below, then `**Verdict:**` one line answering "are we ready" with the condition, then the coverage line. When invoked from an **implementation** workflow, emit the decision table, one row per decision the brief asked for plus any prerequisite the code needs first (marked `(prerequisite)`), with code for each decision that needs it under `### <Concern>` headings in row order; existing code handed with the brief that violates a Rule emits `## Findings` first; close with the coverage line naming the surfaces the brief did not supply (callers, routes, config).
+A **review** targets supplied code: emit `## Findings` and close with one coverage line naming what was not examined (routes, files, or layers the input did not supply), so silence is not read as a clean bill. An **audit** targets a named surface or a whole service and is asked for a verdict (are we ready, can this ship): `## Findings`, then `## Remediation` with the table below, then `**Verdict:**` one line answering "are we ready" with the condition, then the coverage line. When invoked from an **implementation** workflow, emit the decision table, one row per decision the brief asked for plus any prerequisite the code needs first (marked `(prerequisite)`), with code for each decision that needs it under `### <Concern>` headings in row order; existing code handed with the brief that violates a Rule or a Pattern emits `## Findings` first; close with the coverage line naming the surfaces the brief did not supply (callers, routes, config).
 
 Every finding carries exactly one severity:
 

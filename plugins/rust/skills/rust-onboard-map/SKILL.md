@@ -22,8 +22,8 @@ user-invocable: false
 - Identify framework, single-valued: Axum / actix-web / Rocket / warp / bare hyper / none; and the async runtime: Tokio / async-std / smol / none, even when pulled in by the framework. Two runtimes in one binary is a finding, not a list
 - Identify the DB layer: sqlx / SeaORM / Diesel (+ `diesel-async`) / tokio-postgres; with sqlx, whether queries are the checked macros (`query!`, `query_as!`) or runtime `query()` - the macros need a live `DATABASE_URL` or the `.sqlx/` offline cache at compile time, and a pre-0.7 `sqlx-data.json` is stale
 - Identify the layout convention (drives where new code lands). Report every convention that applies: the module convention, and orthogonally single crate, multi-binary crate (`src/bin/`), or a Cargo workspace. In a workspace, report the root first - `resolver` (a virtual manifest has no edition to infer it from, so an unset one is resolver 1 - cargo warns only when a member is on edition 2021 or later), `[workspace.package]`, `[workspace.dependencies]`, `[workspace.lints]` - then each member's role (bin / lib), framework, DB layer and which sibling crates it depends on; flag members that bypass `workspace = true` for a shared dependency (version skew)
-- Features are Rust's build tags: grep `[features]` and `cfg(feature = ...)`. Code behind a non-default feature is excluded from `cargo build` / `cargo test` unless `--features` / `--all-features` names it - report what CI passes; a feature declared that no `cfg` reads is `defined but unused: <feature>`; a `cfg(feature = "x")` with no declared `x` is flagged by the `unexpected_cfgs` lint. Note a member whose `default-features = false` a sibling undoes (features unify across crates built together). Without filesystem access, say the feature surface is unverified
-- Deps: a committed `Cargo.lock` lets CI build `--locked`; absent on a binary is a finding. `vendor/` plus a `[source]` replacement in `.cargo/config.toml` builds offline. Name what `build.rs` generates (`prost-build` / `tonic-build` need `protoc`) and each native dependency (`openssl-sys`: OpenSSL headers + `pkg-config` unless rustls features are chosen; `rdkafka`: a C toolchain + `make` for its bundled librdkafka, `cmake` only under the `cmake-build` feature)
+- Features are Rust's build tags: grep `[features]` and `cfg(feature = ...)`. Code behind a non-default feature is excluded from `cargo build` / `cargo test` unless `--features` / `--all-features` names it - report what CI passes; a feature that no `cfg` reads, that `build.rs` does not read as `CARGO_FEATURE_<NAME>`, that enables no dependency or other feature, and that no target's `required-features` names is `defined but unused: <feature>`; a `cfg(feature = "x")` with no declared `x` is flagged by the `unexpected_cfgs` lint. Note a member whose `default-features = false` a sibling undoes (features unify across crates built together). Without filesystem access, the feature surface is `(unknown)`
+- Deps: a committed `Cargo.lock` lets CI build `--locked`; absent on a binary is a finding. `vendor/` plus a `[source]` replacement in `.cargo/config.toml` builds offline. Name what `build.rs` generates (`prost-build` / `tonic-prost-build`, and `tonic-build` before tonic 0.14, need `protoc`) and each native dependency (`openssl-sys`: OpenSSL headers + `pkg-config`, or OpenSSL built from source under its `vendored` feature; absent only when no crate enables native-tls (`reqwest` 0.12 with `rustls-tls` still pulls it unless `default-features = false`); `rdkafka`: a C toolchain + `make` for its bundled librdkafka, `cmake` only under the `cmake-build` feature)
 - Report the test surface as its own fact: inline `#[cfg(test)]` modules, `tests/` integration files, `#[sqlx::test]`, doctests, feature-gated suites, nextest config (`.config/nextest.toml`), or none at all - per member in a workspace. "This codebase has no tests" is a top-three onboarding fact, not a footnote
 
 ## Patterns
@@ -41,7 +41,7 @@ user-invocable: false
 | `build.rs` | Build-time codegen and native dependencies |
 | `.sqlx/` | sqlx offline query cache; stale against the queries means `SQLX_OFFLINE=true` builds fail |
 | `migrations/` | sqlx-cli (`<timestamp>_name.sql`, or `.up.sql` / `.down.sql` pairs from `-r`), Diesel (`<dir>/up.sql` + `down.sql`), or SeaORM (a `migration` crate) |
-| `clippy.toml`, `rustfmt.toml` / `.rustfmt.toml`, `deny.toml`, `.cargo/audit.toml` | Lint and supply-chain bar: clippy levels may also sit in `[lints.clippy]`; what is enforced is what CI runs (`-D warnings`) |
+| `clippy.toml`, `rustfmt.toml` / `.rustfmt.toml`, `deny.toml`, `.cargo/audit.toml` | Lint and supply-chain bar: `clippy.toml` configures lints (thresholds), levels sit in `[lints.clippy]`, crate attributes or CI flags; what is enforced is what CI runs (`-D warnings`) |
 | `Makefile` / `justfile` / `cargo xtask` | Project commands |
 | `Dockerfile` | Multi-stage build (often `cargo-chef` for layer caching; musl or distroless runtime) |
 | `.github/workflows/*.yml`, `.gitlab-ci.yml` | CI: test runner (`cargo test` / nextest), features, `--locked`, clippy, fmt, audit - the `CI / Deploy` source |
@@ -52,7 +52,7 @@ user-invocable: false
 1. Toolchain: rustup reads `rust-toolchain.toml` in the directory; with none, the MSRV in `rust-version` is the floor
 2. System deps: native libraries `build.rs` or `-sys` crates need (OpenSSL + `pkg-config`, `cmake`, `protoc`)
 3. Local services: `compose.{yaml,yml}` / `docker-compose.{yaml,yml}`; env vars in `.env.example`, and how they load (`dotenvy`, `direnv`, exported by hand)
-4. Database: `sqlx database create` then `sqlx migrate run` (sqlx-cli, both reading `DATABASE_URL`), `diesel migration run`, the SeaORM migration crate's `cargo run -p migration -- up`, or `sqlx::migrate!()` run on boot - say which
+4. Database: `sqlx database create` then `sqlx migrate run` (sqlx-cli, both reading `DATABASE_URL`), `diesel migration run`, the SeaORM migration crate's `cargo run -p migration -- up`, or `sqlx::migrate!()` run on boot - say which; when the binary itself migrates (`cargo run -- migrate`), step 5 comes first and its macros need a committed `.sqlx/`, plus `SQLX_OFFLINE=true` when `DATABASE_URL` is set
 5. Build: `cargo build --locked`; with sqlx macros and no reachable database, `SQLX_OFFLINE=true` against a committed `.sqlx/`, and `cargo sqlx prepare` (add `--workspace` in a workspace) after query changes
 6. Run: one line per binary - `cargo run --bin <name>` / `cargo run -p <crate>` with its port; `cargo watch -x run` or `bacon` for reload when the repo uses them
 7. Verify: `/health` or `/healthz`; if neither exists, the first routed endpoint
@@ -70,7 +70,7 @@ user-invocable: false
 | **Multi-binary** | `src/bin/{api,worker}.rs` or `crates/{api,worker,migrate}/` + shared library crates | One repo serves API + workers |
 | **Cargo workspace** | root `[workspace]` + `crates/*/Cargo.toml`, each member with its own layout | Independently built crates in one repo |
 
-The last two rows are orthogonal to the module convention; report every row that applies. `pub(crate)` enforces a boundary inside a crate; only a crate split makes it a dependency-graph rule - name which one the repo relies on.
+The last two rows are orthogonal to the module convention; report every row that applies. Private items and `pub(super)` enforce a boundary between modules inside a crate (`pub(crate)` only hides an item from other crates); only a crate split makes it a dependency-graph rule - name which one the repo relies on.
 
 ### Risk Hotspots (delegate depth to dedicated skills)
 
@@ -104,20 +104,22 @@ Inject into `task-onboard` as Markdown sections in this order. Every value is re
 ### Stack and Tooling
 - **Rust:** <toolchain channel, or "no toolchain file">{ (declared: <value>)} (rust-version <MSRV or "unset">; edition <edition>; <support position, only when the current release is known>) - workspace: root `resolver` first, then per member
 - **Runtime:** <Tokio / async-std / smol / none>
-- **Framework:** <framework + version, or (unknown)>
+- **Framework:** <framework + version, "none", or (unknown)>
 - **DB:** <crate + features + engine; sqlx: macros or runtime queries, `.sqlx/` present or not>
 - **Migrations:** <tool + command>
 - **Queue / Broker:** <crate + broker (rdkafka + Kafka, job table on PostgreSQL), or "none found">
 - **Logging / Observability:** <crates and where the subscriber is installed>
 - **Lint:** <clippy levels and where set, rustfmt config, cargo-deny / cargo-audit, and what CI enforces, or "none - no lint config">
-- **Features:** <non-default features each binary enables, "none beyond defaults", "defined but unused: <feature>", or "unverified - no filesystem access">
+- **Features:** <non-default features each binary enables, "none beyond defaults", "defined but unused: <feature>", or "(unknown) - no filesystem access">
 - **Tests:** <inline / tests/ / #[sqlx::test] / feature-gated / doctests / none found> + the command that runs them
 - **CI / Deploy:** <workflow file + what it runs; k8s or compose manifests; or (unknown)>
 
 ### Local Bootstrap
 Ordered commands, each one runnable, in Bootstrap Path order. Omit steps the tree does not
 support rather than inventing them. A port counts as set when code, config, or a manifest
-sets it - say which; never state one the tree does not set.
+sets it - say which; never state one the tree does not set. A step the tree shows will fail (a
+member that does not compile, a migration that cannot apply) keeps its place, followed by the
+failure and its source.
 
 ### Architecture Map
 - Entry: <src/main.rs, src/bin/*, or member crates>, and whether wire-up is thin
@@ -135,7 +137,7 @@ crate's public API, `log` instead of `tracing`, a trait declared beside its only
 
 ### Risk Hotspots
 Ordered most-exploitable first (reachable without auth, then authenticated, then internal), then by blast radius. One bullet each:
-`- <hotspot> (<path or file:line>) -> <delegate skill>`. Delegates: `rust-security-patterns` (auth layering, secrets, `unsafe`, advisories), `rust-async-patterns`, `rust-concurrency`, `rust-db-access` (pool, transactions, offline cache), `rust-messaging-patterns`, `rust-migration-safety`, `rust-error-handling`, `rust-web-patterns` (router, middleware, shutdown), `rust-testing-patterns`; a hotspot no skill owns (member version skew, a Dockerfile/k8s mismatch, feature unification) reads `-> none (ops)`.
+`- <hotspot> (<path or file:line>) -> <delegate skill>`. The delegate is the skill whose Risk Hotspots pattern line names the hotspot, or the nearest concern for one the list does not name (path traversal -> `rust-security-patterns`); a hotspot no skill owns (member version skew, a Dockerfile/k8s mismatch, feature unification) reads `-> none (ops)`.
 
 ### First-PR Safe Zones
 Concrete paths from the observed layout. When a generic safe zone does not exist here

@@ -47,6 +47,8 @@ Request deep by appending `deep` to the invocation (e.g. `/task-rust-review-perf
 | `/task-rust-review-perf <branch>` | `<branch>` vs base (3-dot) |
 | `/task-rust-review-perf pr-<N>` | PR head fetched into local branch `pr-<N>` (user runs fetch) |
 
+Pass `--base <branch>` when the PR was opened against a non-trunk base.
+
 **Subagent runs** (e.g. spawned by `task-rust-review`). The parent passes the `review-precondition-check` handle, `base_ref` / `head_ref`, `base_sha` / `head_sha`, the pre-read diff and commit log, depth, the pre-confirmed stack, and the data-access mix. Step 3 is skipped whole - never re-run its git reads. Steps 12 and 13 are skipped (the parent verifies and reconciles the merged set once): labels come from the tier (High -> `[Must]`, Medium / Low -> `[Recommend]`), a finding whose cited line the diff did not add carries `_(pre-existing)_`, plus `_(unverified: <reason>)_` when Step 4 assigned it, and no `newly reachable via` (the parent's verify adds that) so the parent's verify pass starts from it, and the `Findings verified` and `Round` lines are omitted. Step 14 returns the entire Output Format - Summary (`Depth` as the parent passed it, whatever profiling data the tree holds), Findings, Out of Lens, Recommendations, Verified Clean, Sequencing (with the Capacity & Load Plan at `deep`), Next Steps - instead of writing. Derive `Messaging` per Step 2 when the parent did not send it.
 
 ## Workflow
@@ -63,9 +65,9 @@ Use skill: `stack-detect`. A subagent run skips detection: it takes what the par
 
 Standalone only - skip the whole step, SHA capture included, when a subagent received the handle.
 
-Use skill: `review-precondition-check` with `report_type: review-perf`. A trunk fail-fast switches to the whole-service sweep under **Depth**; any other fail-fast: surface verbatim and stop. On success, print each handle `notes` entry in chat, one line each, before the report body (nothing when it has none; the handle itself stays internal). Capture `base_sha = git rev-parse <base_ref>` and `head_sha = git rev-parse <head_ref>` (full SHAs) and resolve the round below; only then read diff, log and `git diff -M --name-status <base_ref>...<head_ref>`, once, for reuse. The writer's `branch` is the handle's `head_short_name`.
+Use skill: `review-precondition-check` with `report_type: review-perf`. Forward `--base` if passed. A trunk fail-fast switches to the whole-service sweep under **Depth**; any other fail-fast: surface verbatim and stop. On success, print each handle `notes` entry in chat, one line each, before the report body (nothing when it has none; the handle itself stays internal). Capture `base_sha = git rev-parse <base_ref>` and `head_sha = git rev-parse <head_ref>` (full SHAs) and resolve the round below; only then read diff, log and `git diff -M --name-status <base_ref>...<head_ref>`, once, for reuse. The writer's `branch` is the handle's `head_short_name`.
 
-**Resolve the round from the handle, before any surface is read.** No `prior_checkpoint`, or `prior_checkpoint: legacy` -> `round: 1`. Valid -> `round = prior_checkpoint.round + 1`, `prior_head_sha = prior_checkpoint.head_sha`. **When `prior_checkpoint.head_sha` equals the current `head_sha` and no deeper depth than `prior_checkpoint.depth` was requested, print `No new commits on <branch> since prior perf review at <sha_short>. Prior report unchanged.` and stop** - do not re-review and do not overwrite (`<sha_short>` is the first 7 characters of `head_sha`).
+**Resolve the round from the handle, before any surface is read.** No `prior_checkpoint`, or `prior_checkpoint: legacy` -> `round: 1`. Valid -> `round = prior_checkpoint.round + 1`, `prior_head_sha = prior_checkpoint.head_sha`. **When `prior_checkpoint.head_sha` equals the current `head_sha`, `prior_checkpoint.base_ref` equals the current `base_ref`, and no deeper depth than `prior_checkpoint.depth` was requested, print `No new commits on <branch> since prior perf review at <sha_short>. Prior report unchanged.` and stop** - do not re-review and do not overwrite (`<sha_short>` is the first 7 characters of `head_sha`).
 
 ### Step 4 - Read the Performance Surface
 
@@ -141,7 +143,7 @@ Hot path = per request, per row of a `fetch_all` result, or inside a worker / co
 - [ ] **Stampede protection:** hot keys with expensive regen use `moka`'s `try_get_with` (concurrent misses on one key run the init once); distributed via Redis `SET NX EX` lock
 - [ ] **Invalidation explicit** - document the staleness budget
 - [ ] **HTTP caching** (`Cache-Control`, `ETag`, `Last-Modified`) on read-heavy GETs, set in the handler or via `tower_http::set_header::SetResponseHeaderLayer`
-- [ ] **Response compression** via `tower_http::compression::CompressionLayer`, raising the floor with `.compress_when(DefaultPredicate::new().and(SizeAbove::new(2048)))` (the default predicate compresses anything over 32 bytes)
+- [ ] **Response compression** via `tower_http::compression::CompressionLayer`, raising the floor with `.compress_when(DefaultPredicate::new().and(SizeAbove::new(2048)))` (the default predicate skips gRPC, images other than SVG, and SSE, and compresses everything else from 32 bytes up)
 - [ ] **Per-request memoization** via request extensions (`req.extensions_mut().insert` in middleware, read with the `Extension<T>` extractor)
 
 ### Step 10 - Kafka / AMQP / Background Work
@@ -156,7 +158,7 @@ Skip when `Messaging` is `none` and the diff adds no producer, consumer, or job 
 
 **Postgres job queue:**
 
-- [ ] **Claim query indexed:** the `FOR UPDATE SKIP LOCKED` subquery is served by an index matching its predicate and `ORDER BY` (a partial index on `run_at` `WHERE status = 'queued'`), and `done` / `dead` rows are pruned - a claim scanning settled rows slows every worker as the table grows
+- [ ] **Claim query indexed:** the `FOR UPDATE SKIP LOCKED` subquery is served by a partial index that covers its predicate and supplies its `ORDER BY` (on `run_at` `WHERE status = 'queued'`; on `run_at` `WHERE status IN ('queued', 'running')` when the claim also reclaims lapsed leases, since one index per `OR` arm is combined by a `BitmapOr` that sorts the whole due backlog on every claim), and `done` / `dead` rows are pruned - a claim scanning settled rows slows every worker as the table grows
 - [ ] **Claim batch and poll interval sized:** workers x claim batch fits the pool share from Step 5, since each claim and settle holds a connection; the idle poll is a deliberate latency / load trade (N workers polling every 100ms is 10N queries/s against an empty table) - `PgListener` on a `NOTIFY` wakes workers when latency matters
 
 **Kafka (`rdkafka`):**
@@ -219,7 +221,7 @@ Mark a line N/A with its reason when the diff has no matching surface (no messag
 
 The fence below delimits the template for display only - it is not part of the report. Emit `report_body` as raw Markdown so headings, tables, and lists render; never wrap the whole report in a code fence.
 
-**Fill rules.** `Overall` counts by impact tier: `Issues Found - <N> High / <N> Medium / <N> Low`. `Findings verified` is omitted on subagent runs, its parenthetical when K is 0; a sweep writes `-` for reattributed. `Target` and `Review shape` appear only on a whole-service sweep. Placement is by tier and the label by Step 12 (Step 13 for carried findings): a High finding de-escalated to `[Recommend]` stays under `### High Impact`. `Depth` is this run's, whatever a prior round ran. Any field the repo cannot settle takes the value plus `(inferred from <evidence>)`.
+**Fill rules.** `Overall` counts by impact tier: `Issues Found - <N> High / <N> Medium / <N> Low`. `Findings verified` is omitted on subagent runs, its parenthetical when K is 0 and on a sweep; a sweep writes `-` for reattributed. `Target` and `Review shape` appear only on a whole-service sweep. Placement is by tier and the label by Step 12 (Step 13 for carried findings): a High finding de-escalated to `[Recommend]` stays under `### High Impact`. `Depth` is this run's, whatever a prior round ran. Any field the repo cannot settle takes the value plus `(inferred from <evidence>)`.
 
 **Impact tiers.** High = the finding accounts for a measured breach, or scales with request volume or row count so it degrades on its own (N+1, unbounded read, pool oversubscription, a leaked task or unbounded channel, blocking work stalling a runtime worker, a lock or transaction held across I/O, an allocation source dominating the profile). Medium = a real cost that is bounded and does not grow (a fixed overfetch, a missing outbound timeout, one unbatched write loop, a per-request `reqwest::Client`). Low = hardening with no current cost path, or a fix worth making while the file is open. The tier follows consequence, not evidence quality: `estimated` evidence does not cap it. **Impact is labelled by provenance.** `measured` = a number observed today (flamegraph, `pprof-rs`, OTel, APM, `pg_stat_statements`). `estimated` = derived from row counts or cart sizes in the repo. `projected` = a post-fix target; never labelled measured.
 
