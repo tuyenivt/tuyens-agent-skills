@@ -21,10 +21,10 @@ user-invocable: false
 
 - Every migration in release N must be backward-compatible with release N-1 code - rolling deploys run both, and Flyway/Liquibase run at the first new pod's startup while old pods still serve.
 - Destructive changes (NOT NULL on existing data, rename, drop) span multiple releases via expand-then-contract.
-- One concern per migration file: DDL and DML separate; one DDL statement per file (on MySQL DDL commits implicitly, so a multi-statement file that fails midway is partially applied).
+- One concern per migration file: DDL and DML separate; one DDL statement per file (Liquibase: per changeset; on MySQL DDL commits implicitly, so a multi-statement file or changeset that fails midway is partially applied).
 - Large-table DDL must be non-blocking. PostgreSQL: `CONCURRENTLY` for indexes, `NOT VALID` + `VALIDATE` for constraints. MySQL 8.0 / Aurora MySQL 3: `ALGORITHM=INSTANT` where supported - add column (end of table before 8.0.29, any position from 8.0.29), drop column (8.0.29+ = Aurora 3.05+), rename column (8.0.28+ = Aurora 3.04+), change default; at most 64 INSTANT add/drop row versions per table before a rebuild is required. INSTANT accepts only `LOCK=DEFAULT`. Otherwise `ALGORITHM=INPLACE, LOCK=NONE`. Widening a `VARCHAR` is in-place only while its byte length stays on the same side of 255 bytes (utf8mb4 = 4 bytes/char: `VARCHAR(32)` -> `VARCHAR(64)` crosses it and copies the table). A change that needs `ALGORITHM=COPY` on a large table goes through an online schema-change tool (gh-ost, pt-online-schema-change).
 - DDL that takes a table lock (ALTER TABLE, plain CREATE INDEX) on a hot table sets a lock timeout so a blocked statement cannot queue all traffic behind it. PostgreSQL: `SET LOCAL lock_timeout = '5s'` in transactional scripts; in `executeInTransaction=false` scripts `SET lock_timeout`, then `RESET lock_timeout` at the end (a session setting leaks to later scripts and pooled app connections). MySQL: `SET SESSION lock_wait_timeout = 5`, then `SET SESSION lock_wait_timeout = DEFAULT` at the end. Not on `CREATE INDEX CONCURRENTLY`: it blocks no DML, and its waits on older transactions would hit the timeout and leave an INVALID index. A timeout abort on a PostgreSQL transactional script leaves nothing behind - re-run once the blocker clears; on MySQL or a non-transactional script, recover per Failed migrations below.
-- Anything expected to outlast the readiness probe window is an ops step, not a startup migration: batched backfills, `CREATE INDEX CONCURRENTLY` / `VALIDATE CONSTRAINT` on a large table, MySQL INPLACE rebuilds of a large table. It holds the migration lock while every other new pod fails startup. Run it out of band, then record it as a guarded, idempotent versioned file (`CREATE INDEX CONCURRENTLY IF NOT EXISTS`; constraints via a `DO` block, below) so a fresh environment reproduces the schema from the files alone.
+- Anything expected to outlast the startup probe window (the liveness probe's when there is no startup probe) is an ops step, not a startup migration: batched backfills, `CREATE INDEX CONCURRENTLY` / `VALIDATE CONSTRAINT` on a large table, MySQL INPLACE rebuilds of a large table. It holds the migration lock while every other new pod fails startup. Run it out of band, then record it as a guarded, idempotent versioned file (`CREATE INDEX CONCURRENTLY IF NOT EXISTS`; constraints via a `DO` block, below) so a fresh environment reproduces the schema from the files alone.
 - A `NOT VALID` CHECK or FK applies to every new write immediately. It ships only after the release that populates the column is fully rolled out, or still-running N-1 pods start failing inserts.
 - `spring.jpa.hibernate.ddl-auto: validate` beyond local; never `update`. `validate` fails startup when a mapped column is missing or has an incompatible type - so a column is dropped or renamed only after no running release maps it. It does not check length or nullability. An `update` found beyond local is a `[Must]` config finding: it may already have created the columns the migrations are about to add - write those guarded - PostgreSQL `ADD COLUMN IF NOT EXISTS`; MySQL 8.0 has no `IF NOT EXISTS` on `ADD COLUMN`, so test `information_schema.columns` and run the ALTER through a prepared statement (`SET @s = (SELECT IF(COUNT(*) = 0, 'ALTER TABLE orders ADD COLUMN region VARCHAR(16), ALGORITHM=INSTANT', 'DO 0') FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'orders' AND column_name = 'region'); PREPARE st FROM @s; EXECUTE st; DEALLOCATE PREPARE st;`); Liquibase on either engine: a `<not><columnExists/></not>` precondition with `onFail="MARK_RAN"` - and switch to `validate` in the same release.
 - Forward-only: never edit a migration that succeeded anywhere (checksum validation fails downstream). Ship a new `Vx__revert_*.sql`. Liquibase: declare `<rollback>` for every non-auto-reversible changeset.
@@ -40,7 +40,7 @@ The multi-release path is for values computed per row (from another column or ta
 ```sql
 -- V1__add_region.sql (release N) - PG shown; MySQL: ..., ALGORITHM=INSTANT
 SET LOCAL lock_timeout = '5s';
-ALTER TABLE orders ADD COLUMN region VARCHAR(16);      -- release N code writes region on insert
+ALTER TABLE orders ADD COLUMN region VARCHAR(16);      -- release N code writes region on insert and reads it as nullable until the gate passes
 
 -- Backfill job (ops step, after release N is fully rolled out - N-1 pods write no region):
 --   UPDATE orders o SET region = c.region FROM customers c
@@ -51,12 +51,12 @@ ALTER TABLE orders ADD COLUMN region VARCHAR(16);      -- release N code writes 
 -- and count the rows the join can never fill (customer region NULL) - decide their value first.
 ```
 
-Constrain in release N+1 without the table scan `SET NOT NULL` does under ACCESS EXCLUSIVE (PostgreSQL 12+), one statement per file:
+Constrain from release N+1 without the table scan `SET NOT NULL` does under ACCESS EXCLUSIVE (PostgreSQL 12+), one statement per file:
 
 ```sql
 -- V2: ALTER TABLE orders ADD CONSTRAINT orders_region_nn CHECK (region IS NOT NULL) NOT VALID;
 -- V3 (ops step on a large table): ALTER TABLE orders VALIDATE CONSTRAINT orders_region_nn;
--- V4: ALTER TABLE orders ALTER COLUMN region SET NOT NULL;   -- instant: the validated CHECK proves it
+-- V4: ALTER TABLE orders ALTER COLUMN region SET NOT NULL;   -- instant only once V3 has validated the CHECK: with V3 as an ops step, V4-V5 ship in the release after
 -- V5: ALTER TABLE orders DROP CONSTRAINT orders_region_nn;
 ```
 
@@ -72,12 +72,15 @@ Every step must be safe while the previous release's pods still run:
 
 | Release | Code | Migration |
 | --- | --- | --- |
-| N | Maps both; old column authoritative; mirrors old -> new on every write | `ADD COLUMN customer_id` (then backfill job after N is fully out) |
-| N+1 (ships after the backfill gate reads 0 NULLs) | Reads new; new authoritative; mirrors new -> old (N pods still read old) | `customer_ref` DROP NOT NULL (MySQL `MODIFY ... NULL`) - N+2 stops writing it; tighten `customer_id` with the NOT NULL pattern |
-| N+2 | Stops mapping the old column | none |
+| N | Maps both; old column authoritative; mirrors old -> new on every write | `ADD COLUMN customer_id` (then backfill job after N is fully out, over rows `WHERE customer_id IS DISTINCT FROM customer_ref` - MySQL `NOT (customer_id <=> customer_ref)` - since an N-1 update leaves a stale non-NULL copy) |
+| N+1 (ships after the backfill gate reads 0 rows where the two columns differ) | Reads new; new authoritative; mirrors new -> old (N pods still read old) | `customer_ref` DROP NOT NULL (MySQL `MODIFY ... NULL`) - N+2 stops writing it; tighten `customer_id` with the NOT NULL pattern |
+| N+2 | Stops mapping the old column | none - or V4-V5 of the NOT NULL pattern on `customer_id`, when its V3 ran as an ops step |
 | N+3 | - | `DROP COLUMN customer_ref` |
 
 ```java
+import jakarta.persistence.PrePersist;
+import jakarta.persistence.PreUpdate;
+
 // Release N: old column is authoritative
 @PrePersist @PreUpdate
 void syncCustomerColumns() { customerId = customerRef; }
@@ -99,7 +102,7 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_orders_customer ON orders(customer_i
 - Flyway 9.1.0+ on PostgreSQL holds its migration lock in an open transaction by default, which a concurrent index build waits on - set `spring.flyway.postgresql.transactional-lock: false` when any script runs `CONCURRENTLY`.
 - Liquibase: `runInTransaction="false"` on the changeset.
 
-MySQL (InnoDB): `ALTER TABLE orders ADD INDEX idx_orders_customer (customer_id), ALGORITHM=INPLACE, LOCK=NONE;` - online, but long on a large table (ops step). Its guarded record in Liquibase: `<preConditions onFail="MARK_RAN"><not><indexExists tableName="orders" indexName="idx_orders_customer"/></not></preConditions>`.
+MySQL (InnoDB): `ALTER TABLE orders ADD INDEX idx_orders_customer (customer_id), ALGORITHM=INPLACE, LOCK=NONE;` - online, but long on a large table (ops step). Its guarded record in Liquibase: `<preConditions onFail="MARK_RAN"><not><indexExists tableName="orders" indexName="idx_orders_customer"/></not></preConditions>`. State no built-in precondition covers (a CHECK, a column already NOT NULL) takes `<sqlCheck expectedResult="0">` over `information_schema` in the same `preConditions`.
 
 ### Constraints
 
@@ -129,7 +132,7 @@ MySQL 8.0.16+ enforces CHECK, has no `NOT VALID`, and adding one copies the tabl
 ### Failed migrations
 
 - PostgreSQL transactional script: rolled back, nothing recorded - fix the cause and re-run.
-- PostgreSQL non-transactional script: with `transactional-lock: false` Flyway records it as failed and every later `migrate` stops ("Detected failed migration"); with the default lock nothing is recorded and the next startup re-runs the script against its partial effects - a guarded `CREATE INDEX CONCURRENTLY IF NOT EXISTS` then skips the INVALID index and records success, usually on the pod's own restart - so after any failure run the `pg_index WHERE NOT indisvalid` check; an INVALID index whose file is already recorded as successful is dropped with `DROP INDEX CONCURRENTLY` and rebuilt out of band (a successful row never runs again). Any MySQL DDL: recorded as failed. Recovery from a recorded failure: undo partial effects (drop the INVALID index; check which statements committed), correct the file if needed - a migration that never succeeded anywhere has no checksum at stake - then `flyway repair` (removes the failed row) and re-run. Pods crash-loop until then; old pods keep serving.
+- PostgreSQL non-transactional script: with `transactional-lock: false` Flyway records it as failed and every later `migrate` stops ("Detected failed migration"); with the default lock nothing is recorded and the next startup re-runs the script against its partial effects - a guarded `CREATE INDEX CONCURRENTLY IF NOT EXISTS` then skips the INVALID index and records success, usually on the pod's own restart - so after any failure run the `pg_index WHERE NOT indisvalid` check; an INVALID index whose file is already recorded as successful is dropped with `DROP INDEX CONCURRENTLY` and rebuilt out of band (a successful row never runs again). Any MySQL DDL: recorded as failed. Recovery from a recorded failure: undo partial effects (drop the INVALID index; check which statements committed), correct the file if needed - a migration that never succeeded anywhere has no checksum at stake - then `flyway repair` (removes the failed row; run it from the Flyway CLI or build plugin against that database - Boot has no property for it) and re-run. Pods crash-loop until then; old pods keep serving. Roll the stuck rollout back before `repair`: its pods still carry the uncorrected file and re-run it once the failed row is gone.
 - Liquibase: a failed changeset is not recorded in `DATABASECHANGELOG`; undo partial effects, fix, re-run. Release a stuck lock with `liquibase release-locks` only after confirming no update is running.
 
 ### Rollback strategy
@@ -140,7 +143,7 @@ Flyway Community has no automatic undo; schema is forward-only:
 - Mistakes ship as a forward `Vx__revert_*.sql`.
 - "Rollback tested" means: migration applied on a Testcontainers clone of prod-shape data, revert applied, N-1 app boots and passes smoke tests.
 
-Liquibase: prefer auto-reversible changes (`addColumn`, `addNotNullConstraint`, `createIndex`); `sql`, `dropColumn` and `modifyDataType` need an explicit `<rollback>`. `modifyDataType` re-emits only the type, so on MySQL its `MODIFY` drops the column's NOT NULL and DEFAULT - use `sql` with the full column definition in one statement (`ALTER TABLE orders MODIFY region VARCHAR(32) NOT NULL DEFAULT 'NEW'`, plus its `<rollback>`); restating with `addNotNullConstraint` then `addDefaultValue` works only in that order (`addNotNullConstraint` is itself a `MODIFY` and drops the default) and is three DDL statements in one changeset. MySQL online options on a declarative ALTER (`addNotNullConstraint`, `modifyDataType`): `<modifySql dbms="mysql"><append value=", ALGORITHM=INPLACE, LOCK=NONE"/></modifySql>`; `addColumn`/`dropColumn`/`renameColumn` append `, ALGORITHM=INSTANT`; `createIndex` renders `CREATE INDEX` and takes ` ALGORITHM=INPLACE LOCK=NONE` without the comma. Auto-rollback is kept, and forcing the algorithm makes an impossible online change fail fast instead of silently copying the table.
+Liquibase: prefer auto-reversible changes (`addColumn`, `addNotNullConstraint`, `createIndex`); `sql`, `dropColumn` and `modifyDataType` need an explicit `<rollback>`. `modifyDataType` re-emits only the type, so on MySQL its `MODIFY` drops the column's NOT NULL and DEFAULT - use `sql` with the full column definition in one statement (`ALTER TABLE orders MODIFY region VARCHAR(32) NOT NULL DEFAULT 'NEW'`, plus its `<rollback>`); restating with `addNotNullConstraint` then `addDefaultValue` works only in that order (`addNotNullConstraint` is itself a `MODIFY` and drops the default) and is three DDL statements in one changeset. MySQL online options on a declarative ALTER (`addNotNullConstraint`, `modifyDataType`): `<modifySql dbms="mysql"><append value=", ALGORITHM=INPLACE, LOCK=NONE"/></modifySql>`; `addColumn`/`dropColumn`/`renameColumn` append `, ALGORITHM=INSTANT` (`renameColumn` without `columnDataType` - with it Liquibase renders `CHANGE`, which drops the column's NOT NULL and DEFAULT); `createIndex` renders `CREATE INDEX` and takes ` ALGORITHM=INPLACE LOCK=NONE` without the comma. The auto-rollback of `addNotNullConstraint`, `addColumn`, `renameColumn` and `createIndex` is kept (`modifyDataType` and `dropColumn` still need their `<rollback>`), and forcing the algorithm makes an impossible online change fail fast instead of silently copying the table.
 
 ### CI validation
 
@@ -162,14 +165,14 @@ spring:
 
 ## Output Format
 
-Plans and reviews both open with the `**Engine:**` line, once. A plan follows with one `Plan:` line mapping releases to steps (`Plan: N: V1 + backfill job after rollout; N+1: V2-V5; ...`) and then one block per file or step. A review follows with the blocks for the files as written - a file carrying several DDL/DML statements gets one block per statement, named `<file> (stmt n/m)`; session `SET`/`RESET` lines are not blocks; a config file finding is `Migration: config: <file>` - then the corrected `Plan:` line and one block for every file or step it introduces (backfill job, ops step, guarded record, `flyway repair`). A plan requested over existing files that carry a defect (a failed changeset, a config finding) is a review of those files. When reviewing, the consuming workflow owns the finding envelope; invoked standalone, list findings before the blocks - `### [Must|Recommend] file:line` (pasted input: the file name), then `Issue:` and `Fix:` as separate paragraphs, `[Must]` first, `[Must]` when a statement blocks traffic, breaks running N-1 pods, fails startup, ships wrong data, or loses data, `[Recommend]` otherwise.
+Plans and reviews both open with the `**Engine:**` line, once. A plan follows with one `Plan:` line mapping releases to steps (`Plan: N: V1 + backfill job after rollout; N+1: V2, V3 as ops step; N+2: V4-V5; ...`) and then one block per file or step, each new file's SQL or changeset in a fence directly before its block. An answer no slot carries (a recovery order, the reasoning behind a sequence) is prose directly after the `**Engine:**` line. A review follows with the blocks for the files as written - a file carrying several DDL/DML statements gets one block per statement, named `<file> (stmt n/m)` (Liquibase: one per change, `<file> <changeSet id> (change n/m)`); session `SET`/`RESET` lines are not blocks; a config file finding is `Migration: config: <file>` - then the corrected `Plan:` line and one block for every file or step it adds or rewrites (corrected file, backfill job, ops step, guarded record, `flyway repair`); a file it keeps as written is not repeated. A plan requested over existing files that carry a defect (a failed changeset, a config finding) is a review of those files. When reviewing, the consuming workflow owns the finding envelope; invoked standalone, list findings before the blocks - `### [Must|Recommend] file:line` (pasted input: the file name), then `Issue:` and `Fix:` as separate paragraphs, `[Must]` first, `[Must]` when a statement blocks traffic, breaks running N-1 pods, fails startup, ships wrong data, or loses data, `[Recommend]` otherwise.
 
 ```
 **Engine:** {PostgreSQL <major> | PostgreSQL (major unknown - 12+ assumed) | MySQL 8.0 | Aurora MySQL 3 | <other> - generic rules only | unknown - both variants given} + {Flyway | Liquibase | unknown}
 ```
 
 ```
-Migration: {filename | filename (stmt n/m) | ops step: <command> | backfill job | config: <file>}
+Migration: {filename | filename (stmt n/m) | filename <changeSet id> (change n/m) | ops step: <command> | backfill job | config: <file>}
 
 Release: {N | N+1 | N+2 | N+3 | ops step during <release>}
 
@@ -185,17 +188,15 @@ Locks Table: {yes | brief-metadata | no}
 
 Concurrency Safe: {yes-CONCURRENTLY | yes-INSTANT | yes-INPLACE | yes-metadata-only | yes-not-valid-then-validate | yes-online-schema-change-tool | yes-batched | no | n/a}
 
-Startup Safe: {yes | no - outlasts the readiness probe, run as ops step | n/a - not a startup migration}
+Startup Safe: {yes | no - outlasts the startup probe, run as ops step | n/a - not a startup migration}
 
 Backward Compatible With N-1: {yes | no - what changes with code release}
 
 Rollback: {auto-reversible | liquibase-rollback | forward-fix | restore-from-backup}
 ```
 
-Legend. `Type`: `METADATA` is a schema-history operation (`flyway repair`, Liquibase `release-locks` / `changelog-sync`) or a config row; a metadata-only ALTER is still `DDL`. `Operation`: SET NOT NULL, CHECK and FK are `CONSTRAINT`; `R__` views/functions/triggers are `REPEATABLE_OBJECT`. `Phase` is what the statement does, as written: `expand` adds structure (columns, tables, indexes, widening, NOT VALID constraints); `migrate` moves data (backfills, validation); `contract` removes or tightens (drop, rename completion, SET NOT NULL, an immediately-validated constraint); `METADATA` and config rows take the phase and release of the first step they unblock. `Release`: `ops step during <release>` names the release whose rollout must be complete before the step runs (a backfill after N is `ops step during N`; the guarded record that follows it is an N+1 file). `Locks Table`: `CONCURRENTLY` builds and `VALIDATE CONSTRAINT` take SHARE UPDATE EXCLUSIVE - `no` (DML continues). `Concurrency Safe`: `yes-batched` is a batched DML job (short per-batch row locks); `no` is a statement that blocks traffic. `Startup Safe` covers the other failure: a statement that blocks no traffic can still stall the rollout by holding the migration lock past the probe window - the window is `initialDelaySeconds + periodSeconds x failureThreshold`. A guarded record takes the `Concurrency Safe` of the step it records and `Startup Safe: yes` - where the step already ran it is a no-op.
+Legend. `Type`: `METADATA` is a schema-history operation (`flyway repair`, Liquibase `release-locks` / `changelog-sync`) or a config row; a metadata-only ALTER is still `DDL`. `Operation`: SET NOT NULL, CHECK and FK are `CONSTRAINT`; `R__` views/functions/triggers are `REPEATABLE_OBJECT`. `Phase` is what the statement does, as written: `expand` adds structure (columns, tables, indexes, widening, NOT VALID constraints); `migrate` moves data (backfills, validation); `contract` removes or tightens (drop, rename completion, SET NOT NULL, an immediately-validated constraint); `METADATA` and config rows take the phase and release of the first step they unblock (a config fix that unblocks none: `expand`, in the release that ships it). `Release`: `ops step during <release>` names the release whose rollout must be complete before the step runs (a backfill after N is `ops step during N`; the guarded record that follows it is an N+1 file). `Locks Table`: `CONCURRENTLY` builds and `VALIDATE CONSTRAINT` take SHARE UPDATE EXCLUSIVE - `no` (DML continues). `Concurrency Safe`: `yes-batched` is a batched DML job (short per-batch row locks); `no` is a statement that blocks traffic. `Startup Safe` covers the other failure: a statement that blocks no traffic can still stall the rollout by holding the migration lock past the probe window - the window is the startup probe's (else the liveness probe's) `initialDelaySeconds + periodSeconds x failureThreshold`. A guarded record takes the `Concurrency Safe` of the step it records and `Startup Safe: yes` - where the step already ran it is a no-op.
 
 ## Avoid
 
-- `ADD COLUMN ... NOT NULL DEFAULT <volatile expr>` on a large PostgreSQL table (full rewrite under lock)
-- Unbounded `UPDATE` for backfill - batch by primary key range
 - `flyway.clean()` outside ephemeral test containers

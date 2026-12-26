@@ -11,7 +11,7 @@ user-invocable: false
 
 > Load `Use skill: stack-detect` first to determine the project stack. Its `Database` picks the container image and the cleanup/catalog SQL (PostgreSQL and MySQL variants below); its `Build tool` picks Gradle or Maven dependency syntax. The engine's major version comes from the Tech Stack, compose/Helm files or the managed-DB version (Aurora MySQL 3 = MySQL 8.0); unknown -> state the assumed version. `Database: unknown` - give both variants.
 
-Written for Boot 4: slice annotations live in per-technology modules (`org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest`, `org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest`) brought in by `spring-boot-starter-<tech>-test`, and Testcontainers is 2.x. A Boot 3.x project keeps the Boot 3 packages, `spring-boot-starter-test` and Testcontainers 1.x (`org.testcontainers:postgresql`, generic `PostgreSQLContainer<?>`) - write for the version the build declares.
+Written for Boot 4: slice annotations live in per-technology modules (`org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest`, `org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest`) brought in by `spring-boot-starter-<tech>-test` (`@JsonTest` stays at `org.springframework.boot.test.autoconfigure.json.JsonTest`), and Testcontainers is 2.x. A Boot 3.x project keeps the Boot 3 packages, `spring-boot-starter-test` and Testcontainers 1.x (`org.testcontainers:postgresql`, generic `PostgreSQLContainer<?>`) - write for the version the build declares.
 
 ## When to Use
 
@@ -27,7 +27,7 @@ Written for Boot 4: slice annotations live in per-technology modules (`org.sprin
 - Testcontainers with the production DB engine and major version - H2 silently passes or fails differently on engine-specific SQL (JSONB, partial indexes, `ON CONFLICT`, window functions, locking)
 - `@MockitoBean` / `@MockitoSpyBean` (Boot 3.4+; Boot 4 removed `@MockBean` / `@SpyBean`), declared on the test class or a shared base class - never inside a `@Configuration` / `@TestConfiguration` class
 - Mockito strict stubbing (the `MockitoExtension` default); fix `UnnecessaryStubbingException` by deleting the stub, not by `lenient()`
-- AssertJ over `assertEquals`; `@ActiveProfiles("test")` explicit. The test profile lives in `src/test/resources/application-test.yml` - a test-classpath `application.yml` replaces the main one entirely (every main key disappears), so a test suite that still passes with one is running without the production configuration. Every `${VAR}` placeholder with no default in the main config gets a value there, connection settings included - a `@ServiceConnection` container overrides them at runtime
+- AssertJ over `assertEquals`; `@ActiveProfiles("test")` explicit, on the shared base class or on each class that has none. The test profile lives in `src/test/resources/application-test.yml` - a test-classpath `application.yml` replaces the main one entirely (every main key disappears), so a test suite that still passes with one is running without the production configuration. Every `${VAR}` placeholder with no default in the main config gets a value there, connection settings included - a `@ServiceConnection` container overrides them at runtime
 - No `Thread.sleep()` in async tests - use Awaitility
 - No `@DirtiesContext` - redesign or clean up explicitly
 - Context-cache fragmentation is the dominant cost in a slow suite, ahead of containers. Every distinct combination of `@MockitoBean`, `@TestPropertySource`, `@DynamicPropertySource`, `@EmbeddedKafka` and `@Import` is a separate cache key and a separate context build - declare them on shared base classes so classes collapse onto a handful of contexts, and count the target number before restructuring
@@ -39,7 +39,7 @@ Written for Boot 4: slice annotations live in per-technology modules (`org.sprin
 | Repository              | `@DataJpaTest` + Testcontainers                     |
 | Controller              | `@WebMvcTest` + MockMvc, `@MockitoBean` services    |
 | JSON (de)serialization  | `@JsonTest` + `JacksonTester`                       |
-| Outbound HTTP client    | `@RestClientTest` (a client built from the injected `RestClient.Builder` / `RestTemplateBuilder`; request and response mapping only) or `@SpringBootTest` + WireMock (real timeouts/retries, or a client that builds its own `RestClient`) |
+| Outbound HTTP client    | `@RestClientTest` (a client built from the injected `RestClient.Builder` / `RestTemplateBuilder`; request and response mapping only) or WireMock (real timeouts/retries, or a client that builds its own `RestClient`) - under `@SpringBootTest`, or plain JUnit when the test constructs the client itself |
 | Service (pure logic)    | Plain JUnit + Mockito                               |
 | Service (Spring wiring) | `@SpringBootTest` + `@MockitoBean` externals        |
 | Full integration        | `@SpringBootTest(RANDOM_PORT)` + Testcontainers + `@AutoConfigureRestTestClient` (MVC) / `@AutoConfigureWebTestClient` (WebFlux) |
@@ -55,7 +55,17 @@ Boot 4's `@SpringBootTest` wires no client by itself: `@AutoConfigureMockMvc` fo
 `@ServiceConnection` wires the container into Spring's connection properties - no `@DynamicPropertySource` glue. It works on `PostgreSQLContainer`, `MySQLContainer`, `RabbitMQContainer`, the `org.testcontainers.kafka` containers and Redis (`new GenericContainer<>("redis:7").withExposedPorts(6379)`).
 
 ```java
-@Testcontainers @DataJpaTest
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.test.context.ActiveProfiles;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;   // MySQL: org.testcontainers.mysql.MySQLContainer; their org.testcontainers.containers namesakes are deprecated
+import static org.assertj.core.api.Assertions.assertThat;
+
+@Testcontainers @DataJpaTest @ActiveProfiles("test")
 class OrderRepositoryTest {
     @Container @ServiceConnection
     static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:16-alpine");   // MySQL: new MySQLContainer("mysql:8.0")
@@ -77,7 +87,16 @@ class OrderRepositoryTest {
 ### `@WebMvcTest` controller slice
 
 ```java
-@WebMvcTest(OrderController.class)
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.security.test.context.support.WithMockUser;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+@WebMvcTest(OrderController.class) @ActiveProfiles("test")
+@WithMockUser   // with Spring Security present, no user means 401
 class OrderControllerTest {
     @Autowired MockMvc mockMvc;
     @MockitoBean OrderService orderService;
@@ -97,6 +116,13 @@ class OrderControllerTest {
 ### Plain JUnit for service logic
 
 ```java
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
+
 @ExtendWith(MockitoExtension.class)   // bare mock() gets no strict stubbing - only the extension does
 class OrderServiceTest {
     @Mock OrderRepository repo;
@@ -119,9 +145,12 @@ class OrderServiceTest {
 `@Container` stops/starts per test class, and each class's `@ServiceConnection` field is its own context-cache key - per-class containers both restart and defeat context caching. For one container per JVM, start it in a base class and skip the `@Testcontainers`/`@Container` lifecycle; multi-class suites extend this base:
 
 ```java
+import org.testcontainers.rabbitmq.RabbitMQContainer;
+
+@ActiveProfiles("test")   // inherited by every subclass
 public abstract class AbstractIntegrationTest {
     @ServiceConnection
-    static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:16-alpine");   // org.testcontainers.postgresql
+    static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:16-alpine");
     @ServiceConnection
     static final RabbitMQContainer RABBIT = new RabbitMQContainer("rabbitmq:4.1-management");
     static { POSTGRES.start(); RABBIT.start(); }   // manual start = JVM singleton
@@ -151,14 +180,24 @@ Maven: the same coordinates, `<scope>test</scope>`, versions from the Boot paren
 
 Controller slices wire the filter chain but no user (on Boot 4 the slice's security auto-configuration comes only from `spring-boot-starter-security-test`), and `@WebMvcTest` loads neither a custom `SecurityFilterChain` nor `@EnableMethodSecurity` configuration from a separate `@Configuration` class (on the `@SpringBootApplication` class it does apply) - `@Import` them, or `@PreAuthorize` silently no-ops and the test passes for the wrong reason. Method-security rules are asserted in a `@SpringBootTest` against the real bean (a `@MockitoBean` replaces the proxy).
 
-Importing a resource-server config into a slice needs a `JwtDecoder` bean - stub it, or a config using `fromIssuerLocation` fetches the issuer at startup. Tests using the `jwt()` post-processor never call the decoder; a full `@SpringBootTest` with Boot's property-configured decoder resolves the issuer lazily and starts without it.
+A resource-server config needs a `JwtDecoder` bean. Boot's property-configured one (`spring.security.oauth2.resourceserver.jwt.*`) is present in `@WebMvcTest` and `@SpringBootTest` alike and resolves the issuer lazily; stub it when no property is set or the config builds its own with `fromIssuerLocation`, which fetches the issuer at startup. Tests using the `jwt()` post-processor never call the decoder.
 
 ```java
-@WebMvcTest(OrderController.class) @Import(SecurityConfig.class)
+import org.springframework.context.annotation.Import;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.json.JsonMapper;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+
+@WebMvcTest(OrderController.class) @Import(SecurityConfig.class) @ActiveProfiles("test")
 class OrderControllerSecurityTest {
     @Autowired MockMvc mockMvc;
     @Autowired JwtAuthenticationConverter jwtConverter;   // the production claim mapping
-    @Autowired JsonMapper json;                           // Boot's Jackson 3 mapper (tools.jackson.databind.json)
+    @Autowired JsonMapper json;                           // Boot's Jackson 3 mapper
     @MockitoBean OrderService orderService;
     @MockitoBean JwtDecoder jwtDecoder;
 
@@ -169,7 +208,6 @@ class OrderControllerSecurityTest {
         // decoded tokens carry epoch numbers; Jwt requires Instant timestamps
         Stream.of("iat", "exp", "nbf").forEach(k -> claims.computeIfPresent(k, (n, v) -> Instant.ofEpochSecond(((Number) v).longValue())));
         mockMvc.perform(post("/api/admin/refunds/1/approve")
-                .with(csrf())   // jwt() sends no Authorization header, so the bearer CSRF exemption does not apply
                 .with(jwt().jwt(j -> j.claims(c -> c.putAll(claims)))
                     .authorities(jwtConverter.convert(Jwt.withTokenValue("t").header("alg", "none").claims(c -> c.putAll(claims)).build()).getAuthorities())))
             .andExpect(status().isOk());
@@ -180,11 +218,12 @@ class OrderControllerSecurityTest {
         mockMvc.perform(get("/api/orders/1")).andExpect(status().isUnauthorized());
     }
 
-    // session-based apps use @WithMockUser(roles = ...); writes need .with(csrf()) unless the imported config disables CSRF
+    // session-based apps use @WithMockUser(roles = ...): writes need .with(csrf()) unless the imported config disables CSRF
+    // (jwt() skips the check itself), and anonymous answers 302 to the login page under formLogin, not 401
 }
 ```
 
-`jwt()` alone maps only `scope`/`scp` to `SCOPE_*`; role rules need the production converter's authorities, which is also the only form that catches a broken claim mapping (a nested claim like Keycloak `realm_access.roles` needs a custom converter - `JwtGrantedAuthoritiesConverter` cannot reach it). `hasRole` matching is case-sensitive: a fixture whose role values differ in case from the rule is a mapping bug, not a test to paper over. A route guarded by both a URL rule and `@PreAuthorize` needs a token satisfying both - test each layer's denial separately. A session-based principal that carries domain scope (a `UserDetails` with `storeId`) is built by `@WithUserDetails("<username>")` against the real `UserDetailsService`, or by a custom `@WithSecurityContext` factory - `@WithMockUser` produces a plain `User` with no scope field, so a store-scoped rule cannot be exercised with it (a SpEL `principal.storeId` check throws `IllegalArgumentException: Failed to evaluate expression` instead of denying).
+`jwt()` alone maps only `scope`/`scp` to `SCOPE_*`; role rules need the production converter's authorities, which is also the only form that catches a broken claim mapping (a nested claim like Keycloak `realm_access.roles` needs a custom converter - `JwtGrantedAuthoritiesConverter` cannot reach it). `hasRole` matching is case-sensitive: a fixture whose role values differ in case from the rule is a mapping bug, not a test to paper over. A route guarded by both a URL rule and `@PreAuthorize` needs a token satisfying both - test each layer's denial separately; a denial answering 500 is a catch-all `@ExceptionHandler` absorbing it (`spring-exception-handling`). A session-based principal that carries domain scope (a `UserDetails` with `storeId`) is built by `@WithUserDetails("<username>")` against the real `UserDetailsService` (with `setupBefore = TestExecutionEvent.TEST_EXECUTION` when a `@BeforeEach` seeds the user), or by a custom `@WithSecurityContext` factory - `@WithMockUser` produces a plain `User` with no scope field, so a store-scoped rule cannot be exercised with it (a SpEL `principal.storeId` check throws `IllegalArgumentException: Failed to evaluate expression` instead of denying).
 
 ### Transactions in tests
 
@@ -206,12 +245,16 @@ A singleton context also keeps its caches between tests: clear the `CacheManager
 
 ### Concurrency and schema assertions
 
-- Row-locking behavior (`FOR UPDATE`, `SKIP LOCKED`, a conditional `UPDATE`) needs two real transactions on two threads. In `@DataJpaTest` remove the test-managed transaction (`@Transactional(propagation = NOT_SUPPORTED)`); in a non-transactional `@SpringBootTest` there is nothing to remove. Start both callers behind a `CountDownLatch`, collect outcomes, and assert exactly one succeeded and the row's final value. The code under test needs a real guard (an atomic conditional `UPDATE`, `@Version`, or a pessimistic lock - `spring-jpa-performance`); adding it is a production change. Add the test as a method in an existing class that shares its context rather than a new class.
+- Row-locking behavior (`FOR UPDATE`, `SKIP LOCKED`, a conditional `UPDATE`) needs two real transactions on two threads. In `@DataJpaTest` remove the test-managed transaction (`@Transactional(propagation = NOT_SUPPORTED)`); in a non-transactional `@SpringBootTest` there is nothing to remove. Start both callers behind a `CountDownLatch`, collect outcomes, and assert exactly one succeeded and the row's final value. The code under test needs a real guard (an atomic conditional `UPDATE`, `@Version`, or a pessimistic lock - `spring-jpa-performance`); adding it is a production change. Two callers can run back to back and pass on unguarded code - start 8-10 callers per winning slot, or repeat the pair. Add the test as a method in an existing class that shares its context rather than a new class; when each candidate is `@Transactional`, a new class on the same base adds no context.
 - Assert migration DDL from the catalog, not a query plan (the planner prefers a seq scan on a ten-row table): PostgreSQL `SELECT indexdef FROM pg_indexes WHERE indexname = ?`; MySQL `information_schema.STATISTICS`.
 
 ### Broker round trips
 
 ```java
+import org.junit.jupiter.api.BeforeEach;
+import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
+import org.springframework.kafka.test.utils.ContainerTestUtils;
+
 @Autowired KafkaListenerEndpointRegistry registry;
 
 @BeforeEach
@@ -225,6 +268,8 @@ Declare test topics as `@TestConfiguration` `NewTopic` beans with an explicit pa
 ### Async with Awaitility
 
 ```java
+import static org.awaitility.Awaitility.await;
+
 @Test
 void processesAsync() {
     orderService.processAsync(orderId);
@@ -242,6 +287,12 @@ Asserting that work did *not* happen (a duplicate was skipped, a rollback fired 
 Exercises the real `RestClient` / `WebClient` config (timeouts, retries, deserialization) rather than bypassing it with a mocked client. One server per JVM, like the singleton containers - a `@RegisterExtension` server stops after each class and restarts on a new port, while the cached context still points at the old one; a `@WireMockTest` extension exposes its dynamic port only through an injected `WireMockRuntimeInfo`, which a static `@DynamicPropertySource` cannot reach - hence the manual server:
 
 ```java
+import com.github.tomakehurst.wiremock.WireMockServer;
+import org.junit.jupiter.api.AfterEach;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
+
 public abstract class AbstractHttpIntegrationTest extends AbstractIntegrationTest {
     protected static final WireMockServer WIREMOCK = new WireMockServer(wireMockConfig().dynamicPort());
     static { WIREMOCK.start(); }
@@ -257,6 +308,11 @@ public abstract class AbstractHttpIntegrationTest extends AbstractIntegrationTes
 ```
 
 ```java
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.web.client.RestClientException;
+import static com.github.tomakehurst.wiremock.client.WireMock.*;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
 @SpringBootTest
 class PaymentIntegrationTest extends AbstractHttpIntegrationTest {
     @Autowired PaymentGateway paymentGateway;
@@ -275,8 +331,8 @@ class PaymentIntegrationTest extends AbstractHttpIntegrationTest {
     void givesUpAfterReadTimeout() {
         WIREMOCK.stubFor(post(urlPathEqualTo("/api/charges")).willReturn(ok().withFixedDelay(3_000)));   // > the 2 s read timeout
         assertThatThrownBy(() -> paymentGateway.charge(new ChargeRequest(1L, BigDecimal.TEN)))
-            .isInstanceOf(ResourceAccessException.class);   // root cause varies by client: SocketTimeoutException,
-                                                        // HttpTimeoutException (JDK client), ReadTimeoutException (Netty)
+            .isInstanceOf(RestClientException.class)   // ResourceAccessException only on some factory / body combinations
+            .hasRootCauseInstanceOf(SocketTimeoutException.class);   // JDK client pinned to HTTP/1.1: HttpTimeoutException; Reactor Netty: ReadTimeoutException
     }
 }
 ```
@@ -293,7 +349,7 @@ assertThat(actual).usingRecursiveComparison().ignoringFields("id", "createdAt", 
 
 ## Output Format
 
-In every mode, emit the header block once (Engine, production changes, suite-level artifacts: build-file changes, test properties, shared base classes), then one block per test class of the target suite. Base classes and fixtures get no block. `Containers` lists every container the class's context starts, inherited ones included; `Mocking` lists every mechanism. `Layer` is the Slice Selection row of the class's subject, whichever of that row's choices it takes: both Service rows are `Service`, Outbound HTTP client is `HTTP Client`, Full integration is `Integration`. When reviewing, the consuming workflow owns the finding envelope; invoked standalone, list findings first - `### [Must|Recommend] file:line` (pasted input: `Class.method`), then `Issue:` and `Fix:` as separate paragraphs, `[Must]` first, `[Must]` when a test does not compile or start, passes for the wrong reason, is flaky, or cannot catch the regression it names, `[Recommend]` otherwise (deprecated-but-working APIs included) - then the blocks for the target suite. A request to write or migrate tests against an existing suite reviews that suite first: findings, then the blocks as the target suite; a greenfield request has no findings.
+In every mode, emit the header block once (Engine, production changes, suite-level artifacts: build-file changes, test properties, shared base classes), then one block per test class of the target suite. Base classes and fixtures get no block. `Containers` lists every container the class's context starts, inherited ones included; `Mocking` lists every mechanism. `Layer` is the Slice Selection row of the class's subject, whichever of that row's choices it takes: both Service rows are `Service`, Outbound HTTP client is `HTTP Client`, Full integration is `Integration` (any `@SpringBootTest` whose subject is an endpoint, MockMvc included). `Production changes` lists the production code or main-config changes the target suite needs to pass - a defect a test exposes is such a line, not a finding. When reviewing, the consuming workflow owns the finding envelope; invoked standalone, list findings first - `### [Must|Recommend] file:line` (pasted input: `Class.method`), then `Issue:` and `Fix:` as separate paragraphs, `[Must]` first, `[Must]` when a test does not compile or start, passes for the wrong reason, is flaky, or cannot catch the regression it names, `[Recommend]` otherwise (deprecated-but-working APIs included) - then the blocks for the target suite. A request to write or migrate tests against an existing suite reviews the test classes it changes or replaces first, and whatever stops the suite compiling or starting: findings, then the blocks as the target suite; a greenfield request has no findings.
 
 ```
 **Engine:** {PostgreSQL <major> | MySQL <major> | <other engine> <major> | <engine> <major> (assumed) | unknown - both variants given | none}
@@ -308,11 +364,11 @@ Class: {test class name}
 
 Layer: {Controller | Service | Repository | JSON | HTTP Client | Integration}
 
-Slice: {@WebMvcTest | @DataJpaTest | @JsonTest | @RestClientTest | @SpringBootTest | Plain JUnit}
+Slice: {@WebMvcTest | @DataJpaTest | @JdbcTest | @JooqTest | @JsonTest | @RestClientTest | @SpringBootTest | Plain JUnit}
 
-Containers: {Postgres | MySQL | Postgres or MySQL - engine unknown | Kafka | RabbitMQ | Redis | none}
+Containers: {Postgres | MySQL | <other engine> | Postgres or MySQL - engine unknown | Kafka | RabbitMQ | Redis | none}
 
-Mocking: {@Mock | @MockitoBean | @MockitoSpyBean | WireMock | none}
+Mocking: {@Mock | @MockitoBean | @MockitoSpyBean | MockRestServiceServer | WireMock | none}
 
 Cases: {list}
 ```
@@ -321,6 +377,4 @@ A new or restructured suite (or a review of one) closes with `Contexts: {n}` - s
 
 ## Avoid
 
-- `lenient()` to silence strict stubbing - delete the unused stub
-- `@Transactional` on tests of commit-gated, async or `REQUIRES_NEW` paths
 - Testing implementation details over behavior

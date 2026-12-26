@@ -25,7 +25,7 @@ user-invocable: false
 - `spring.jpa.open-in-view=false` (OSIV masks N+1 and `LazyInitializationException`, and holds a connection for the whole request). Flipping it on an existing app turns hidden lazy loads into serialization-time failures - sweep the other read endpoints in the same change
 - Read endpoints project to records/DTOs; never return entities
 - List endpoints take `Pageable` (or keyset); never unbounded `findAll()`
-- Index every column used in WHERE / ORDER BY / JOIN; claims about indexes made without the schema in view carry `(schema not reviewed)`. A substring filter (`LIKE '%x%'`) cannot use a btree: PostgreSQL needs a `pg_trgm` GIN index on the same expression the predicate uses (`gin (lower(name) gin_trgm_ops)` for `lower(name) LIKE ...`); MySQL has no index for it - rewrite to `MATCH ... AGAINST` over a FULLTEXT index (word match; `WITH PARSER ngram` for substrings) or accept the scan
+- Index every column used in WHERE / ORDER BY / JOIN (creating one on a live table: `spring-db-migration-safety`); claims about indexes made without the schema in view carry `(schema not reviewed)`. A substring filter (`LIKE '%x%'`) cannot use a btree: PostgreSQL needs a `pg_trgm` GIN index on the same expression the predicate uses (`gin (lower(name) gin_trgm_ops)` for `lower(name) LIKE ...`); MySQL has no index for it - rewrite to `MATCH ... AGAINST` over a FULLTEXT index (word match; `WITH PARSER ngram` for substrings) or accept the scan
 - Service classes default `@Transactional(readOnly=true)`; `@Transactional` only on writes
 - Bulk writes: set `hibernate.jdbc.batch_size`, flush+clear per chunk, and enable the driver's batch rewrite
 
@@ -33,7 +33,7 @@ user-invocable: false
 
 ### Measure query counts
 
-`spring.jpa.properties.hibernate.generate_statistics: true` plus `logging.level.org.hibernate.session.metrics: DEBUG` logs a per-Session `Logging session metrics` block (JDBC statements executed and time) - on Hibernate 7 the property alone prints nothing; `logging.level.org.hibernate.SQL: DEBUG` shows every statement including lazy loads (dev only); `logging.level.org.hibernate.statistics: DEBUG` adds per-query timings (Hibernate 7.1 / Boot 4.0.0: `org.hibernate.stat`; Hibernate 6.x / Boot 3.x: the property alone logs an INFO `Session Metrics` line, per-query timings under `org.hibernate.stat`). The Output Format's `Query Count` comes from these, not from guessing.
+`spring.jpa.properties.hibernate.generate_statistics: true` plus `logging.level.org.hibernate.session.metrics: DEBUG` logs a per-Session `Logging session metrics` block (JDBC statements executed and time) - on Hibernate 7 the property alone prints nothing; `logging.level.org.hibernate.SQL: DEBUG` shows every statement including lazy loads (dev only); `logging.level.org.hibernate.statistics: DEBUG` adds per-query timings (Hibernate 7.1 / Boot 4.0.0: `org.hibernate.stat`; Hibernate 6.x / Boot 3.x: the property alone logs an INFO `Session Metrics` line, per-query timings under `org.hibernate.stat`). The Output Format's `Query Count` comes from these when the app can be run; otherwise it is counted from the query shape and labelled `derived`.
 
 ### N+1: fetch join vs `@EntityGraph`
 
@@ -45,8 +45,9 @@ userRepository.findAll().forEach(u -> log.info("{}", u.getOrders()));
 @Query("SELECT u FROM User u LEFT JOIN FETCH u.orders")
 List<User> findAllWithOrders();
 
-// Good - @EntityGraph on a derived query; nested paths ("orders.items") are allowed as long as
-// at most one fetched collection is a List (trap 1) - otherwise load the rest via @BatchSize
+// Good - @EntityGraph on a derived query; a nested path ("orders.items") is safe when only its innermost collection
+// is a List: a List with another fetched collection below or beside it returns duplicated elements, two Lists throw -
+// fix either in trap 1's order
 @EntityGraph(attributePaths = "orders")
 List<User> findByStatus(String status);
 ```
@@ -55,7 +56,7 @@ Fetch join for custom JPQL; `@EntityGraph` for derived methods. Don't combine.
 
 ### Two fetch-join traps
 
-1. **Two bag (`List`) collections fetched in one query** - fetch joins or an entity graph naming two - throws `MultipleBagFetchException` when the query first runs, so only a test that executes the method catches it. Fix, in order: two queries in one transaction (N+M rows, entity model untouched - both fill the same managed parent instances, so no manual merge); `@BatchSize` once a third collection appears; `Set` only when the collection is genuinely unordered - it legalises the query but keeps the Cartesian product.
+1. **Two bag (`List`) collections fetched in one query** - fetch joins or an entity graph naming two - throws `MultipleBagFetchException` when the query first runs, so only a test that executes the method catches it. Fix, in order: two queries in one transaction (N+M rows, entity model untouched - both fill the same managed parent instances, so no manual merge); `@BatchSize` once a third collection appears; `Set` only when the collection is genuinely unordered - it legalises the query but keeps the Cartesian product, and a `List` left with another collection below or beside it comes back with duplicated elements.
 2. **`Pageable` + collection `JOIN FETCH`** - Hibernate below 7.4 (every Boot 3.x and 4.0.x) logs `HHH90003004` and paginates in memory (OOM on large parents); Hibernate 7.4+ (Boot 4.1+) pages the root rows in a derived-table subquery in SQL on PostgreSQL and MySQL 8, so the page is bounded and only the Cartesian row count per page remains.
 
 Read-only endpoint? Drop the fetch join and project to a DTO - the trap disappears. When full entities are required on a Hibernate below 7.4:
@@ -88,7 +89,7 @@ spring.jpa.properties.hibernate.default_batch_fetch_size: 16
 private List<OrderItem> items;
 ```
 
-Use when an entity has 2+ `@OneToMany` loaded together. On PostgreSQL Hibernate batch-loads with a single array parameter (`= any (?)`).
+Use when an entity has 3+ `@OneToMany` loaded together (for two, trap 1's two queries come first). On PostgreSQL Hibernate batch-loads with a single array parameter (`= any (?)`).
 
 ### DTO projections
 
@@ -123,13 +124,15 @@ Page<OrderRow> findRows(Pageable p);
 ### Pagination
 
 ```java
-// Bad outside a transaction - the Spring-derived count keeps the join to customer for nothing
+// Bad - outside a transaction the Spring-derived count keeps the collection join
+// and counts joined rows: 6 orders x 3 lines report a total of 18
 // (inside one, Data JPA 4 counts via Hibernate's getResultCount(), which drops the fetch join)
-@Query("SELECT o FROM Order o LEFT JOIN FETCH o.customer WHERE o.status = :s")
+@Query("SELECT o FROM Order o LEFT JOIN FETCH o.lines WHERE o.status = :s")
 Page<Order> findByStatus(@Param("s") String s, Pageable p);
 
-// Good - a to-one join that does not filter is dead weight in the count; explicit on every Hibernate
-@Query(value = "SELECT o FROM Order o LEFT JOIN FETCH o.customer WHERE o.status = :s",
+// Good - explicit countQuery over the root only (an unused to-one LEFT JOIN needs none: Hibernate prunes it
+// from the count). The collection fetch itself still pages in memory below Hibernate 7.4 (trap 2)
+@Query(value = "SELECT o FROM Order o LEFT JOIN FETCH o.lines WHERE o.status = :s",
        countQuery = "SELECT count(o) FROM Order o WHERE o.status = :s")
 Page<Order> findByStatus(@Param("s") String s, Pageable p);
 ```
@@ -234,7 +237,7 @@ Read-heavy, rarely-changed entities only (catalog, config); counterproductive on
 
 ## Output Format
 
-In every mode, emit the `**Engine:**` line once, then one block per shipped change: independent fixes that share a symptom are separate blocks; a fix and the rewrites it forces (an OSIV flip and the endpoints it breaks) are one block with a list-form `Change`. When reviewing or diagnosing, the consuming workflow owns the finding envelope; invoked standalone, list findings first - `### [Must|Recommend] file:line` (pasted input: `Class.method`), then `Issue:` and `Fix:` as separate paragraphs, `[Must]` first, `[Must]` when it loses updates, loads unbounded rows into memory, times out a request path, throws at runtime or startup, or returns wrong results, `[Recommend]` otherwise - then one block per fix as the target state. A design or authoring request against existing code reviews that code first: findings, then the blocks as the target state; a greenfield request has no findings. `Optimization` takes one value per block: the mechanism of the shipped change (a projection that replaces lazy loads is `Projection`).
+In every mode, emit the `**Engine:**` line once, then one block per shipped change: independent fixes that share a symptom are separate blocks; a fix and the rewrites it forces (an OSIV flip and the endpoints it breaks) are one block with a list-form `Change`. When reviewing or diagnosing, the consuming workflow owns the finding envelope; invoked standalone, list findings first - `### [Must|Recommend] file:line` (pasted input: `Class.method`), then `Issue:` and `Fix:` as separate paragraphs, `[Must]` first, `[Must]` when it loses updates, loads unbounded rows into memory, times out a request path, throws at runtime or startup, or returns wrong results (an N+1 or a missing index only with evidence that the path times out or its row count is unbounded), `[Recommend]` otherwise - then one block per fix the deliverable ships, split the same way; a finding left for later has no block. A design or authoring request against existing code reviews the code it changes first: findings, then the blocks as the target state; a greenfield request has no findings. `Optimization` takes one value per block: the mechanism of the shipped change (a projection that replaces lazy loads is `Projection`).
 
 ```
 **Engine:** {PostgreSQL | MySQL | other: <name> | unknown - both variants given}
@@ -249,14 +252,13 @@ Entity/Repo: {entity or repository name(s) | <table> - JDBC}
 
 Change: {what changed - code + config; list form for multi-part changes}
 
-Query Count: {before | n/a - new endpoint} -> {after | unchanged} ({measured - hibernate.generate_statistics | derived - counted from query shape | n/a - fix changes correctness, not statement count})
+Query Count: {before | n/a - new code} -> {after | unchanged} ({measured - <statistics or SQL log> | derived - counted from query shape | n/a - fix changes correctness or the plan, not statement count})
 ```
 
-Measure when the app can be run; otherwise count from the query shape and label the slot `derived`.
+A batch job counts statements per chunk. Sides from different sources are each labelled (`25 (measured - SQL log) -> 3 (derived - counted from query shape)`); a fix that leaves the count alone still writes it: `<n> -> unchanged`.
 
 ## Avoid
 
-- `saveAll()` with `IDENTITY` IDs expecting batched inserts; MySQL batching without `rewriteBatchedStatements`
 - `@Modifying` without `clearAutomatically=true` when followed by reads
 - Read-check-write on counters without an atomic update or a lock
 - L2 cache on write-heavy entities

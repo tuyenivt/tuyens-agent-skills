@@ -17,15 +17,15 @@ user-invocable: false
 
 ## Rules
 
-- Cite the evidence that makes the code unnecessary - a value from the `Unnecessary because` list in the Output Format (joined with `+` in the multi-annotation case below), confirmed by a repo search. No evidence, no finding.
-- A database constraint counts only when a hand-written migration (Flyway/Liquibase) has it: a `NOT NULL` column, unique index or FK. `@Column(nullable = false)` and `@ManyToOne(optional = false)` are DDL hints - Hibernate does not check them at runtime when Bean Validation is on the classpath - so they never stand in for the database. When the schema is generated (`ddl-auto`, exported DDL), entity `@NotNull`/`@Size` are where the constraint comes from and stay. With a migration tool and `ddl-auto: update` both present, whatever `update` adds on top of the migrations (columns, constraints) is generated, not hand-written, so a column only `update` created keeps its entity `@NotNull`/`@Size`.
+- Cite the evidence that makes the code unnecessary - a value from the `Unnecessary because` list in the Output Format (joined with `+` in the multi-annotation case below), confirmed by a repo search. No evidence, no finding - except evidence that cannot be looked up (pasted input, no repository): that finding is `[Recommend]` with `(assumed)` on the value (Label rule below).
+- A database constraint counts only when the hand-written migrations (Flyway/Liquibase) leave it in place: a `NOT NULL` column, unique index or FK in the schema the whole history produces - a later re-declaration of the column (MySQL `MODIFY` / `CHANGE`, Liquibase `modifyDataType` / `renameColumn`) can drop `NOT NULL`. `@Column(nullable = false)` and `@ManyToOne(optional = false)` are DDL hints - Hibernate does not check them at runtime while Bean Validation is active (on the classpath, `jakarta.persistence.validation.mode` `auto` or `callback`) - so they never stand in for the database, and are not findings themselves. When the schema is generated (`ddl-auto`, exported DDL), entity `@NotNull`/`@Size` are where the constraint comes from and stay. With a migration tool and `ddl-auto: update` both present, whatever `update` adds on top of the migrations (columns, constraints) is generated, not hand-written, so a column only `update` created keeps its entity `@NotNull`/`@Size`.
 - Which layer owns which assertion:
   - **Presence and uniqueness** (`@NotNull`, unique) duplicated by a database constraint are redundant whatever the write paths.
   - **Shape** (`@NotBlank`, `@Size`, `@Email`, `@Pattern`, `@Positive`) on an entity is redundant only when a validated DTO is the sole write path. A second writer that bypasses the DTO (Kafka consumer, scheduled job, admin tool) rescues it. A `NOT NULL` column enforces non-null, not non-blank.
 - Label: a pattern below that states its own label keeps it; otherwise `[Recommend]`, escalated to `[Must]` when keeping the code has a measurable runtime cost (an extra query per call, a masked exception). Then, overriding both: a justification check that could not be run (no repo access, unresolvable search) downgrades the label to `[Recommend]`, with the open assumption stated in `Justified when`.
-- Code matching several patterns gets one finding under the higher label. Several redundant annotations on one field are one finding (its `Unnecessary because` joins the values with `+`); separate fields (entity fields, `@ConfigurationProperties` keys) are separate findings. Callers and write paths mean production code - tests do not rescue anything.
+- Code matching several patterns gets one finding under the higher label. Several redundant annotations on one field are one finding (its `Unnecessary because` joins the values with `+`); separate fields (entity fields, `@ConfigurationProperties` keys) are separate findings. Callers and write paths mean reachable production code - tests and classes nothing calls do not rescue anything.
 - Justification checks (constraint in a migration, sole write path, second impl, `final` class under JDK proxies, `@EnableMethodSecurity`) are repo searches, not diff guesses.
-- Defects outside the three categories (a wrong mapping, a bug, a missing unique index) are not findings here - name each on one `Out of scope:` line, anchored like a finding, so the caller routes it.
+- Defects outside the three categories (a wrong mapping, a bug, a missing unique index) seen while running these checks are not findings here and are not hunted for - name each on one `Out of scope:` line, anchored like a finding, so the caller routes it.
 
 ## Patterns
 
@@ -34,15 +34,15 @@ user-invocable: false
 DTO validation owns user-facing errors; entity validation fires when Hibernate executes the INSERT/UPDATE - at flush, or immediately on `persist()` with IDENTITY ids.
 
 ```java
-// Bad - optional=false, nullable=false and @NotNull all assert non-null
+// Bad - @NotNull repeats the NOT NULL the migration already enforces
 @ManyToOne(optional = false)
 @JoinColumn(name = "user_id", nullable = false)
 @NotNull
 private User user;
 
-// Good - given `user_id ... NOT NULL` in the migration; optional=false kept for inner-join fetching
+// Good - given `user_id ... NOT NULL` in the migration; the DDL hints stay (optional=false gives inner-join fetching)
 @ManyToOne(optional = false)
-@JoinColumn(name = "user_id")
+@JoinColumn(name = "user_id", nullable = false)
 private User user;
 ```
 
@@ -75,7 +75,7 @@ catch (DataIntegrityViolationException e) {
 }
 ```
 
-The catch must not continue work in the same transaction: it is marked rollback-only and the Hibernate session is unusable after the exception (PostgreSQL has also aborted it). No unique index: the pre-check is not flagged; emit `Out of scope: missing unique index on <table.column> at <file:line> - data integrity`.
+The catch must not continue work in the same transaction: it is marked rollback-only and the Hibernate session is unusable after the exception (PostgreSQL has also aborted it). No unique index: the pre-check is not flagged; emit `Out of scope: missing unique index on <table.column> at <file:line> - data integrity`. Index unknown (migrations not in the input): the `(assumed)` finding of the Rules.
 
 ### Category 2 - Defensive impossibility (guards on framework guarantees)
 
@@ -94,9 +94,9 @@ ResponseEntity<OrderResponse> create(@Valid @RequestBody CreateOrderRequest req)
 }
 ```
 
-A guard is justified when a caller exists that the guarantee does not cover - the security principal read on a `@Scheduled` thread, or an `@Async` one without context propagation (`getAuthentication()` is null there; Boot 4.1 `spring.task.execution.propagate-context=true` or a `ContextPropagatingTaskDecorator` carries it, both only with `io.micrometer:context-propagation` on the classpath), a method also called outside the proxy. A request-scoped bean read outside a request throws `ScopeNotActiveException` rather than returning null - a null guard there is dead code, and the scheduled path is broken (`Out of scope:`).
+A guard is justified when a caller exists that the guarantee does not cover - the security principal read on a `@Scheduled` thread, or an `@Async` one without context propagation (`getAuthentication()` is null there; Boot 4.1 `spring.task.execution.propagate-context=true` or a `ContextPropagatingTaskDecorator` carries it, both only with `io.micrometer:context-propagation` on the classpath), a method also called outside the proxy. A request-scoped bean read outside a request through its scoped proxy throws `ScopeNotActiveException` rather than returning null - a null guard there is dead code, and the scheduled path is broken (`Out of scope:`); unproxied (`@Scope("request")`) and read through `ObjectProvider.getIfAvailable()` it does return null, so that guard stays.
 
-**Blanket `catch (Exception)` in a controller, service, or message listener** - `[Must]`. Swallows `DataIntegrityViolationException`, `NullPointerException` and domain exceptions: in controllers it erases `@RestControllerAdvice` status mapping (404/409 collapse to 500); in listeners it defeats retry and the DLT. A `@Scheduled` method is already logged-and-continued by the scheduler's error handler - flag its catch, `[Must]`, only when it swallows without logging (`Unnecessary because: scheduler error handler`).
+**Blanket `catch (Exception)` in a controller, service, or message listener** - `[Must]`. Swallows `DataIntegrityViolationException`, `NullPointerException` and domain exceptions: in controllers it erases `@RestControllerAdvice` status mapping (404/409 collapse to 500); in listeners it defeats retry and the DLT. A `@Scheduled` method is already logged-and-continued by the scheduler's error handler - flag its catch, `[Must]`, only when it swallows without logging (`Unnecessary because: scheduler error handler`). The recommendation first restores what the catch stood in for: an advice handler for the exceptions it absorbed (`spring-exception-handling`), retry and a DLT/DLQ on a listener that has none (`spring-messaging-patterns`).
 
 ```java
 // Bad
@@ -107,7 +107,7 @@ catch (Exception e) { log.error("failed", e); return ResponseEntity.status(500).
 return ResponseEntity.ok(service.fulfill(orderId));
 ```
 
-**Catch-and-rethrow with no transformation** - `[Recommend]`; `[Must]` when the wrapper changes the response: an advice handler matching the wrapper type (a catch-all `Exception` handler) wins over the wrapped exception's own, so its 4xx becomes a 500; with no such handler Spring resolves the cause and the mapping survives. Rethrowing as-is, or wrapped in a bare `RuntimeException`, adds nothing: HTTP mapping belongs in `@RestControllerAdvice`; logging happens once at the boundary.
+**Catch-and-rethrow with no transformation** - `[Recommend]`; `[Must]` when the wrapper changes the response: Spring takes the first advice, in order, with a handler matching the exception or one of its causes, and inside an advice prefers a match on the thrown type - so a catch-all `Exception` handler in the same advice as the wrapped exception's handler turns its 4xx into a 500. Rethrowing as-is, or wrapped in a bare `RuntimeException`, adds nothing: HTTP mapping belongs in `@RestControllerAdvice`; logging happens once at the boundary.
 
 ### Category 3 - Premature abstraction
 
@@ -144,14 +144,14 @@ public Optional<Order> findOrder(Long id) { return orderRepository.findById(id);
 
 ## Output Format
 
-Order: findings grouped by category (Redundant Validation, Defensive Impossibility, Premature Abstraction), by `file:line` within a category. Anchor at `file:line`; when the input carries no line numbers, anchor at `file:symbol` and say so once at the top; pasted input without files anchors at `Class.member`. A finding spanning several classes (a mapper chain) anchors at the entry class and names the rest in `Code`; two findings on one anchor add `(2)`.
+Order: findings grouped by category (Redundant Validation, Defensive Impossibility, Premature Abstraction), by `file:line` within a category. Anchor at `file:line`; when the input carries no line numbers, anchor at `file:symbol` and say so once at the top; pasted input without files anchors at `Class.member` (`Class` for a type-level finding). A finding spanning several classes (a mapper chain) anchors at the entry class and names the rest in `Code`; two findings on one anchor add `(2)`.
 
 ```
 ### [Must | Recommend] {file:line}
 
 - Category: {Redundant Validation | Defensive Impossibility | Premature Abstraction}
 - Code: {one-line citation, e.g., `@NotNull` on `Order.user`}
-- Unnecessary because: {DB NOT NULL column | DB unique index | DB foreign key | DTO validation | `@RestControllerAdvice` | retry/DLT machinery | scheduler error handler | no-op rethrow | framework guarantee | single impl | thin base, <3 subclasses | `Optional` already expresses this | duplicate mapper | unread/speculative}
+- Unnecessary because: {DB NOT NULL column | DB unique index | DB foreign key | DTO validation | `@RestControllerAdvice` | retry/DLT machinery | scheduler error handler | no-op rethrow | framework guarantee | single impl | thin base, <3 subclasses | `Optional` already expresses this | duplicate mapper | unread/speculative}{ (assumed)}
 - Cost: {extra query | masked exception | forced two-file refactor | speculative surface} {required on [Must]; on [Recommend] only when a cost applies}
 - Recommendation: {concrete edit}
 - Justified when: {one-line note} {when a known exception exists, or the justification is assumed but unverified}

@@ -21,7 +21,7 @@ user-invocable: false
 
 - One `SecurityFilterChain` bean per `securityMatcher` path scope, ordered with `@Order`. Declaring any chain removes Boot's default, so a path matched by no chain runs with **no security filters at all**. The last chain (largest `@Order`) is matcher-less and closes with `anyRequest()`; permit `/error` there - the ERROR dispatch is filtered too, and denying it replaces every real error response with a 401/403
 - A `Filter` declared as a bean (`@Component`, `@Bean`) is registered by Boot in the servlet container, outside every `SecurityFilterChain`: it runs on every request whatever the matchers say, and if it is also `addFilterBefore(...)`'d a plain `Filter` runs twice (a `OncePerRequestFilter` skips the second pass but still runs on paths outside its chain). A security filter is added to its chain as a plain `new` instance, or its servlet registration is disabled with a `FilterRegistrationBean` (`setEnabled(false)`)
-- CORS: every browser-facing chain calls `.cors(withDefaults())` explicitly (automatic application fires only when a `UrlBasedCorsConfigurationSource`-typed bean exists and is not worth relying on); without it preflight is rejected before CORS is evaluated. A same-origin SPA needs no CORS configuration at all. Never wildcard origins with credentials
+- CORS: every browser-facing chain calls `.cors(withDefaults())` explicitly (automatic application fires only when a `UrlBasedCorsConfigurationSource`-typed bean exists, and `.cors(withDefaults())` reads the source only under the bean name `corsConfigurationSource`); without it preflight is rejected before CORS is evaluated. A same-origin SPA needs no CORS configuration at all. Never wildcard origins with credentials
 - STATELESS APIs: `csrf(AbstractHttpConfigurer::disable)` and `sessionCreationPolicy(STATELESS)` together
 - Stateful sessions: keep CSRF on. SPAs reading the token cookie use `csrf.spa()` (Security 7; Security 6 form in the CSRF pattern); server-rendered forms keep the default session repository + hidden field
 - Method security needs `@EnableMethodSecurity` on a `@Configuration`; use `@PreAuthorize`/`@PostAuthorize` with SpEL. `@Secured` is off under it unless `securedEnabled = true` - existing `@Secured` methods are unenforced today; convert them to `@PreAuthorize`
@@ -35,9 +35,23 @@ user-invocable: false
 
 ### Multi-chain SecurityFilterChain
 
-Separate chains per audience (public API, admin, actuator, webhooks). Lower `@Order` wins.
+Separate chains per audience (public API, admin, actuator, webhooks) - a new chain when the audience's authentication, CSRF or session policy differs; authorization rules alone stay in one chain. Lower `@Order` wins.
 
 ```java
+import org.springframework.boot.actuate.info.InfoEndpoint;
+import org.springframework.boot.health.actuate.endpoint.HealthEndpoint;
+import org.springframework.boot.security.autoconfigure.actuate.web.servlet.EndpointRequest;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
+import org.springframework.http.HttpMethod;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.security.web.SecurityFilterChain;
+import static org.springframework.security.config.Customizer.withDefaults;
+import static org.springframework.security.config.http.SessionCreationPolicy.STATELESS;
+
 @Configuration
 public class SecurityConfig {
 
@@ -94,11 +108,18 @@ spring.security.oauth2.resourceserver.jwt:
   authority-prefix: ROLE_
 ```
 
-Properties cover top-level claims and audience; Boot 4.1 also maps a nested claim - `authorities-claim-expressions: "[realm_access][roles].![toUpperCase()]"` with `authority-prefix: ROLE_` (SpEL over the claims map; exclusive with `authorities-claim-name` and `authorities-claim-delimiter`; a missing claim yields no authorities). Security 7 validates the JWT `typ` header by default: `JWT` or absent passes, anything else is 401. For an IdP issuing RFC 9068 `at+jwt` tokens, either declare a `JwtTypeValidator` bean (`new JwtTypeValidator("at+jwt", "application/at+jwt")`), which Boot adds to its decoder in place of the default `JWT` check, or use a custom `JwtDecoder` with `decoder.setJwtValidator(JwtValidators.createAtJwtValidator().issuer(issuer).audience(aud).clientId(clientId).build())` - `createAtJwtValidator()` is a builder whose `build()` fails unless `issuer`, `audience` and `clientId` are all set, and its result registered as a bean does not help because the default `JWT` check still runs. Security 6.4/6.5 (Boot 3.4/3.5) rejects `at+jwt` inside Nimbus before any validator runs (6.4 has neither `JwtTypeValidator` nor `createAtJwtValidator()`; 6.5 has both, but they see an `at+jwt` token only after `.validateType(false)` on the builder) - on either: `NimbusJwtDecoder.withIssuerLocation(issuer).jwtProcessorCustomizer(p -> p.setJWSTypeVerifier(new DefaultJOSEObjectTypeVerifier<>(new JOSEObjectType("at+jwt"), new JOSEObjectType("application/at+jwt")))).build()`. A custom `JwtDecoder` bean makes Boot's decoder auto-configuration back off (including the `audiences` property), and a `JwtAuthenticationConverter` bean makes it ignore `authorities-claim-name` / `authority-prefix` - use the properties or the bean, never both, and inject bean values from properties.
+Properties cover top-level claims and audience; Boot 4.1 also maps a nested claim - `authorities-claim-expressions: "[realm_access][roles].![toUpperCase()]"` with `authority-prefix: ROLE_` (SpEL over the claims map; exclusive with `authorities-claim-name` and `authorities-claim-delimiter`; a missing claim yields no authorities). Security 7 validates the JWT `typ` header by default: `JWT` or absent passes, anything else is 401. For an IdP issuing RFC 9068 `at+jwt` tokens, either declare a `JwtTypeValidator` bean (`new JwtTypeValidator("at+jwt", "application/at+jwt")`), which Boot adds to its decoder in place of the default `JWT` check, or use a custom `JwtDecoder` with `decoder.setJwtValidator(JwtValidators.createAtJwtValidator().issuer(issuer).audience(aud).clientId(clientId).build())` - `createAtJwtValidator()` is a builder whose `build()` fails unless `issuer` and `audience` are set (on Security 7.0 `clientId` too), and its result registered as a bean does not help because the default `JWT` check still runs. Security 6.4/6.5 (Boot 3.4/3.5) rejects `at+jwt` inside Nimbus before any validator runs (6.4 has neither `JwtTypeValidator` nor `createAtJwtValidator()`; 6.5 has both, but they see an `at+jwt` token only after `.validateType(false)` on the builder) - on either: `NimbusJwtDecoder.withIssuerLocation(issuer).jwtProcessorCustomizer(p -> p.setJWSTypeVerifier(new DefaultJOSEObjectTypeVerifier<>(new JOSEObjectType("at+jwt"), new JOSEObjectType("application/at+jwt")))).build()`, then `decoder.setJwtValidator(JwtValidators.createDefaultWithIssuer(issuer))` - the Security 6 builder installs no `iss` check. A custom `JwtDecoder` bean makes Boot's decoder auto-configuration back off (including its issuer check and the `audiences` property), and a `JwtAuthenticationConverter` bean makes it ignore `authorities-claim-name` / `authority-prefix` - use the properties or the bean, never both, and inject bean values from properties.
 
 Nested claims (Keycloak `realm_access.roles`) are not resolvable by `JwtGrantedAuthoritiesConverter` - it silently yields zero authorities and every `hasRole` fails. One prefix applies to every claim it maps, so roles *and* scopes need a custom converter; a nested claim alone is, on Boot 4.0 and Boot 3.4/3.5 (Security 6.4+), an `ExpressionJwtGrantedAuthoritiesConverter` - `new ExpressionJwtGrantedAuthoritiesConverter(new SpelExpressionParser().parseExpression("[realm_access][roles].![toUpperCase()]"))` plus `setAuthorityPrefix("ROLE_")` (its default prefix is `SCOPE_`) - inside a `JwtAuthenticationConverter` bean, and below Boot 3.4 a custom converter. Make it a named class so tests can feed it:
 
 ```java
+import org.springframework.core.convert.converter.Converter;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
+import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
+
 public class KeycloakRealmRoleConverter implements Converter<Jwt, Collection<GrantedAuthority>> {
     private final JwtGrantedAuthoritiesConverter scopes = new JwtGrantedAuthoritiesConverter();   // scope/scp -> SCOPE_*
 
@@ -125,9 +146,20 @@ JwtAuthenticationConverter jwtAuthenticationConverter() {
 
 ### Multi-tenant (issuer allowlist)
 
-A chain is selected by path, never by token: two IdPs serving the same path scope (staff Keycloak and a partner's Entra tenant on `/api/**`) share one chain with an issuer resolver; separate chains only when their path scopes differ. Stock option: `JwtIssuerAuthenticationManagerResolver.fromTrustedIssuers(Predicate<String>)`, wired with `.oauth2ResourceServer(o -> o.authenticationManagerResolver(resolver))`. It checks the allowlist before any discovery call, builds per-issuer managers lazily and caches them; a predicate backed by a refreshable source (DB table, config server) adds tenants without a restart. It applies no audience validator and ignores the app's `JwtAuthenticationConverter` bean - when you need either, build per-issuer providers yourself:
+A chain is selected by path, never by token: two IdPs serving the same path scope (staff Keycloak and a partner's Entra tenant on `/api/**`) share one chain with an issuer resolver; separate chains only when their path scopes differ (a narrower scope inside a wider one - `/api/partner/**` under `/api/**` - is a different scope: its own chain, ordered first). Stock option: `JwtIssuerAuthenticationManagerResolver.fromTrustedIssuers(Predicate<String>)`, wired with `.oauth2ResourceServer(o -> o.authenticationManagerResolver(resolver))`. It checks the allowlist before any discovery call, builds per-issuer managers lazily and caches them; a predicate backed by a refreshable source (DB table, config server) adds tenants without a restart. It applies no audience validator and ignores the app's `JwtAuthenticationConverter` bean - when you need either, build per-issuer providers yourself:
 
 ```java
+import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.AuthenticationManagerResolver;
+import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
+import org.springframework.security.oauth2.jwt.JwtClaimValidator;
+import org.springframework.security.oauth2.jwt.JwtDecoders;
+import org.springframework.security.oauth2.jwt.JwtValidators;
+import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationProvider;
+import org.springframework.security.oauth2.server.resource.authentication.JwtIssuerAuthenticationManagerResolver;
+
 @Bean
 AuthenticationManagerResolver<HttpServletRequest> tenantResolver(TenantRegistry tenants, JwtAuthenticationConverter converter) {
     Map<String, AuthenticationManager> managers = new ConcurrentHashMap<>();
@@ -152,6 +184,11 @@ AuthenticationManagerResolver<HttpServletRequest> tenantResolver(TenantRegistry 
 ### Method security
 
 ```java
+import org.springframework.security.access.prepost.PostAuthorize;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
+import org.springframework.stereotype.Service;
+
 @Configuration @EnableMethodSecurity
 class MethodSecurityConfig {}
 
@@ -165,21 +202,32 @@ class OrderService {
 }
 ```
 
-Domain-scoped checks call a bean in SpEL; the principal carries the scope (a custom `UserDetails` with `storeId`, or a JWT claim), and the method takes the ID of the resource it acts on as a parameter (add it when missing) or checks the loaded entity in `@PostAuthorize`. The bean resolves the scope from that resource (the sale's store) - a `storeId` the client sends alongside it proves nothing. A resource ID taken from the path with no ownership check is an IDOR - `[Must]`. A URL rule and a `@PreAuthorize` on the same route both apply (AND) - check they agree:
+Domain-scoped checks call a bean in SpEL; the principal carries the scope (a custom `UserDetails` with `storeId`, or a JWT claim), and the method takes the ID of the resource it acts on as a parameter (add it when missing) or checks the loaded entity in `@PostAuthorize`. The bean resolves the scope from that resource (the sale's store) - a `storeId` the client sends alongside it proves nothing. A resource ID taken from the path with no ownership or scope check, on a route whose callers are limited to their own resources, is an IDOR - `[Must]`. A URL rule and a `@PreAuthorize` on the same route both apply (AND) - check they agree:
 
 ```java
 @PreAuthorize("hasAuthority('HEAD_OFFICE') or (#req.amount() <= 500 and @storeAuthz.managesStoreOfSale(authentication, #req.saleId()))")
 Refund issue(RefundRequest req) { ... }
 ```
 
+A catch-all `@ExceptionHandler(Exception.class)` answers a method-security denial 500 unless `AccessDeniedException` has its own handler (`spring-exception-handling`).
+
 When the same domain-object check recurs, centralize it as `hasPermission(...)` via a `PermissionEvaluator`:
 
 ```java
+import org.aopalliance.intercept.MethodInvocation;
+import org.springframework.security.access.PermissionEvaluator;
+import org.springframework.security.access.expression.method.DefaultMethodSecurityExpressionHandler;
+import org.springframework.security.access.expression.method.MethodSecurityExpressionHandler;
+import org.springframework.security.access.hierarchicalroles.RoleHierarchy;
+import org.springframework.security.authorization.DefaultAuthorizationManagerFactory;
+
 @Bean
 static MethodSecurityExpressionHandler expressionHandler(PermissionEvaluator evaluator, RoleHierarchy roleHierarchy) {
     var handler = new DefaultMethodSecurityExpressionHandler();
     handler.setPermissionEvaluator(evaluator);     // @PreAuthorize("hasPermission(#id, 'Order', 'read')")
-    handler.setRoleHierarchy(roleHierarchy);       // a custom handler replaces the auto-wired one - keep the hierarchy
+    var factory = new DefaultAuthorizationManagerFactory<MethodInvocation>();   // Security 7: setRoleHierarchy on the handler is deprecated
+    factory.setRoleHierarchy(roleHierarchy);       // a custom handler replaces the auto-wired one - keep the hierarchy
+    handler.setAuthorizationManagerFactory(factory);
     return handler;
 }
 ```
@@ -187,6 +235,11 @@ static MethodSecurityExpressionHandler expressionHandler(PermissionEvaluator eva
 ### Passwords, including legacy plaintext rows
 
 ```java
+import org.springframework.security.crypto.factory.PasswordEncoderFactories;
+import org.springframework.security.crypto.password.DelegatingPasswordEncoder;
+import org.springframework.security.crypto.password.NoOpPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
+
 @Bean PasswordEncoder passwordEncoder() {
     var encoder = (DelegatingPasswordEncoder) PasswordEncoderFactories.createDelegatingPasswordEncoder();
     encoder.setDefaultPasswordEncoderForMatches(NoOpPasswordEncoder.getInstance());   // legacy rows have no {id} prefix
@@ -194,11 +247,14 @@ static MethodSecurityExpressionHandler expressionHandler(PermissionEvaluator eva
 }
 ```
 
-Implement `UserDetailsPasswordService` so each legacy user is re-hashed with bcrypt on their next successful login; for users who never log in, run a one-off job that hashes the plaintext (prefix `{bcrypt}`), then remove the `NoOp` default.
+Implement `UserDetailsPasswordService` so each legacy user is re-hashed with bcrypt on their next successful login; for users who never log in, run a one-off job that hashes the plaintext (prefix `{bcrypt}`), then remove the `NoOp` default. This holds only when the unprefixed rows are plaintext: unprefixed bcrypt hashes (`$2a$...`) take `new BCryptPasswordEncoder()` as that default instead (rows mixing both: delegate by the `$2` prefix) - under `NoOp` the stored hash itself would log in. Old pods cannot verify re-hashed rows, so the encoder ships a release before the re-hash.
 
 ### CORS
 
 ```java
+import org.springframework.web.cors.CorsConfiguration;
+import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
+
 @Bean
 UrlBasedCorsConfigurationSource corsConfigurationSource(CorsProperties props) {   // @ConfigurationProperties("app.cors")
     var config = new CorsConfiguration();
@@ -208,7 +264,7 @@ UrlBasedCorsConfigurationSource corsConfigurationSource(CorsProperties props) { 
     config.setAllowCredentials(true);
     config.setMaxAge(3600L);
     var src = new UrlBasedCorsConfigurationSource();
-    src.registerCorsConfiguration("/api/**", config);
+    src.registerCorsConfiguration("/api/**", config);   // cross-origin form login: also /login, /logout
     return src;
 }
 ```
@@ -223,6 +279,8 @@ UrlBasedCorsConfigurationSource corsConfigurationSource(CorsProperties props) { 
 // and loads the token on every request so the cookie is written on the first GET. Security 7.0+; on
 // Security 6 hand-write the same CsrfTokenRequestHandler (plain + XOR delegates, header decides).
 http.csrf(csrf -> csrf.spa());
+// SPA on a sibling subdomain cannot read a host-only cookie: csrf.spa().csrfTokenRepository(repo) with
+// repo.setCookieCustomizer(c -> c.domain("example.com")); a token from a CsrfToken endpoint is masked - 403 in the header.
 ```
 
 ### Security headers
@@ -249,6 +307,17 @@ SecurityFilterChain webhookChain(HttpSecurity http) throws Exception {
 `@WebMvcTest` does not load custom `SecurityFilterChain` or `@EnableMethodSecurity` configuration - without `@Import` the tests run against Boot's default security and pass for the wrong reason. On Boot 4 the slice gets Spring Security's auto-configuration only from `spring-boot-starter-security-test`. Stub `JwtDecoder` so the imported chain has a decoder bean regardless of test properties and no request reaches the IdP, and mock the controller's collaborators:
 
 ```java
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
 @WebMvcTest(OrderController.class)
 @Import({SecurityConfig.class, MethodSecurityConfig.class})
 class OrderControllerSecurityTest {
@@ -276,7 +345,7 @@ A mapping configured through properties has no class to instantiate: `@Autowired
 
 ## Output Format
 
-In every mode, emit the `**Stack:**` line once, then one block per `SecurityFilterChain`, in order, listing its endpoints and mapping each method-security rule into the block of the chain that serves it, then the `Cross-cutting:` block. A request to fix or extend existing configuration is a review: findings, then the target state. When reviewing, the consuming workflow owns the finding envelope; invoked standalone, list findings first - `### [Must|Recommend] file:line` (pasted input: `Class.method`), then `Issue:` and `Fix:` as separate paragraphs, `[Must]` first, `[Must]` when it allows an auth bypass or IDOR, exposes data or endpoints, weakens credential storage or a signature check (a non-constant-time compare included), or breaks an auth flow, `[Recommend]` otherwise - then the blocks of the target state. A missing matcher-less catch-all is itself a finding. Vulnerabilities outside Spring Security's surface seen in passing (SQL injection, SSRF) get one `Out of scope: {issue} at {file:line}` line each.
+In every mode, emit the `**Stack:**` line once, then one block per `SecurityFilterChain` of the target state, in order, listing its endpoints and mapping each method-security rule into the block of the chain that serves it, then the `Cross-cutting:` block. `CSRF` and `Session` state the effective value, defaults included. A request to fix or extend existing configuration is a review: findings, then the target state. When reviewing, the consuming workflow owns the finding envelope; invoked standalone, list findings first - `### [Must|Recommend] file:line` (pasted input: `Class.method`), then `Issue:` and `Fix:` as separate paragraphs, `[Must]` first, `[Must]` when it allows an auth bypass or IDOR, exposes data or endpoints, weakens credential storage or a signature check (a non-constant-time compare included), breaks an auth flow, or lets a security test pass without loading the configuration it asserts, `[Recommend]` otherwise - then the blocks of the target state. A missing matcher-less catch-all is itself a finding. Vulnerabilities outside Spring Security's surface seen in passing (SQL injection, SSRF) get one `Out of scope: {issue} at {file:line}` line each.
 
 ```
 **Stack:** Spring Security {version | unknown} on {MVC | WebFlux}

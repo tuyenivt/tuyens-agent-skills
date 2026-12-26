@@ -55,7 +55,7 @@ Two-plus categories -> Full. User-passed scope wins; firing signals are still re
 
 Bare positional flags compose in any order after the target: `+sec` `+perf` `+obs` `+rel` (repeatable), `core-only`, `standard`, `deep`. Example: `/task-spring-review pr-50273 --base release/2026.05 +sec deep`. No checkout required.
 
-`--req <path>` takes exactly one path naming a requirement source (ticket export, PRD, spec) for Phase 0; read the file yourself and pass its path and contents. If the path does not resolve, do not stop - record `Requirement source <path> not found; Phase 0 ran on commits.` in Summary Notes and continue as if no source was passed. Without `--req`, Phase 0 uses whatever requirement is already in context.
+`--req <path>` takes exactly one path naming a requirement source (ticket export, PRD, spec) for Phase 0; read the file yourself and pass its path and contents. If the path does not resolve, do not stop - record `Requirement source <path> not found.` in Summary Notes and continue as if no source was passed. Without `--req`, Phase 0 resolves the source in `review-change-intent`'s order.
 
 ## Workflow
 
@@ -92,8 +92,8 @@ No `prior_checkpoint` -> `round = 1`. `prior_checkpoint: legacy` (file present, 
 | `current_head_sha` equals the valid prior checkpoint's `head_sha` (head only; matches the lenses), and the invocation adds no scope or depth beyond the checkpoint | **No-op.** Print `No new commits on <branch> since prior review at <sha_short>. Prior report unchanged.` (`<sha_short>` = the first 7 chars of `current_head_sha`) and stop before reading any surface. Do not call `review-report-writer`. |
 | `prior_checkpoint.head_sha == current_head_sha`, but the invocation expands scope or depth beyond it | `round = prior.round + 1`. Note: `Same head as round <prior.round>; re-review for expanded <scope\|depth>.` |
 | `git merge-base --is-ancestor <prior_checkpoint.head_sha> <current_head_sha>` fails (prior SHA unreachable) | `round = prior.round + 1`. Note: `Prior checkpoint unreachable - history rewritten.`      |
-| `prior_checkpoint.base_sha != current_base_sha`                        | `round = prior.round + 1`. Note: `Base branch advanced since round <prior.round>.`       |
 | `prior_checkpoint.base_ref != base_ref`                                | `round = prior.round + 1`. Note: `Base ref changed since round <prior.round>.`           |
+| `prior_checkpoint.base_sha != current_base_sha`                        | `round = prior.round + 1`. Note: `Base branch advanced since round <prior.round>.`       |
 | None of the above                                                       | `round = prior.round + 1`.                                                                          |
 
 ### Step 5 - Evaluate Auto-Escalation
@@ -165,7 +165,7 @@ Logical correctness, error handling, backward compatibility, transaction boundar
 - [ ] **Idempotency** - monetary/notification side effects accept an idempotency key, and dedup is atomic rather than check-then-insert.
 - [ ] **Race-prone updates** - a check-then-act on a status, counter, or balance needs `@Version`, `@Lock(PESSIMISTIC_WRITE)`, or a conditional `UPDATE ... WHERE status = ?`. A key does not serialize two concurrent requests, so the race is its own finding, never folded into Idempotency.
 - [ ] **Dual-write** - A publish or remote call that must happen when the row commits needs the transactional outbox. AFTER_COMMIT fits only best-effort side effects (a publish an acceptance criterion requires is not): it loses the send on a crash or a listener exception (swallowed in afterCompletion). A money call whose result must be saved is neither: PENDING row, the call outside any transaction, a completion transaction, and a reconciler.
-- [ ] **Executors** - Any user Executor bean - a ThreadPoolTaskScheduler included - backs off Boot's applicationTaskExecutor unless it is `@Bean(defaultCandidate = false)` (needs Boot 3.4+) or spring.task.execution.mode=force (needs Boot 3.5+). Once it is backed off, with two or more TaskExecutor beans (Boot's @EnableScheduling taskScheduler counts; exactly one TaskExecutor bean takes every unnamed @Async instead - check the base before attributing) and none named taskExecutor, unnamed @Async runs on a new SimpleAsyncTaskExecutor - unbounded, one thread per task. spring.task.execution.propagate-context (Boot 4.1) and TaskDecorator beans reach only Boot-built executors.
+- [ ] **Executors** - Any user Executor bean - a ThreadPoolTaskScheduler included - backs off Boot's applicationTaskExecutor unless it is `@Bean(defaultCandidate = false)` (needs Boot 3.4+) or spring.task.execution.mode=force (needs Boot 3.5+). Once it is backed off, with two or more TaskExecutor beans (Boot's @EnableScheduling taskScheduler counts; exactly one TaskExecutor bean takes every unnamed @Async instead - check the base before attributing), none @Primary and none named taskExecutor, unnamed @Async runs on a new SimpleAsyncTaskExecutor - unbounded, one thread per task. spring.task.execution.propagate-context (Boot 4.1) and TaskDecorator beans reach only Boot-built executors.
 - [ ] **VT pinning** - only when `spring.threads.virtual.enabled=true` and the JDK is 21-23 (an unknown JDK counts as below 24): `synchronized` held across blocking IO pins the carrier; use `ReentrantLock`/`StampedLock`. JEP 491 removed the pinning in JDK 24 - on 24+ never raise it.
 - [ ] **Inert on the declared version** - a `@Retryable` / `@ConcurrencyLimit` / Resilience4j annotation with none of its enablers; Boot 3 `spring.http.client.*` keys on Boot 4 (binds nothing - `spring.http.clients.*`); a Jackson 2 `ObjectMapper` on Boot 4 (Boot auto-configures the `tools.jackson` `JsonMapper`: a defined one configures nothing, and an injected `com.fasterxml.jackson.databind.ObjectMapper` has no bean without the deprecated `spring-boot-jackson2` module, so the context fails to start - `[Must]`); bare `flyway-core` / `liquibase-core` / `spring-kafka` on Boot 4 (no auto-configuration without the starter or module). The inert check searches for every enabler, not only the annotation: Framework 7 `@Retryable` / `@ConcurrencyLimit` are live with `@EnableResilientMethods` or a declared `RetryAnnotationBeanPostProcessor` / `ConcurrencyLimitBeanPostProcessor` bean; Spring Retry's `@Retryable` needs `@EnableRetry` plus the AOP starter (`spring-boot-starter-aop` on Boot 3, `spring-boot-starter-aspectj` on Boot 4); Resilience4j annotations need that same starter. A search that finds none of a construct's enablers settles it as inert. A finding whose impact or fix assumes the inert construct works is wrong. A fix that enables `@EnableResilientMethods` (or `@EnableRetry`) names every `@Retryable` it activates and is recommended only when each retried call is idempotent, excludes 4xx, and runs outside a transaction; otherwise the fix is to remove the annotation or make the call idempotent first.
 - [ ] **Singleton state** - no mutable fields; if required, `final` immutable, `ConcurrentHashMap`, `AtomicReference`, or lock-guarded.
@@ -214,7 +214,6 @@ Use skill: `complexity-review` for verbosity. Use skill: `spring-overengineering
 **Additional Spring AI smells:**
 
 - [ ] Redundant mapping chains (`Entity -> Domain -> ServiceDTO -> ResponseDTO` when one would do).
-- [ ] `@SpringBootTest` > 30 lines for a single assertion; mock chains better served by a slice test.
 - [ ] `Mono`/`Flux` in a servlet stack.
 - [ ] Comments restating method names; Javadoc on private helpers; stale TODOs.
 
@@ -233,7 +232,7 @@ Use skill: `backend-coding-standards`. Use skill: `ops-observability` for cross-
 
 Runs on every review, Core included. Verify, reconcile, and the report all read this set.
 
-- **Project each lens return.** Each numbered block becomes `### [Label] <file:line>`: the label from the block's own label line (`**[Must]**` in perf and obs, `**Label:** [Must]` in security and reliability) and the `file:line` prefix of its Location line; in subagent mode a lens returns no Location annotation of its own, so verify's Annotation is the only provenance. `Issue`, `Impact`, `System Risk`, and `Fix` carry over; security's `Attack scenario` and reliability's Location suffix `verify: <assumption>` fold into `Issue`, perf's `_(quick win)_` / `_(structural)_` tag into `Fix`; reliability's `Failure Mode` -> `Impact` and `Blast Radius` -> `System Risk`. The lens's trailing `Coverage:` / `Not applicable:` line becomes a Notes bullet; its Next Steps, `[Delegate]` items included, join the merge below.
+- **Project each lens return.** Each numbered block becomes `### [Label] <file:line>`: the label from the block's own label line (`**[Must]**` in perf and obs, `**Label:** [Must]` in security and reliability) and the `file:line` prefix of its Location line; in subagent mode a lens returns no Location annotation of its own, so verify's Annotation is the only provenance. `Issue`, `Impact`, `System Risk`, and `Fix` carry over; security's `Attack scenario` folds into `Issue`, which keeps reliability's `verify: <assumption>` suffix, perf's `_(quick win)_` / `_(structural)_` tag into `Fix`; reliability's `Failure Mode` -> `Impact` and `Blast Radius` -> `System Risk`. The lens's trailing `Coverage:` / `Not applicable:` line becomes a Notes bullet; its Next Steps, `[Delegate]` items included, join the merge below.
 - **Tag the source.** Every finding's Issue line ends `raised by: <sources>` with tokens `core`, `+perf`, `+sec`, `+obs`, `+rel` (Phase 0 counts as `core`) - Step 6 routes round 2's prior findings by it.
 - **Order by severity, never by scope or phase.** `[Must]` before `[Recommend]`; within a label, by blast radius.
 - **Deduplicate across every source** - Phase 0 requirement findings, the Phase A-E phases, and subagent returns. Merge on the *claim*, not the citation: an unmet acceptance criterion that is also a Phase B defect is one entry, and a defect two scopes both flagged is one entry citing both. Two findings sharing a `file:line` but making different claims stay separate; requirement findings on different criteria stay separate unless one defect causes them all, then one entry whose Issue names each criterion. **Strongest intent wins** when labels differ: `Must` > `Recommend`.
@@ -282,7 +281,7 @@ The fence below delimits the template for display only - it is not part of the r
 - **Assessment:** Approve | Request Changes | Discuss   {any `[Must]` -> Request Changes; no `[Must]` but an unresolved assumption stated in a `[Recommend]` could block merge -> Discuss; otherwise Approve}
 - **Risk Level:** Low | Medium | High | Critical
 - **Blast Radius:** Narrow | Moderate | Wide | Critical   {the atomic's overall line as emitted, two-state form included}
-- **Stack Detected:** Java <version> / Spring Boot <version>   {append `- below the floor (<each floor it is below: Boot <line>, Java <version>>)` when either is, and `- past OSS end` when the spring.io support table, fetched to fill this slot, says so - not fetched: no suffix, never from memory}
+- **Stack Detected:** Java <version> / Spring Boot <version>   {append `- below the floor (<each floor it is below - Boot 4.0, Java 21 - as Boot <line>, Java <version>>)` when either is, and `- past OSS end` when the spring.io support table, fetched to fill this slot, says so - not fetched: no suffix, never from memory}
 - **Scope:** Core | one or more of +Sec +Perf +Obs +Rel | Full   {append the Step 5 annotation when one applies}
 - **Depth:** standard | deep   {append `auto-promoted from standard; Blast Radius: <level>` when Phase A promoted it}
 - **Round:** <N>   {round 2+ only}
@@ -303,7 +302,7 @@ The fence below delimits the template for display only - it is not part of the r
 
 ## Change Brief
 
-**Requested:** <what the change was asked to do, citing the source; `(inferred from commits)` when no source resolved>
+**Requested:** <what the change was asked to do, citing the source; the atomic's `(inferred from ...)` or `Not stated` form when no source resolved>
 
 **Delivered:** <the mechanism implemented and where>
 
@@ -315,7 +314,7 @@ The fence below delimits the template for display only - it is not part of the r
 
 | Criterion | Status | Implementation | Proof |
 | --------- | ------ | -------------- | ----- |
-| <id or quoted outcome> | Met \| Partial \| Unmet \| Deferred \| Untraceable | <file:line, or `-`> | <file:line, or `-`> |
+| <id or quoted outcome> | Met \| Partial \| Unmet \| Deferred \| Untraceable | <the atomic's Implementation cell> | <the atomic's Proof cell> |
 
 ## Prior Round Reconciliation   {round 2+ only}
 

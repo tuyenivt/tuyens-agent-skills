@@ -44,8 +44,8 @@ Scaffolds must match project conventions, not generic templates. **The project's
 - At least one existing `@WebMvcTest`, `@DataJpaTest`, service unit test - learn builders (Instancio / `@RecordBuilder` / static factories), assertion library, auth helpers (`@WithMockUser` vs custom `JwtRequestPostProcessor`)
 - `application-test.{properties,yml}` and any `IntegrationTestBase` / `TestContainersConfig` - reuse the container setup; note whether the test schema comes from Flyway/Liquibase or from `ddl-auto` (a `ddl-auto` schema that skips migrations is a finding, not a convention)
 - `build.gradle(.kts)` / `pom.xml` test deps - record which are **present, absent, and unresolvable**: the per-technology `spring-boot-starter-<tech>-test` starters (Boot 4; `spring-boot-starter-restclient-test` for `@RestClientTest`), `spring-security-test` (via `spring-boot-starter-security-test` on Boot 4), `spring-boot-testcontainers` (`@ServiceConnection`), Testcontainers plus the per-engine module, `spring-kafka-test`, WireMock, Instancio, Spring Cloud Contract, REST Assured, and on Gradle 9 `testRuntimeOnly 'org.junit.platform:junit-platform-launcher'`. An absent dep is a scaffold dependency to add or a technique to route around (Step 5) - never a silent assumption
-- Testcontainers names match the resolved major (build pin, else Boot BOM): 2.x (Boot 4) `org.testcontainers:testcontainers-<module>`, non-generic `org.testcontainers.<module>.*Container`; 1.x (Boot 3.x) `org.testcontainers:<module>`, generic `org.testcontainers.containers.*Container<?>` (deprecated on 2.x). An artifact from the other major does not resolve and fails every container test: record it unresolvable; new code uses the resolved names
-- Context start, one result per check: scan roots (compare the `scanBasePackages` / `@EntityScan` / `@EnableJpaRepositories` roots with the package of every injected type from another module); every injected interface has an implementation; entities match the migrated schema when the test profile or a scaffold runs `ddl-auto: validate`; nothing the declared Framework rejects at startup (6.1+: `@Transactional` on a `@TransactionalEventListener` unless `REQUIRES_NEW` / `NOT_SUPPORTED`); inert on the declared version - Framework 7 `@Retryable` / `@ConcurrencyLimit` without `@EnableResilientMethods`, Boot 3 `spring.http.client.*` keys on Boot 4 (binds nothing - `spring.http.clients.*`), a Jackson 2 `ObjectMapper` bean on Boot 4 (Boot uses its own `JsonMapper`), bare `flyway-core` / `liquibase-core` / `spring-kafka` on Boot 4 (no auto-configuration without the starter or module; `validate` then meets an empty schema). Each blocker fails every context-loading test - Step 7 P0; a test never trusts an inert construct
+- Testcontainers names match the resolved major (build pin, else Boot BOM): 2.x (Boot 4) `org.testcontainers:testcontainers-<module>`, non-generic `org.testcontainers.<module>.*Container`; 1.x (Boot 3.x) `org.testcontainers:<module>`, `org.testcontainers.containers.*Container` (`PostgreSQLContainer<?>` is generic, `KafkaContainer` / `RabbitMQContainer` are not; the module classes are deprecated on 2.x). An artifact from the other major does not resolve and fails every container test: record it unresolvable; new code uses the resolved names
+- Context start, one result per check: scan roots (compare the `scanBasePackages` / `@EntityScan` / `@EnableJpaRepositories` roots with the package of every injected type from another module); every injected interface has an implementation; no `@EnableJpaRepositories` / `@EnableJpaAuditing` on the `@SpringBootApplication` class (every `@WebMvcTest` then fails to start - it belongs on its own `@Configuration`); entities match the migrated schema when the test profile or a scaffold runs `ddl-auto: validate`; nothing the declared Framework rejects at startup (6.1+: `@Transactional` on a `@TransactionalEventListener` unless `REQUIRES_NEW` / `NOT_SUPPORTED` (the latter from 6.1.3); 6.2.10+ exempts `BEFORE_COMMIT`); inert on the declared version - Framework 7 `@Retryable` / `@ConcurrencyLimit` without `@EnableResilientMethods`, Boot 3 `spring.http.client.*` keys on Boot 4 (binds nothing - `spring.http.clients.*`), a Jackson 2 `ObjectMapper` bean on Boot 4 (Boot uses its own `JsonMapper`), bare `flyway-core` / `liquibase-core` / `spring-kafka` on Boot 4 (no auto-configuration without the starter or module; `validate` then meets an empty schema). Each blocker fails every test whose context reaches it - Step 7 P0; a test never trusts an inert construct
 
 No existing tests (greenfield, or the target has none): every convention above is undetermined. Choose them and state them in the deliverable's `Conventions` slot.
 
@@ -97,7 +97,7 @@ Use skill: `spring-test-integration` for the test mechanics (slice wiring, conta
 ### Step 6 - Test Data
 
 - Builders / factories (Instancio, `OrderTestData.builder()`) over JSON fixtures; records go through their canonical constructor, wrapped in a factory once the argument list is long
-- `@Sql("/fixtures/*.sql")` for shared repo setup; per-test data inline
+- `@Sql` with one path per script (it expands no wildcard) for shared repo setup; per-test data inline
 - `flush + clear` only for first-level-cache or query-count assertions (Step 5 `@DataJpaTest`)
 - `IntStream.range(0, 100)` setups belong in load tests, not the unit suite
 
@@ -107,7 +107,7 @@ P0 applies at any coverage; under ~50% line coverage, scaffold in this order - a
 
 | Priority | Target                                                                                  |
 | -------- | --------------------------------------------------------------------------------------- |
-| P0 Boots | Step 3 context-start blockers and unresolvable test deps - every context-loading test is red until they are fixed |
+| P0 Boots | Step 3 context-start blockers and unresolvable test deps - the tests they stop stay red until they are fixed |
 | P1 Auth  | `@WebMvcTest` unauthenticated + wrong-role per protected endpoint; non-owner where the owner check lives (Step 5); JWT authority mapping through the production converter (Step 5); JWT issuer/audience/signature/expiry as a `JwtDecoder`-bean unit test or full-context with a local issuer (`jwt()` never calls a decoder, and a slice test stubs `JwtDecoder`); method security per Step 5 |
 | P2 Data  | `@DataJpaTest` per repo with `@Query`/derived; write-path happy + rollback; outbox claim and replay              |
 | P3 Revenue | Money and notification paths: checkout, billing, subscription transitions, scheduled jobs that charge or notify |
@@ -157,7 +157,7 @@ Composed atomics' Output Formats are never emitted: `spring-test-integration`'s 
 
 **Coverage:** {<n>% line coverage (JaCoCo) | ~<n>% estimated from tested-class ratio <t>/<c>, a class ratio rather than line coverage | n/a - no production code yet}
 
-**Context start:** <one result per Step 3 check - scan roots, implementations, schema, Framework rejects, inert constructs: `ok` or what fails>
+**Context start:** <one result per Step 3 check - scan roots, implementations, JPA enablers, schema, Framework rejects, inert constructs: `ok` or what fails>
 
 **Gaps:**
 
@@ -284,12 +284,12 @@ Then the files themselves:
 
 - [ ] Step 1: behavioral-principles loaded
 - [ ] Step 2: stack confirmed as Spring Boot; Boot and Java versions read from the build; every emitted construct binds on them
-- [ ] Step 3: code, requirement, tests and test deps read; every context-start check reported
-- [ ] Step 4: percentages derived by the fill rule (N/A on a Suite Review alone)
+- [ ] Step 3: code, requirement, tests and test deps read; every context-start check reported (a Suite Review alone: one that stops a reviewed test starting is a `[Must]` finding)
+- [ ] Step 4: percentages derived by the fill rule (N/A on Test Scaffolds or a Suite Review alone)
 - [ ] Step 5: `spring-test-integration` and each present construct's atomic loaded; every layer row applied
 - [ ] Step 6: builders / factories over JSON fixtures; flush + clear only for cache or query-count assertions
 - [ ] Step 7: the priority ladder ordered the work, P0 first (N/A on a Suite Review alone)
-- [ ] Step 8: every row's state in `Suite hygiene`
+- [ ] Step 8: every row's state in `Suite hygiene` (a Suite Review: the rows the reviewed classes fail)
 - [ ] Deliverable routed on the request verb; a Suite Review scoped per Step 3, each finding labelled; every slot filled per its condition; composed atomics' outputs mapped, never emitted
 
 ## Avoid

@@ -21,12 +21,12 @@ user-invocable: false
 
 ## Rules
 
-- Kotlin DSL (`.gradle.kts`) for new projects and active modernizations; keep Groovy only in maintenance-only legacy builds
-- Dependency and plugin versions live in `gradle/libs.versions.toml`. Two places cannot use the type-safe `libs.*` accessors: the `settings.gradle.kts` `plugins {}` block (carries a literal) and precompiled convention plugins (read versions via `versionCatalogs.named("libs")`, `providers.gradleProperty(...)`, or a plugin extension). A version this skill does not state (a plugin, a CVE fix) is written `(version to confirm)`, never guessed
+- Kotlin DSL (`.gradle.kts`) for new projects and active modernizations; keep Groovy only in maintenance-only legacy builds. A review or fix of a Groovy build is written in Groovy; the flip is its own `dsl-migration` block, sequenced last
+- Dependency and plugin versions live in `gradle/libs.versions.toml`. Three places cannot use the type-safe `libs.*` accessors: the `settings.gradle.kts` `plugins {}` block (carries a literal), `build-logic/build.gradle.kts` (a separate build - the root catalog is not visible there) and precompiled convention plugins (read versions via `versionCatalogs.named("libs")`, `providers.gradleProperty(...)`, or a plugin extension). A version this skill does not state (a plugin, a CVE fix) is written `(version to confirm)` in the version's place, never guessed, and each one is listed on the closing `To confirm:` line
 - Build cache + configuration cache on by default; `org.gradle.parallel` from the second module on (a no-op on a single-module build)
 - Shared logic via convention plugins in `build-logic/`, never `allprojects {}` / `subprojects {}`; single-module builds apply plugins directly and introduce `build-logic/` with the second module
 - Spring Boot plugin only on application modules: it adds `bootJar` (which fails on a module with no main class) and reclassifies `jar` as `-plain`
-- One BOM mechanism per build, used in every module: `platform(libs.spring.boot.bom)` (default; pins with `strictly`) or the `io.spring.dependency-management` plugin (property overrides like `extra["jackson-bom.version"]`). `platform()` covers only the configuration it is declared on - add it to every configuration carrying version-less deps, `annotationProcessor` included; the plugin covers all configurations. The plugin imports Boot's BOM by itself only alongside `org.springframework.boot`; in a library module it imports nothing until `dependencyManagement { imports { mavenBom(SpringBootPlugin.BOM_COORDINATES) } }` (with `alias(libs.plugins.spring.boot) apply false` on the classpath and `import org.springframework.boot.gradle.plugin.SpringBootPlugin`)
+- One BOM mechanism per build, used in every module: `platform(libs.spring.boot.bom)` (default; pins with `strictly`) or the `io.spring.dependency-management` plugin (property overrides like `extra["jackson-bom.version"]`). A build that mixes them converges on the one most modules use; the two resolve differently - the plugin holds a transitive dependency at the BOM's version, `platform()` lets a higher transitive version win. `platform()` covers only the configuration it is declared on - add it to every configuration carrying version-less deps, `annotationProcessor` included; the plugin covers all configurations. The plugin imports Boot's BOM by itself only alongside `org.springframework.boot`; in a library module it imports nothing until `dependencyManagement { imports { mavenBom(SpringBootPlugin.BOM_COORDINATES) } }` (with `alias(libs.plugins.spring.boot) apply false` on the classpath and `import org.springframework.boot.gradle.plugin.SpringBootPlugin`)
 - Scopes: `implementation` by default; `api` only when a type appears in the module's public API (and only with the `java-library` plugin applied - without it `api(...)` fails evaluation); `runtimeOnly` for deps never referenced at compile time (JDBC drivers, Flyway DB modules); `annotationProcessor` for processors (MapStruct, `spring-boot-configuration-processor`); Lombok on both `compileOnly` and `annotationProcessor`
 - Toolchain declared with the foojay resolver so CI auto-provisions the JDK
 - Commit `gradlew` / `gradle-wrapper.jar`; CI invokes only `./gradlew`
@@ -45,8 +45,10 @@ When `test` dominates and the log shows many Spring contexts started, the lever 
 | --- | --- |
 | `<parent>spring-boot-starter-parent` / `<dependencyManagement>` BOM | `platform(libs.spring.boot.bom)` |
 | `<properties><x.version>` override of one Boot-managed artifact | `strictly` pin (see Dependency management) |
-| `<properties><x-bom.version>` override of a whole family (`jackson-bom.version`: Jackson 3 on Boot 4; Jackson 2 there is `jackson-2-bom.version`) | a second platform: `implementation(platform("tools.jackson:jackson-bom:<version>"))` (Jackson 2: `com.fasterxml.jackson:jackson-bom`) - the higher version wins across the family |
+| `<properties><x-bom.version>` override of a whole family (`jackson-bom.version`: Jackson 3 on Boot 4; Jackson 2 there is `jackson-2-bom.version`) | a second platform: `implementation(platform(libs.jackson.bom))`, catalog entry `jackson-bom = { module = "tools.jackson:jackson-bom", version.ref = "jackson-bom" }` (Jackson 2: `com.fasterxml.jackson:jackson-bom`) - the higher version wins across the family |
 | `<optional>true</optional>` (Lombok, `spring-boot-configuration-processor`) | Lombok: `compileOnly` + `annotationProcessor`; `spring-boot-configuration-processor`: `annotationProcessor` only |
+| `-DskipTests` | `assemble` (compiles no tests; add `testClasses` to keep compiling them) |
+| `<annotationProcessorPaths>` (MapStruct, `lombok-mapstruct-binding`) | one `annotationProcessor(...)` per path entry |
 | `<modules>` | `include()` in `settings.gradle.kts` |
 | Profile activated on demand (`-Pit`) | Separate task invoked explicitly in CI, not wired into `check` |
 | Profile active by default | Task wired into `check` |
@@ -63,7 +65,7 @@ ivy { name = "Node.js"; setUrl("https://nodejs.org/dist/"); patternLayout { arti
       metadataSources { artifact() }; content { includeModule("org.nodejs", "node") } }
 // app module
 node { download.set(true); version.set("22.11.0"); nodeProjectDir.set(file("web")); npmInstallCommand.set("ci"); distBaseUrl.set(null as String?) }
-val buildFrontend by tasks.registering(com.github.gradle.node.npm.task.NpmTask::class) {
+val buildFrontend = tasks.register<com.github.gradle.node.npm.task.NpmTask>("buildFrontend") {
     dependsOn(tasks.npmInstall); args.set(listOf("run", "build")); inputs.dir("web/src"); outputs.dir("web/dist")
 }
 tasks.processResources { from(buildFrontend) { into("static") } }
@@ -127,7 +129,7 @@ dependencyResolutionManagement {
 }
 ```
 
-`build-logic` is a standalone build: its own `settings.gradle.kts` (`rootProject.name = "build-logic"`), its own repositories, and `kotlin-dsl`:
+`build-logic` is a standalone build: its own `settings.gradle.kts` (`rootProject.name = "build-logic"`), its own repositories, and `kotlin-dsl` (a Groovy build: the `groovy-gradle-plugin` plugin, with `.gradle` scripts under `src/main/groovy`):
 
 ```kotlin
 // build-logic/build.gradle.kts
@@ -135,7 +137,7 @@ plugins { `kotlin-dsl` }
 repositories { gradlePluginPortal(); mavenCentral() }
 ```
 
-`Plugin [id: '...'] was not found` for a convention plugin: the file is not under `build-logic/src/main/kotlin/`, `kotlin-dsl` is missing, `build-logic` has no `settings.gradle.kts`, or the id differs - the id is the file name minus `.gradle.kts` (`acme.java-conventions.gradle.kts` -> `acme.java-conventions`), prefixed by its `package` when the script declares one. A top-level `includeBuild` also contributes project plugins, so moving it into `pluginManagement` alone rarely fixes this error.
+`Plugin [id: '...'] was not found` for a convention plugin: the file is not under `build-logic/src/main/kotlin/`, `kotlin-dsl` is missing, or the id differs - the id is the file name minus `.gradle.kts` (`acme.java-conventions.gradle.kts` -> `acme.java-conventions`), prefixed by its `package` when the script declares one. A top-level `includeBuild` also contributes project plugins, so moving it into `pluginManagement` alone rarely fixes this error.
 
 `build-logic/src/main/kotlin/java-conventions.gradle.kts` - `group`/`version` land here (replacing `allprojects`); `toolchain` replaces `sourceCompatibility`/`targetCompatibility` (delete those):
 
@@ -154,6 +156,11 @@ dependencies {
 tasks.withType<Test>().configureEach {
     useJUnitPlatform()
     maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceAtLeast(1)
+}
+
+tasks.withType<JavaCompile>().configureEach {   // the Boot plugin sets both, but only on modules that apply it
+    options.compilerArgs.add("-parameters")
+    options.encoding = "UTF-8"
 }
 ```
 
@@ -223,7 +230,7 @@ dependencies {
 // the usual reason a scanner still reports the old version in one module.
 ```
 
-The pin value is the first fixed version from the advisory, and it must be at or above the version the BOM already manages - a pin below it downgrades. Confirm with `dependencyInsight`; when the fixed version is unknown, write the block with `(version to confirm)` rather than a guess. Multi-module: put the pin where every module sees it (the convention plugin, with the version from `gradle.properties`). On every Boot upgrade, delete pins the new BOM already clears. Jackson 2 artifacts next to Jackson 3 on Boot 4 are justified only by a named dependency that still needs them; otherwise they are removed, not pinned (drop the declaration, or `exclude(group = "com.fasterxml.jackson.core", module = "jackson-databind")` on the dependency that brings it) - except `com.fasterxml.jackson.core:jackson-annotations`, which Jackson 3 itself still depends on.
+The pin value is the first fixed version from the advisory, and it must be at or above the version the BOM already manages - a pin below it downgrades. Confirm with `dependencyInsight`; when the fixed version is unknown, write the block with `(version to confirm)` rather than a guess. Multi-module: put the pin where every module sees it (the convention plugin, with the version from `gradle.properties`; a build that still shares configuration through `subprojects {}` takes the pin there, and the move to a convention plugin is a separate block). No fixed version published: record the exposure under `To confirm:`. On every Boot upgrade, delete pins the new BOM already clears. Jackson 2 artifacts next to Jackson 3 on Boot 4 are justified only by a named dependency that still needs them; otherwise they are removed, not pinned (drop the declaration, or `exclude(group = "com.fasterxml.jackson.core", module = "jackson-databind")` on the dependency that brings it) - except `com.fasterxml.jackson.core:jackson-annotations`, which Jackson 3 itself still depends on.
 
 ```kotlin
 dependencyLocking { lockAllConfigurations() }
@@ -236,7 +243,7 @@ dependencyLocking { lockAllConfigurations() }
 ```kotlin
 // settings.gradle.kts plugins {} - the settings plugin applies the analysis to every project (applied at the root
 // only, buildHealth reports "No project health reports found"); literal version, no catalog here
-plugins { id("com.autonomousapps.build-health") version "2.19.0" }
+plugins { id("com.autonomousapps.build-health") version "3.1.0" }   // 3.1+ reads Java 25 bytecode; older fails with "Unsupported class file major version 69"
 // ./gradlew buildHealth
 ```
 
@@ -244,7 +251,7 @@ Surfaces unused deps and `api`/`implementation` misdeclarations the `api()` rule
 
 ### Spring Boot bootJar (application module only)
 
-Layering is on by default - never present `layered {}` as an optimization. The Docker-rebuild benefit needs a Dockerfile that extracts layers: `java -Djarmode=tools -jar app.jar extract --layers --launcher` (Boot 3.3+; older 3.x uses `-Djarmode=layertools`, which Boot 4.1 removed). `processAot` exists only when `org.springframework.boot.aot` is applied (the Boot plugin applies it when `org.graalvm.buildtools.native` is present); `nativeCompile` exists only when `org.graalvm.buildtools.native` is applied.
+Layering is on by default - never present `layered {}` as an optimization. The Docker-rebuild benefit needs a Dockerfile that extracts layers: `java -Djarmode=tools -jar app.jar extract --layers --launcher` (Boot 3.3+; older 3.x uses `-Djarmode=layertools`, which Boot 4.1 removed). `processAot` exists only when `org.springframework.boot.aot` is applied (the Boot plugin applies it when `org.graalvm.buildtools.native` is present in the same classloader - with Boot declared `apply false` at the root, declare the native plugin there the same way, or `processAot` is silently missing); `nativeCompile` exists only when `org.graalvm.buildtools.native` is applied.
 
 ### Integration tests (JVM Test Suite)
 
@@ -252,7 +259,7 @@ Layering is on by default - never present `layered {}` as an optimization. The D
 // build-logic/.../java-conventions.gradle.kts
 testing {
     suites {
-        val test by getting(JvmTestSuite::class)
+        val test = getByName<JvmTestSuite>("test")
         register<JvmTestSuite>("integrationTest") {
             dependencies { implementation(project()) }
             targets.all { testTask.configure { shouldRunAfter(test) } }
@@ -289,7 +296,7 @@ Fallback without the action - key on every build-defining file, and expect stale
     path: |
       ~/.gradle/caches
       ~/.gradle/wrapper
-    key: gradle-${{ hashFiles('**/*.gradle*', 'gradle/libs.versions.toml', '**/gradle-wrapper.properties') }}
+    key: gradle-${{ hashFiles('**/*.gradle*', '**/gradle.properties', '**/gradle.lockfile', 'gradle/libs.versions.toml', '**/gradle-wrapper.properties') }}
     restore-keys: gradle-
 ```
 
@@ -324,6 +331,8 @@ Risk: {None | Plugin-incompat | Behavior-change}
 One block per optimization; a file may appear in several blocks. `other:<label>` when no enum value fits; `wrapper` covers a missing or uncommitted `gradlew` / `gradle-wrapper.jar` and a wrapper bump. Priority: High = direct build-time win on its own, or a build-breaking / security fix; Medium = enabler or hygiene with indirect effect; Low = maintainability only. Expected Impact numbers come from `--scan`/`--profile` data; without it, append `(unmeasured estimate)`.
 
 Close with `Aggregate: estimated clean-build reduction ~X%; incremental/no-op reduction ~Y%; CI reduction ~Z%` when at least one block's Expected Impact is a build-time delta, measured or not; otherwise `Aggregate: no build-time change - correctness/maintainability only`. Each term combines its blocks' deltas as successive reductions (two 20% cuts are ~36%); a block with no number is left out and marks the term `+ unquantified`, a term whose blocks all lack a number reads `not estimated` in place of `~X%`, and a term no block contributes to is omitted.
+
+Then one line per placeholder written and per exposure recorded, when there is one: `To confirm: {what} in {file}`.
 
 ## Avoid
 

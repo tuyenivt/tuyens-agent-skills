@@ -21,15 +21,15 @@ user-invocable: false
 ## Rules
 
 - `@Async` needs `@EnableAsync` and `@Scheduled` needs `@EnableScheduling` on a configuration class; absent from the application (not only from the reviewed files - an enabler that may live in an unseen class is `unknown - enabler not reviewed`), the annotation is inert - a `[Must]` finding, carried as `Executor: none - @EnableAsync absent` or `Overlap Policy: N/A - @EnableScheduling absent, never runs`
-- While Boot's `applicationTaskExecutor` is active, an auto-configured `AsyncConfigurer` routes unnamed `@Async` to it (an application `AsyncConfigurer` whose `getAsyncExecutor()` returns `null` falls back to it too). It is VT-per-task when `spring.threads.virtual.enabled=true`, otherwise a `ThreadPoolTaskExecutor` with 8 core threads and an unbounded queue - no back-pressure. Once it backs off, Framework resolution applies: the single `TaskExecutor` bean if exactly one exists, else a bean named `taskExecutor`, else a `SimpleAsyncTaskExecutor` (one new platform thread per task, unbounded). Boot 4 registers no `taskExecutor` alias
-- Declaring any `Executor` bean - a `ThreadPoolTaskScheduler` or a plain `ExecutorService` included - backs off `applicationTaskExecutor`. One added `ThreadPoolTaskExecutor` then silently becomes the target of every unnamed `@Async` (unless `@EnableScheduling`'s auto-configured `taskScheduler`, also a `TaskExecutor`, makes two); two drop unnamed `@Async` to the unbounded `SimpleAsyncTaskExecutor`, and so does a plain `Executor`/`ExecutorService` unless that `taskScheduler` exists - as the only `TaskExecutor` it then takes every unnamed `@Async`. Keep the global default by declaring extra executors `@Bean(defaultCandidate = false)` (pattern below), or set `spring.task.execution.mode=force`; an application `AsyncConfigurer` whose `getAsyncExecutor()` returns an executor overrides both. (Boot 3.x: re-declare the default under the names `applicationTaskExecutor` and `taskExecutor`, or use `mode=force` on 3.5.) Symptom split: platform-thread counts in the thousands mean unnamed `@Async` fell to the thread-per-task `SimpleAsyncTaskExecutor`; slow delivery at a stable thread count means it was retargeted into another pool's queue
-- Name an executor (`@Async("name")`) whenever the workload differs from the global default. Pick by workload: bounded `ThreadPoolTaskExecutor` (queue + back-pressure) for CPU-bound or rate-limited work; virtual threads for IO-bound fan-out
+- While Boot's `applicationTaskExecutor` is active, an auto-configured `AsyncConfigurer` routes unnamed `@Async` to it (an application `AsyncConfigurer` whose `getAsyncExecutor()` returns `null` falls back to it too). It is VT-per-task when `spring.threads.virtual.enabled=true`, otherwise a `ThreadPoolTaskExecutor` with 8 core threads and an unbounded queue - no back-pressure. Once it backs off, Framework resolution applies: the single `TaskExecutor` bean if exactly one exists (or the `@Primary` one of several), else a bean named `taskExecutor`, else a `SimpleAsyncTaskExecutor` (one new platform thread per task, unbounded). Boot 4 registers no `taskExecutor` alias
+- Declaring any `Executor` bean - a `ThreadPoolTaskScheduler` or a plain `ExecutorService` included - backs off `applicationTaskExecutor`. One added `ThreadPoolTaskExecutor` then silently becomes the target of every unnamed `@Async` (unless `@EnableScheduling`'s auto-configured `taskScheduler`, also a `TaskExecutor`, makes two); two drop unnamed `@Async` to the unbounded `SimpleAsyncTaskExecutor`, and so does a plain `Executor`/`ExecutorService` unless that `taskScheduler` exists - as the only `TaskExecutor` it then takes every unnamed `@Async`. Keep the global default by declaring extra executors `@Bean(defaultCandidate = false)` (pattern below), or set `spring.task.execution.mode=force`; an application `AsyncConfigurer` whose `getAsyncExecutor()` returns an executor overrides both. (Boot 3.x: `defaultCandidate = false` from 3.4, `mode=force` from 3.5, or re-declare the default under the names `applicationTaskExecutor` and `taskExecutor`.) Symptom split: platform-thread counts in the thousands mean unnamed `@Async` fell to the thread-per-task `SimpleAsyncTaskExecutor`; slow delivery at a stable thread count means it was retargeted into another pool's queue
+- Name an executor (`@Async("name")`) whenever the workload differs from the global default. Pick by workload: bounded `ThreadPoolTaskExecutor` (queue + back-pressure) for CPU-bound or rate-limited work (a per-second limit also needs a limiter - Patterns); virtual threads for IO-bound fan-out
 - Idempotency for redeliverable work is a stored claim, not an in-memory flag: transition the row (`UPDATE ... WHERE status = 'PENDING'`, or claim with `FOR UPDATE SKIP LOCKED`) or dedup on a persisted event ID before the side effect runs
-- In-process `@TransactionalEventListener(AFTER_COMMIT)` events are not redelivered - a crash after commit, or an exception in the listener, loses them. A side effect that must happen goes through a durable record (outbox or job row, see `spring-messaging-patterns`); the listener is for best-effort work
+- In-process `@TransactionalEventListener(phase = AFTER_COMMIT)` events are not redelivered - a crash after commit, or an exception in the listener, loses them. A side effect that must happen goes through a durable record (outbox or job row, see `spring-messaging-patterns`); the listener is for best-effort work
 - `@Async` self-invocation (`this.method()`) is silently ignored (proxy bypass) - see `spring-transaction`
 - Configure `AsyncUncaughtExceptionHandler` - unchecked exceptions from `void` async methods are otherwise only logged by the default handler; `CompletableFuture` returns surface failures to the caller (`.exceptionally(...)`)
-- `@TransactionalEventListener(AFTER_COMMIT)` over `@EventListener` when the handler must not run on rollback
-- On JDK < 24, `synchronized` around blocking IO inside code that may run on a virtual thread pins the carrier (JEP 491 removes this in JDK 24+). On Java 21-23 use `ReentrantLock`, `StampedLock`, or concurrent collections
+- `@TransactionalEventListener(phase = AFTER_COMMIT)` over `@EventListener` when the handler must not run on rollback. Published with no transaction active, a `@TransactionalEventListener` is silently skipped unless it sets `fallbackExecution = true`
+- On JDK < 24, `synchronized` around blocking IO inside code that may run on a virtual thread pins the carrier (JEP 491 removes this in JDK 24+). On Java 21-23 use `ReentrantLock` or `StampedLock` around the IO; a concurrent collection is a fix only when no blocking call runs inside it - `ConcurrentHashMap.computeIfAbsent` holds a monitor while its mapping function runs and pins the same way, and the `synchronized` may sit in a library (Jakarta Mail's `SMTPTransport.sendMessage`) - the JFR event below finds it
 - `@Scheduled(fixedRate)` and `cron` on the VT scheduler (`SimpleAsyncTaskScheduler`) run each tick on a new thread and overlap themselves when a run exceeds the period. `fixedDelay` never self-overlaps, but on that scheduler all fixed-delay tasks share one thread, so a long one delays every other `fixedDelay` task (`cron` and `fixedRate` ticks keep firing). ShedLock prevents overlap on the same node and across replicas while the run stays under `lockAtMostFor`. A platform `ThreadPoolTaskScheduler` (VT off) never runs the same task concurrently, and at Boot's default `spring.task.scheduling.pool.size=1` any long task delays every other scheduled task
 
 ## Patterns
@@ -45,13 +45,21 @@ The default `applicationTaskExecutor` becomes a VT-per-task `SimpleAsyncTaskExec
 ### Explicit executors when you need control
 
 ```java
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.aop.interceptor.AsyncUncaughtExceptionHandler;
+import org.springframework.context.annotation.*;
+import org.springframework.core.task.*;
+import org.springframework.core.task.support.ContextPropagatingTaskDecorator;
+import org.springframework.scheduling.annotation.*;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
+
 @Configuration @EnableAsync
 class AsyncConfig {
 
     // defaultCandidate = false keeps these beans from backing off Boot's applicationTaskExecutor,
     // so unnamed @Async keeps the global default; @Async("name") still resolves them.
 
-    // CPU-bound or external-API rate-limited: bounded pool with back-pressure
+    // CPU-bound or external-API rate-limited: bounded pool with back-pressure (a per-second limit adds a limiter)
     @Bean(name = "cpuExecutor", defaultCandidate = false)
     ThreadPoolTaskExecutor cpuExecutor(TaskDecorator contextDecorator) {
         var ex = new ThreadPoolTaskExecutor();
@@ -76,6 +84,8 @@ class AsyncConfig {
         return ex;
     }
 
+    // Needs io.micrometer:context-propagation on the classpath (version managed by Boot; micrometer-tracing
+    // brings it) - without it startup fails with NoClassDefFoundError.
     // Boot also applies this bean to applicationTaskExecutor. Boot 4.1: spring.task.execution.propagate-context=true
     // registers the same decorator - declare one or the other
     @Bean TaskDecorator contextDecorator() { return new ContextPropagatingTaskDecorator(); }
@@ -95,7 +105,7 @@ class AsyncErrorConfig implements AsyncConfigurer {
 
 At its concurrency limit a `SimpleAsyncTaskExecutor` blocks the submitting thread (here the request thread behind an `AFTER_COMMIT` listener); `setRejectTasksWhenLimitReached(true)` (Framework 6.2.6+) rejects instead - pair it with a drop-and-count path.
 
-Virtual threads do not help CPU-bound work. Size a CPU-bound pool from the rate it must sustain: threads ~ arrival rate x service time (30/s x 0.4 s = 12), capped at the pod's cores - excess queues. A bounded pool caps concurrency per pod only: an account-wide external limit across N replicas needs a shared limiter (Redis-backed token bucket) or a per-pod share of limit/N, stated as such.
+Virtual threads do not help CPU-bound work. Size a CPU-bound pool from the rate it must sustain: threads ~ arrival rate x service time (30/s x 0.4 s = 12), capped at the pod's cores - excess queues. A bounded pool caps concurrency, not rate, and per pod only: a per-second or account-wide external limit needs a rate limiter - a shared one across N replicas (Redis-backed token bucket) or a per-pod share of limit/N, N counting the surge pods of a rollout, stated as such.
 
 `CallerRunsPolicy` runs the rejected task on the submitting thread. Behind an `AFTER_COMMIT` listener that is the request thread, putting the work back on the response path - use a drop-and-count handler there so the loss is at least measured.
 
@@ -121,6 +131,10 @@ Surface pinning with the JFR event `jdk.VirtualThreadPinned` (JDK 21-23 also acc
 ### `@TransactionalEventListener` for post-commit side effects
 
 ```java
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.event.TransactionalEventListener;
+import static org.springframework.transaction.event.TransactionPhase.AFTER_COMMIT;
+
 @Transactional
 public Order create(OrderRequest req) {
     Order order = orderRepository.save(new Order(req));
@@ -139,17 +153,21 @@ AFTER_COMMIT listeners run in the transaction's `afterCompletion` callback. Thre
 
 - An exception thrown by a synchronous listener is caught and logged by Spring - it never reaches the caller, and the side effect is silently lost.
 - A synchronous listener still holds the request's JDBC connection (released after the callbacks), so slow work belongs on `@Async`.
-- A synchronous listener that writes needs `@Transactional(propagation = REQUIRES_NEW)`: a `REQUIRED` write in a callee joins the completed transaction and never commits. Spring 6.1+ fails startup when a `@TransactionalEventListener` carries `@Transactional` (on the method; 6.2+ also its class) with any propagation other than `REQUIRES_NEW` / `NOT_SUPPORTED` (6.1.3+); 6.2.10+ exempts the `BEFORE_COMMIT` phase - an invalid combination is a finding, carried as `Event Phase: <phase> - invalid @Transactional(<propagation>)`. An `@Async` listener already runs outside the committed transaction; its callee's plain `@Transactional` starts a new one.
+- A synchronous listener that writes needs `@Transactional(propagation = REQUIRES_NEW)`: a `REQUIRED` write in a callee joins the completed transaction, which will not commit again - a JPA `save` or dirty change is silently lost, a `@Modifying` or native update throws ("No active transaction"), and a `JdbcTemplate` write follows the pool's auto-commit (kept under Hikari's default `true`, with no rollback if the listener then fails). Spring 6.1+ fails startup when a `@TransactionalEventListener` carries `@Transactional` (on the method; 6.2+ also its class) with any propagation other than `REQUIRES_NEW` / `NOT_SUPPORTED` (6.1.3+); 6.2.10+ exempts the `BEFORE_COMMIT` phase - an invalid combination is a finding, carried as `Event Phase: <phase> - invalid @Transactional(<propagation>)`. An `@Async` listener already runs outside the committed transaction; its callee's plain `@Transactional` starts a new one.
 
 ### Durable async work (must survive a pod dying)
 
-Write a job row in the business transaction (`status = PENDING`); workers claim with `SELECT ... FOR UPDATE SKIP LOCKED` and stamp `claimed_at`; a row whose claim is older than the lease (set above the worst-case run time) is reclaimable, which recovers work a dead pod left mid-flight. The listener or scheduler only wakes the worker; a claim-based sweep needs no ShedLock - SKIP LOCKED is the mutual exclusion. The claim stops a re-drive from repeating the whole job, not a crash between the external call and the completion write - pass the job ID to the provider as an idempotency key, or record `Idempotent: No - at-least-once send`. Emit the job table's DDL directly before the blocks. Outbox mechanics: `spring-messaging-patterns`.
+Write a job row in the business transaction (`status = PENDING`); workers claim with `SELECT ... FOR UPDATE SKIP LOCKED` and stamp `claimed_at`; a row whose claim is older than the lease (set above the worst-case run time, which exists only when the handler's remote clients (HTTP, SMTP) set connect and read timeouts) is reclaimable, which recovers work a dead pod left mid-flight. The listener or scheduler only wakes the worker; a claim-based sweep needs no ShedLock - SKIP LOCKED is the mutual exclusion. The claim stops a re-drive from repeating the whole job, not a crash between the external call and the completion write - pass the job ID to the provider as an idempotency key, or record `Idempotent: No - at-least-once send`. Emit the job table's DDL between the `**Stack:**` line and the first block. Outbox mechanics, the claim / work / complete transaction shape and trace context on the row: `spring-messaging-patterns`.
 
 ### Retry transient failures
 
-Framework 7's `@Retryable` (`org.springframework.resilience.annotation`, switched on by `@EnableResilientMethods`) replaces Spring Retry, which is archived and gone from Boot 4's BOM. It has no `@Recover`: after the last retry the exception reaches the caller. Split retry and async across two beans - the async bean dispatches and handles exhaustion, the retry bean holds `@Retryable`. On one method the proxies order async outermost, then retry, then `@Transactional` (each attempt runs in its own transaction on the async thread), but the Framework does not document that order - the split makes it explicit.
+Framework 7's `@Retryable` (`org.springframework.resilience.annotation`, switched on by `@EnableResilientMethods`) replaces Spring Retry, which is archived and gone from Boot 4's BOM. It has no `@Recover`: after the last retry the exception reaches the caller. Split retry and async across two beans - the async bean dispatches and handles exhaustion, the retry bean holds `@Retryable`. On one method the proxies' default orders put async outermost, then retry, then `@Transactional` (each attempt runs in its own transaction on the async thread) - the split makes it explicit.
 
 ```java
+import org.springframework.mail.MailSendException;   // spring-boot-starter-mail
+import org.springframework.resilience.annotation.Retryable;
+import org.springframework.stereotype.Component;
+
 @Async("ioExecutor")                                    // bean A - dispatch + exhaustion handling
 public void sendConfirmationEmail(Long orderId) {
     try { mailer.send(orderId); }
@@ -163,7 +181,7 @@ class Mailer {                                          // bean B - retry advice
 }
 ```
 
-"`@Retryable` never retries" - check, in order: `@EnableResilientMethods` on a configuration class (a project still on Spring Retry: `@EnableRetry`, an explicit `spring-retry` version, and AspectJ via `spring-boot-starter-aspectj` - on Boot 3.x the BOM manages `spring-retry`, AspectJ comes from `spring-boot-starter-aop`, and the form is `@Retryable(retryFor, maxAttempts, backoff = @Backoff(...))` + `@Recover`); `includes` matches the exception actually thrown (a `RestClient` throws `RestClientException` subtypes, not your domain type - translate at the client or list the client's types); the call goes through the proxy (no self-invocation). An exhausted retry behind a `void` `@Async` method with no catch reaches only the `AsyncUncaughtExceptionHandler`.
+"`@Retryable` never retries" - check, in order: `@EnableResilientMethods` on a configuration class (a project still on Spring Retry: `@EnableRetry`, an explicit `spring-retry` version, and AspectJ via `spring-boot-starter-aspectj` - on Boot 3.x the BOM manages `spring-retry`, AspectJ comes from `spring-boot-starter-aop`, and the form is `@Retryable(retryFor, maxAttempts, backoff = @Backoff(...))` + `@Recover`); `includes` matches the thrown exception or one of its nested causes (a `RestClient` throws `RestClientException` subtypes, not your domain type - translate at the client or list the client's types); the call goes through the proxy (no self-invocation). An exhausted retry behind a `void` `@Async` method with no catch reaches only the `AsyncUncaughtExceptionHandler`.
 
 ### `@Scheduled`: overlap, time zone, errors
 
@@ -196,7 +214,7 @@ public void nightlySettlement() { ... }
 
 ## Output Format
 
-In every mode, emit the `**Stack:**` line once, before the first block, then one block per async or scheduled operation (configuration beans are not operations - their effect lands in each operation's `Executor` slot; a synchronous callee such as a `@Retryable` bean has no block - its retry lands in its caller's `Error Handling`). When reviewing or diagnosing, the consuming workflow owns the finding envelope; invoked standalone, emit one finding per deviation - `### [Must|Recommend] file:line` (pasted input: `Class.method`), then `Issue:` and `Fix:` as separate paragraphs, `[Must]` first, `[Must]` when it loses work, duplicates a side effect, exhausts threads, carriers or the pool, fails startup, or runs a job on the wrong schedule, `[Recommend]` otherwise - then the blocks as the target state, carrying the current value as `was: ...` in each slot that changes. A design or authoring request against existing code reviews that code first: findings, then the blocks as the target state; a greenfield request has no findings. A cross-cutting gap (context propagation, a missing enabler) is one finding plus the affected slot in each block. A callee outside the reviewed files is `unknown - <callee> not reviewed` in the slot it affects. Request-path code that is neither async nor scheduled (an HTTP client) gets no block; its pinning or blocking is a finding only. `Overlap Policy` and `Context` take several values joined with ` + ` when several apply.
+In every mode, emit the `**Stack:**` line once, before the first block, then one block per async or scheduled operation (configuration beans are not operations - their effect lands in each operation's `Executor` slot; a synchronous callee such as a `@Retryable` bean has no block - its retry lands in its caller's `Error Handling`). When reviewing or diagnosing, the consuming workflow owns the finding envelope; invoked standalone, emit one finding per deviation - `### [Must|Recommend] file:line` (pasted input: `Class.method`), then `Issue:` and `Fix:` as separate paragraphs, `[Must]` first, `[Must]` when it loses work, duplicates a side effect, exhausts threads, carriers or the pool, fails startup, or runs a job on the wrong schedule, `[Recommend]` otherwise - then the blocks as the target state, carrying the current value as `was: ...` in each slot that changes (an operation the target state introduces has none). A design or authoring request against existing code reviews the code it changes first: findings, then the blocks as the target state; a greenfield request has no findings. A cross-cutting gap (context propagation, a missing enabler) is one finding plus the affected slot in each block. A callee outside the reviewed files is `unknown - <callee> not reviewed` in the slot it affects. Request-path code that is neither async nor scheduled (an HTTP client) gets no block; its pinning or blocking is a finding only. `Overlap Policy` and `Context` take several values joined with ` + ` when several apply.
 
 ```
 **Stack:** Java {n | unknown}, Spring Boot {x.y | unknown}, virtual threads {on | off}
@@ -209,11 +227,11 @@ Executor: {bean name | global VT | applicationTaskExecutor - 8 threads, unbounde
 
 Workload: {IO-bound | CPU-bound | rate-limited}
 
-Event Phase: {AFTER_COMMIT | AFTER_ROLLBACK | AFTER_COMPLETION | BEFORE_COMMIT | <phase> - invalid @Transactional(<propagation>) | @EventListener - runs on rollback | none - direct call inside the transaction | N/A}
+Event Phase: {AFTER_COMMIT | AFTER_ROLLBACK | AFTER_COMPLETION | BEFORE_COMMIT | <phase> - invalid @Transactional(<propagation>) | <phase> - never fires, publisher has no transaction | @EventListener - runs whether or not the publisher commits | none - direct call inside the transaction | N/A}
 
 Overlap Policy: {fixedDelay | ShedLock | fixedDelay + ShedLock | scheduler-serialised - ThreadPoolTaskScheduler, single replica | claim-based - SKIP LOCKED | none - overlaps itself | none - overlaps across replicas | none - overlaps itself and across replicas | N/A - @EnableScheduling absent, never runs | unknown - enabler not reviewed | N/A - not scheduled}
 
-Error Handling: {AsyncUncaughtExceptionHandler | exceptionally | caller catch after @Retryable | @Recover - Spring Retry | scheduler ErrorHandler | none}
+Error Handling: {AsyncUncaughtExceptionHandler | exceptionally | caller catch after @Retryable | @Recover - Spring Retry | scheduler ErrorHandler | retry state on the job row - attempts, then DEAD | none}
 
 Idempotent: {Yes - mechanism | No - rationale | N/A - no redelivery path exists or is being added}
 
@@ -224,7 +242,4 @@ Pinning Risk: {None | None - JDK 24+ | Unknown - JDK not determined, treated as 
 
 ## Avoid
 
-- CPU-bound work on Virtual Threads
-- `cron` without `zone`
-- `CallerRunsPolicy` behind an `AFTER_COMMIT` listener (the rejected task lands on the response path)
 - Relying on `InheritableThreadLocal` or `MODE_INHERITABLETHREADLOCAL` to carry context
