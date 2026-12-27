@@ -21,7 +21,7 @@ user-invocable: false
 ## Rules
 
 - Every pattern and every finding declares its tiers. Mobile is assumed unless the project says otherwise; desktop and web are addressed only when the project targets them (a target directory, or the project CLAUDE.md when no platform directory is visible)
-- Layout switches on the constraints the parent granted (`LayoutBuilder`), not on the physical screen (`MediaQuery.sizeOf`). Screen size is correct only for decisions that are genuinely about the window: system chrome, insets, orientation
+- Layout switches on the constraints the parent granted (`LayoutBuilder`), not on the whole app window (`MediaQuery.sizeOf`). Window size is correct only for decisions that are genuinely about the window: system chrome, insets, orientation, and which full-window route to open (bottom sheet or dialog)
 - Breakpoints live in one named place and are referenced by name. A magic `600` inline in a widget is a defect
 - Platform branching reads `Theme.of(context).platform`, never `Platform.isX` from `dart:io`. `dart:io` throws on web and ignores the theme override that tests and previews rely on
 - Prefer an `.adaptive` constructor over a hand-rolled `if (isIOS)` branch. Branch by hand only when the two platforms need genuinely different interaction, not different paint
@@ -62,7 +62,7 @@ return Switch(value: v, onChanged: onChanged);
 Switch.adaptive(value: v, onChanged: onChanged);
 ```
 
-The `.adaptive` family (`Switch.adaptive`, `Slider.adaptive`, `CircularProgressIndicator.adaptive`, `AlertDialog.adaptive`, `showAdaptiveDialog`) renders Cupertino on iOS and macOS and Material elsewhere, with no branch to maintain.
+The `.adaptive` family (`Switch.adaptive`, `Slider.adaptive`, `CircularProgressIndicator.adaptive`, `AlertDialog.adaptive`, `showAdaptiveDialog`) renders Cupertino on iOS and macOS and Material elsewhere, with no branch to maintain for the controls. `AlertDialog.adaptive` adapts only the shell: its actions stay Material unless picked by `Theme.of(context).platform`, and content that needs a Material ancestor (a `TextField`) throws on iOS and macOS.
 
 When you must branch, read the theme:
 
@@ -90,19 +90,21 @@ Material 3 window size classes give a default set. Name them once, in the app's 
 | Large / Extra-large | >= 1200 | two or three panes, expanded `NavigationRail` (or `NavigationDrawer`) |
 
 ```dart
-// Bad - reads the whole screen; wrong in split-screen, in a dialog, in a resized desktop window
+// Bad - reads the whole app window; wrong in a dialog, a side sheet, one pane of two, or beside a NavigationRail
 if (MediaQuery.sizeOf(context).width > 840) return TwoPane();
 
 // Good - the Expanded class boundary (inclusive, per Material 3), named, read from what this widget was actually granted
 abstract final class WindowSize { static const medium = 600.0; static const expanded = 840.0; }
 
 LayoutBuilder(
-  builder: (context, c) =>
-      c.maxWidth >= WindowSize.expanded ? const TwoPane() : const OnePane(),
+  builder: (context, c) => Row(children: [
+    const Expanded(child: Pane()), // same position on both sides of the breakpoint, so its state survives
+    if (c.maxWidth >= WindowSize.expanded) const Expanded(child: Detail()),
+  ]),
 );
 ```
 
-`MediaQuery.sizeOf` describes the window, so it is right for system-level decisions and wrong for widget-level ones. A widget that reads the screen renders correctly full-screen and incorrectly inside a split view, a side sheet, or a desktop window at half width.
+`MediaQuery.sizeOf` describes the window, so it is right for system-level decisions and wrong for widget-level ones. A widget that reads the window renders correctly full-width and incorrectly inside a pane, a side sheet, or a dialog, where it is granted less than the window.
 
 Use the scoped accessors (`MediaQuery.sizeOf`, `paddingOf`, `viewInsetsOf`, `orientationOf`) rather than `MediaQuery.of(context)`: the latter subscribes the widget to *every* media-query change, so a keyboard opening rebuilds widgets that only cared about width.
 
@@ -135,7 +137,7 @@ Stack(children: [content, Positioned(left: 0, right: 0, bottom: MediaQuery.viewI
 *Tiers: touch on all; hover, cursor, and right-click on Desktop and Web; keyboard on Desktop and Web, and on Mobile whenever a hardware keyboard is attached.*
 
 ```dart
-// Bad - the only way to delete is a long-press; a mouse user cannot discover or perform it
+// Bad - the only way to delete is a long-press; a mouse user cannot discover it and a keyboard user cannot perform it
 GestureDetector(onLongPress: _delete, child: tile)
 
 // Good - long-press, secondary click, and a focusable overflow button reach one intent
@@ -150,7 +152,7 @@ InkWell(
 )
 ```
 
-Treat modalities as additive paths to the same intent. A hover-only affordance is invisible on touch; a long-press-only affordance is undiscoverable with a mouse; a gesture-only affordance is unreachable by keyboard. `InkWell` gives focus, Enter/Space activation, and a click cursor; the overflow button gives keyboard users the menu.
+Treat modalities as additive paths to the same intent. A hover-only affordance is invisible on touch; a long-press-only affordance is undiscoverable with a mouse; a gesture-only affordance is unreachable by keyboard. `InkWell` gives focus and Enter/Space activation; its default cursor is the click cursor at the 3.29 floor but, on current stable (3.44), only on web - native desktop shows the basic arrow unless `mouseCursor: SystemMouseCursors.click` is passed. The overflow button gives keyboard users the menu.
 
 Keyboard shortcuts are declared, not hand-detected in a raw key listener:
 
@@ -168,7 +170,7 @@ Shortcuts(
     const SingleActivator(LogicalKeyboardKey.keyS, meta: true): const SaveIntent(),    // macOS
   },
   child: Actions(
-    actions: {SaveIntent: CallbackAction<SaveIntent>(onInvoke: (_) => _save())},
+    actions: {SaveIntent: CallbackAction<SaveIntent>(onInvoke: (_) => _save())},   // _save is the screen's save action
     child: child,
   ),
 )
@@ -198,7 +200,7 @@ Rotation and resize rebuild with new constraints; two disjoint trees mean the fr
 
 Locking orientation with `SystemChrome.setPreferredOrientations` is a product decision, not a fix for a layout that overflows in landscape; it does nothing on desktop, on web it applies only where the browser supports orientation lock, and Android 16 (apps targeting API 36) and iPad multitasking ignore it on large screens.
 
-Foldables and hinged devices report `MediaQuery.displayFeaturesOf(context)`. Content must not be placed across a hinge or fold; treat each feature as an obstruction that splits the available area. A hinge splits the panes at the hinge even when width alone would choose one pane. Width alone is not enough to detect this, because an unfolded device is simply wide.
+Foldables and hinged devices report `MediaQuery.displayFeaturesOf(context)`, which also lists camera cutouts. Content must not be placed across a hinge or a half-opened fold: split the available area at a `hinge`, or at a `fold` whose state is `postureHalfOpened`; a `cutout` is `SafeArea`'s job, and a flat fold with zero-width bounds splits nothing. A hinge splits the panes at the hinge even when width alone would choose one pane. Width alone is not enough to detect this, because an unfolded device is simply wide.
 
 ### Desktop windowing
 
@@ -231,7 +233,7 @@ return _fileCache.read(key);
 | Initial bundle size | large screens or heavy dependencies belong behind `deferred as` imports and `loadLibrary()` |
 | Renderer differences | text metrics and paint differ from mobile; verify layout on the web build, not on a mobile emulator |
 | URL strategy and deep links | see `flutter-navigation-patterns` |
-| PWA and service worker | a cached shell can serve a stale build after deploy |
+| PWA and service worker | at the 3.29 floor the generated worker caches the shell and can serve a stale build after deploy; on current stable (checked on 3.44) it only unregisters itself, so offline support needs your own worker and staleness comes from HTTP cache headers |
 | **No secure storage** | tokens in browser storage are readable; treat web as unable to hold a long-lived secret |
 
 ## Output Format
@@ -252,7 +254,7 @@ Window floor: {size set in runner | window-management package | set by this plan
 | {surface} | {All \| subset} | {constraint @ breakpoint -> arrangement} | {.adaptive constructors or navigation component} | {SafeArea \| paddingOf \| viewInsets \| none, comma-separated} | {modalities} |
 ```
 
-For example: `OrderList | All | LayoutBuilder @ expanded -> two pane | NavigationBar / NavigationRail | SafeArea | tap, keyboard` and `FilterSheet | Mobile | MediaQuery.sizeOf @ compact -> bottom sheet, expanded -> dialog | showAdaptiveDialog | viewInsets | tap, keyboard`. Platform directories win over CLAUDE.md when both exist. The `Tiers` cell is `All` or a comma-separated subset of the header's tiers; a tier may name its present platforms, as in `Desktop (macOS)`, and a row may name a form factor (tablet, foldable) inside a tier. A surface absent on a tier lists only the tiers it exists on; where it is read-only, Layout switch says so. `Window floor: set by this plan in <file>` is also a `Fixed in plan` line; new breakpoint constants live beside the theme (`lib/app/window_size.dart (new)`).
+For example: `OrderList | All | LayoutBuilder @ expanded -> two pane | NavigationBar / NavigationRail | SafeArea | tap, keyboard` and `FilterSheet | Mobile | MediaQuery.sizeOf @ medium -> dialog, below -> bottom sheet | showAdaptiveDialog | viewInsets | tap, keyboard`. Platform directories win over CLAUDE.md when both exist. The `Tiers` cell is `All` or a comma-separated subset of the header's tiers; a tier may name its present platforms, as in `Desktop (macOS)`, and a row may name a form factor (tablet, foldable) inside a tier. A surface absent on a tier lists only the tiers it exists on; where it is read-only, Layout switch says so. `Window floor: set by this plan in <file>` is also a `Fixed in plan` line; new breakpoint constants live beside the theme (`lib/app/window_size.dart (new)`).
 
 ```
 Fixed in plan: {<file:line> - <defect> | none}
@@ -262,7 +264,7 @@ Pre-existing: {<file:line> - <defect> | none}
 Not read: {<path> - <reason> | none}
 ```
 
-Implement mode describes the state after the plan and ends with these lines, each on its own line with a blank line between: `Fixed in plan: <file:line> - <defect>` per defect in existing code the plan corrects, or `Fixed in plan: none`; `Pre-existing: <file:line> - <defect>` per defect left in place, or `Pre-existing: none`; `Not read: <path> - <reason>` per file the plan needs that is absent, could not be read, or was not read, or `Not read: none`. A defect the plan corrects is `Fixed in plan`, and the plan must correct a defect that sits on a line the change edits, that would make the new code misbehave on first run, or that breaks the build. A defect the plan leaves in place is `Pre-existing` when it sits in code the new code calls or reads (a widget it builds counts as called); anywhere else it is not listed, and that includes an untouched line of an edited file that the new code neither calls nor reads. Code not yet written is cited as `<path> (new)`. These lines carry only defects this skill's review mode reports as its own rather than on an `Also seen` line, plus any build break; another skill's defect is that skill's to list.
+Implement mode describes the state after the plan and ends with these lines, each on its own line with a blank line between: `Fixed in plan: <file:line> - <defect>` per defect in existing code the plan corrects, or `Fixed in plan: none`; `Pre-existing: <file:line> - <defect>` per defect left in place, or `Pre-existing: none`; `Not read: <path> - <reason>` per file the plan needs that is absent, could not be read, or was not read, or `Not read: none`. A defect the plan corrects is `Fixed in plan`, and the plan must correct a defect that sits on a line the change edits, that would make the new code misbehave on first run, or that breaks the build. A defect the plan leaves in place is `Pre-existing` when it sits in code the new code calls or reads (a widget it builds counts as called; code reached only through what it calls does not); anywhere else it is not listed, and that includes an untouched line of an edited file that the new code neither calls nor reads. Code not yet written is cited as `<path> (new)`. These lines carry only defects this skill's review mode reports as its own rather than on an `Also seen` line, plus any build break; another skill's defect is that skill's to list. When this plan must correct one that is not a build break, the correction is part of the plan and gets no line here.
 
 When invoked from a review workflow or directly to diagnose a form-factor bug, emit one block per finding:
 
@@ -279,7 +281,7 @@ When invoked from a review workflow or directly to diagnose a form-factor bug, e
 
 Tier is comma-separated when more than one applies.
 
-**Severity calibration.** `Blocker` = content unreachable or an action impossible on a declared target tier (clipped behind the keyboard, off-screen past a cutout, a runtime throw on web from `dart:io` or an unguarded platform channel). `High` = a declared tier is visibly broken but usable (including screen-size branching that renders the wrong layout in split-screen, a fold, or a resized window, or a desktop target with no minimum window size and no layout floor - `Desktop-Window`), or in-progress user state is discarded by a rotation, fold, or resize, or a long-lived secret is held in browser storage on a declared web tier, or an action reachable through one modality only on a tier where another modality is primary (`Input-Modality`), or a status bar or keyboard inset overlapping content that stays reachable (`Safe-Area` - the keyboard inset is always `Safe-Area`). `Medium` = correct output in every declared layout produced by fragile means (screen-size branching that happens to hold, inline breakpoint), a hand-picked control from the other design language in an otherwise consistent screen (`.adaptive` output is not one), or unbounded reading width on a desktop tier. `Low` = naming and organization, or a `MediaQuery.of` read where a scoped accessor exists (extra rebuilds only). When a finding matches two bands, the higher band wins. A tier does not lower severity: a finding on a declared secondary or tertiary tier is graded as it would be on mobile. A dependency with no implementation for a declared tier, used on that tier, is `Web-Constraint` or `Desktop-Window`. `Platform-Tier` is clean when no file read branches on a tier the project does not target.
+**Severity calibration.** `Blocker` = content unreachable or an action impossible on a declared target tier (clipped behind the keyboard, off-screen past a cutout, a runtime throw on web from `dart:io` or an unguarded platform channel). `High` = a declared tier is visibly broken but usable (including window-size branching that renders the wrong layout where the widget is granted less than the window - a pane, a side sheet, a dialog - or a desktop target with no minimum window size and no layout floor - `Desktop-Window`), or in-progress user state is discarded by a rotation, fold, or resize, or a long-lived secret is held in browser storage on a declared web tier, or an action reachable through one modality only on a tier where another modality is primary (`Input-Modality`), or a status bar or keyboard inset overlapping content that stays reachable (`Safe-Area` - the keyboard inset is always `Safe-Area`). `Medium` = correct output in every declared layout produced by fragile means (window-size branching that happens to hold, inline breakpoint), a hand-picked control from the other design language in an otherwise consistent screen (`.adaptive` output is not one), or unbounded reading width on a desktop tier. `Low` = naming and organization, or a `MediaQuery.of` read where a scoped accessor exists (extra rebuilds only). When a finding matches two bands, the higher band wins. A tier does not lower severity: a finding on a declared secondary or tertiary tier is graded as it would be on mobile. A dependency with no implementation for a declared tier, used on that tier, is `Web-Constraint` or `Desktop-Window`. `Platform-Tier` is clean when no file read branches on a tier the project does not target.
 
 When one line fits two Checks, file it under the Check naming the failure on the worst affected tier: a `Platform.isX` read that throws on web is `Web-Constraint`. A Check whose violation was filed under another Check is not listed as clean.
 
@@ -287,9 +289,9 @@ When one line fits two Checks, file it under the Check naming the failure on the
 
 Findings are raised only for tiers the project actually targets. Review and diagnose output opens with the `Tiers:` line alone (none of the other header lines; in diagnose mode it precedes the `Symptom` lines); platform directories win over CLAUDE.md when both exist, and when the tier set is unknown it reads `Tiers: Mobile (source: assumed)` and findings stay on mobile.
 
-Blocks are one per defect, ordered by severity, then file path (repository-relative, byte order), then line, then enum order. A file seen only as a diff is cited at its post-change line, counted from the hunk header. A defect is one rule at one fix site: the same rule broken at N sites that each need their own edit is N blocks; the same rule broken at N sites that one edit fixes (a declaration, a shared helper, a config key) is one block anchored on the line to edit, naming the other sites as `also <file:line>` on its citation line (the block's `Code:` line); one line breaking two rules with two different fixes is two blocks, with one fix it is one block under the rule naming the worse failure (on a tie, the earlier enum value). Different rules on different lines, when no sentence here names the pairing as one defect, are separate blocks even when one rewrite would fix them all.
+Blocks are one per defect, ordered by severity, then file path (repository-relative, byte order), then line, then enum order. A file seen only as a diff is cited at its post-change line, counted from the hunk header. A defect is one rule at one fix site: the same rule broken at N sites that each need their own edit is N blocks; the same rule broken at N sites that one edit fixes (an existing declaration, shared helper, or config key) is one block anchored on the line to edit, naming the other sites as `also <file:line>` on its citation line (the block's `Code:` line); one line breaking two rules with two different fixes is two blocks, with one fix it is one block under the rule naming the worse failure (on a tie, the earlier enum value). Different rules on different lines, when no sentence here names the pairing as one defect, are separate blocks even when one rewrite would fix them all.
 
-Review output is, in order: any opening lines this skill defines, the finding blocks, one `Also seen: <file:line> - <defect> (owner: <skill>)` line per defect in the files read that no value of this skill's enum covers - one per line, blank-separated, ordered by file path, then line (no block, no severity; the owner is whichever of dart-language-patterns, flutter-widget-patterns, flutter-riverpod-patterns, flutter-navigation-patterns, flutter-networking, flutter-data-persistence, flutter-local-db-migration, flutter-accessibility, flutter-i18n, flutter-performance, flutter-security-patterns, flutter-error-handling, flutter-platform-channels, flutter-testing-patterns, flutter-build-release, flutter-overengineering-review covers it, or `unowned`), one `Not checked: <names> - <reason>` line (names are this skill's `Check` values, or the path of a file that could not be read) when any check could not be exercised, then the `Checks clean:` line. A check is `Not checked` when the files read reference its subject but the code that decides it was not read (an imported file, a test or platform directory, release history); a check whose subject nothing in the files read references is clean and is listed on `Checks clean:`; a check on the `Not checked` line is not. A check with a finding is never `Not checked`. A file in scope that could not be read is its own `Not checked` entry, `<path> - not readable`; when the file that decides a finding is unknown, `<path>` in the unconfirmed suffix reads `unknown file`. A finding whose confirmation lies in a file not read is still emitted at the severity it would have if confirmed, with `(unconfirmed: depends on <path>)` appended to its `Impact:` line, and does not move its check to `Not checked`. Invoked directly, a request to write or change code takes the implement shape, a request to review or audit takes the review shape, and a supplied symptom or bug report takes diagnose mode.
+Review output is, in order: any opening lines this skill defines, the finding blocks, one `Also seen: <file:line> - <defect> (owner: <skill>)` line per defect in the files read that no value of this skill's enum covers - one per line, blank-separated, ordered by file path, then line (no block, no severity; the owner is whichever of dart-language-patterns, flutter-widget-patterns, flutter-riverpod-patterns, flutter-navigation-patterns, flutter-networking, flutter-data-persistence, flutter-local-db-migration, flutter-accessibility, flutter-i18n, flutter-performance, flutter-security-patterns, flutter-error-handling, flutter-platform-channels, flutter-testing-patterns, flutter-build-release, flutter-overengineering-review covers it, or `unowned`), one `Not checked: <names> - <reason>` line per reason (names are this skill's `Check` values, or the path of a file that could not be read) when any check could not be exercised, then the `Checks clean:` line. A check is `Not checked` when the files read reference its subject but the code that decides it was not read (an imported file, a test or platform directory, release history); a check whose subject nothing in the files read references is clean and is listed on `Checks clean:`; a check on the `Not checked` line is not. A check with a finding is never `Not checked`. A file in scope that could not be read is its own `Not checked` line, `Not checked: <path> - not readable`; when the file that decides a finding is unknown, `<path>` in the unconfirmed suffix reads `unknown file`. A finding whose confirmation lies in a file not read is still emitted at the severity it would have if confirmed, with `(unconfirmed: depends on <path>)` appended to its `Impact:` line, and does not move its check to `Not checked`. The files read are every file opened, whatever it was opened for: the request's scope decides which files are opened, never which defects in an opened file are reported. Invoked directly, a request to write or change code takes the implement shape, a request to review or audit takes the review shape, and a supplied symptom or bug report takes diagnose mode, whatever else the request asks for.
 
 The closing lines - `Also seen` and `Not checked` only when they have content, `Checks clean:` in review mode:
 
@@ -301,7 +303,7 @@ Not checked: {<names> - <reason>}
 Checks clean: {comma-separated Check values with zero findings | none}
 ```
 
-Diagnose mode follows the `Tiers:` line with one line per reported symptom, `Symptom <n>: <the symptom, in the report's words>`, one per distinct failure the report describes however it is laid out (a title naming two is two lines, a paragraph of three observations is three), naming on each any premise the files read contradict (a flag the report says is on, a version it names) - the diagnosis then proceeds on what the code shows - and stating when the files read cannot cause the symptom or when its cause is a defect another skill owns (the `Also seen` line names it; it gets no block). Blocks for the causes of the reported symptoms come first, grouped by symptom in reported order and within a group by severity, each such block's `Impact:` line opening with `Symptom <n>:`; a cause shared by two symptoms is one block opening `Symptom 1, 2:`, placed with the lower-numbered symptom; every other defect seen in the files read follows, ordered as in review mode. The `Checks clean:` line is omitted in diagnose mode; `Also seen` and `Not checked` lines are kept.
+Diagnose mode follows the `Tiers:` line with one line per reported symptom, `Symptom <n>: <the symptom, in the report's words>`, one per distinct failure the report describes however it is laid out (a title naming two is two lines, a paragraph of three observations is three), naming on each any premise the files read contradict (a flag the report says is on, a version it names) - the diagnosis then proceeds on what the code shows - and stating when the files read cannot cause the symptom, when they neither show its cause nor rule one out (name what would decide it: a file, a log, a measurement), or when its cause is a defect another skill owns (the `Also seen` line names it; it gets no block). Blocks for the causes of the reported symptoms come first, grouped by symptom in reported order and within a group by severity, each such block's `Impact:` line opening with `Symptom <n>:`; a cause shared by two symptoms is one block opening `Symptom 1, 2:`, placed with the lower-numbered symptom; every other defect seen in the files read follows, ordered as in review mode. The `Checks clean:` line is omitted in diagnose mode; `Also seen` and `Not checked` lines are kept.
 
 ## Avoid
 

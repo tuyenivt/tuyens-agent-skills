@@ -41,7 +41,7 @@ The project's own tooling wins over this skill's defaults. Where the project dif
 | mocktail | mockito | `@GenerateNiceMocks` (or legacy `@GenerateMocks`) codegen and bare `when(...)`; `registerFallbackValue` does not exist and its checks are N/A |
 | mocktail | hand-written fakes | No matcher registration at all; assert on the fake's recorded calls |
 
-`bloc_test` depends on mocktail, and stubbing a `MockBloc` needs mocktail's `when`, so a Bloc project on mockito ends up with both. Keep each library to its own file, or alias one import - importing both unaliased makes `when`, `verify`, and `any` ambiguous and the file does not compile.
+`bloc_test` depends on mocktail: its own `whenListen` stubs a `MockBloc`'s state and stream with no mocktail import, and stubbing any other member needs mocktail's `when`, so a Bloc project on mockito can end up with both. Keep each library to its own file, or alias one import - importing both unaliased makes `when`, `verify`, and `any` ambiguous and the file does not compile.
 
 ### Step 1b - Route the Request
 
@@ -49,10 +49,10 @@ Decide the deliverable before reading code, because it decides what to read:
 
 | Request | Deliverable | Steps that run |
 |---------|-------------|----------------|
-| "Why does this golden/test fail in CI?" | Diagnosis finding blocks | 1, 2 (the failing test's whole file, its setup, and the CI configuration that runs it), 4, 8 |
+| "Why does this golden/test fail in CI?" | Diagnosis finding blocks | 1, 2 (the failing test's whole file, the production code it exercises, its setup, and the CI configuration that runs it), 4, 8 |
 | "Write tests for X" / "scaffold" | Test Scaffolds | all except 7; 7 runs first when test files are sparse - fewer than one test file per two source files under `lib/` - and only orders the files written; it never narrows the targets the user named, and its coverage number lands on the Scaffolds `Coverage:` line |
 | "What tests are missing?" | Coverage Assessment | all |
-| "Review these tests" / a PR whose diff is tests only | Suite Review | 1, 2 (the tests under review, their setup, and the CI configuration that runs them), 4, 8 |
+| "Review these tests" / a PR whose diff is tests only | Suite Review | 1, 2 (the tests under review, the production code they exercise, their setup, and the CI configuration that runs them), 4, 8 |
 | "Test strategy" / "test plan", or low coverage with no scaffolds requested | Strategy Doc | all |
 | Unclear | Strategy Doc | all |
 
@@ -60,7 +60,7 @@ For a strategy or coverage request, Step 7 selects the targets and Step 2 then r
 
 ### Step 2 - Read Code Under Test + Existing Tests
 
-Ground output in project conventions, not generic templates. On a Suite Review the tests under review are the named test files, the test files covering named code, or on a PR or branch the test files `git diff --name-only <base>...<branch>` lists (`<branch>` the branch under review, `HEAD` when checked out; `<base>` the base the ask names, else the default branch); each is read whole, with the production code it exercises.
+Ground output in project conventions, not generic templates. On a Suite Review the tests under review are the named test files, the test files covering named code, or on a PR or branch the test files `git diff --name-only <base>...<branch>` lists (`<branch>` the branch under review, `HEAD` when checked out; `<base>` the base the ask names, else the default branch); each is read whole, with the production code it exercises. On a Diagnosis or a Suite Review the Step 1b row is the reading scope: of the bullets below, only the setup and CI ones apply.
 
 - Read each target top-to-bottom: the screen's widget tree, its state holder, the repository it depends on, and the failure types it can surface
 - Glob `test/**/*_test.dart` and read one existing widget test, one unit test, one golden test, and any shared setup file - learn the project's finders, pump conventions, fake construction, and override style
@@ -96,7 +96,7 @@ Use skill: `flutter-testing-patterns` - diagnose mode for a Diagnosis, review mo
 
 - Build the widget under a test harness that supplies its dependencies via overrides, not a real network client or database
 - Assert on every state the screen can render: loading, error, empty, and populated
-- Prefer pumping a bounded number of frames over settling when the widget has an indefinite animation or a frame-scheduling timer - settling on those times out and throws instead of failing on the assertion
+- Prefer `pump(Duration)` over settling when the widget has an indefinite animation or depends on a timer - settling on the animation times out and throws instead of failing on the assertion, and on a timer it returns without waiting for it
 - Find by semantics or key where possible; finding by literal text couples the test to copy and breaks under localization
 - Test user interaction, not just initial render: tap, scroll, enter text, then assert the resulting state
 
@@ -104,8 +104,8 @@ Use skill: `flutter-testing-patterns` - diagnose mode for a Diagnosis, review mo
 
 Golden instability is the dominant failure mode, and it is almost always environmental rather than a real regression.
 
-- Load fonts deterministically in test setup; without it, text renders as boxes on every host and typography changes go unseen
-- Pin the surface size and device pixel ratio rather than inheriting the host's
+- Load fonts deterministically in test setup; without it, text renders as boxes on every host and a font-family change goes unseen
+- Pin the surface size and device pixel ratio rather than relying on the test default (800x600 logical at pixel ratio 3.0)
 - Expect platform-dependent rendering differences: a golden generated on one OS is not reliably pixel-identical on another. Either generate per platform or run goldens on one designated platform in CI
 - Pin the generating platform first; a tolerance, kept as low as CI allows, covers only the antialiasing residue
 - Tag goldens so the main test job can exclude them and a dedicated job can run them
@@ -177,7 +177,7 @@ Every deliverable carries the Step 1 record in its header (the Strategy Doc afte
 
 **Diagnosis:** in this order - the `Stack:` line; the `Symptom <n>:` lines and finding blocks from `flutter-testing-patterns`' diagnose mode in that skill's order (blocks for the reported symptoms first, then every other defect seen in the files read, sibling tests in the failing test's file included); its `Also seen:` lines, kept as written except those whose owner is `unowned`, which become `Infrastructure:` lines; its `Not checked:` line; its `Production:` lines; `Infrastructure: <file:line> - <defect>` lines for cost defects no Defect value names (goldens gating the fast job, a suite too slow to run per PR) and for the `unowned` `Also seen:` lines; any `Not read:` line from Step 2 for a file that neither `Not checked:` nor a `<path> (missing)` anchor already names; and a `Verify:` line naming the command that re-runs the failing surface (one per finding when no single command exercises every fix). Nothing else: no strategy doc, no pyramid, no coverage table, and no zero-finding sentinel - diagnose mode emits none, so a clean diagnosis is the `Symptom <n>:` lines stating that the files read cannot cause the symptom, then the closing lines. A defect in shared setup (`flutter_test_config.dart`, a `test/support/` helper, CI configuration) anchors to the file that carries it, or to `<path> (missing)` when the file the fix needs does not exist, and its Test slot names the setup function or CI job. `Not checked:` names checks the files read cannot exercise and in-scope files that could not be read, not files outside the Diagnosis reading scope.
 
-**Suite Review:** in this order, each line its own paragraph - the `Stack:` line; `Scope: <the Step 2 scope> - <n> test files`; `Verdict: Sound` when no block is Blocker or High, else `Verdict: Unsound - <n> Blocker / <n> High / <n> Medium / <n> Low`; `flutter-testing-patterns`' review output as that skill orders it (finding blocks, `Also seen:`, `Not checked:`, `Production:` lines, and `No testing findings.` when there are no blocks); `Infrastructure: <file:line> - <defect>` lines for Step 8 items the reviewed tests or their CI job fail that no Defect value names; any `Not read:` line from Step 2 for a file that neither `Not checked:` nor a `<path> (missing)` anchor already names.
+**Suite Review:** in this order, each line its own paragraph - the `Stack:` line; `Scope: <the Step 2 scope> - <n> test files`; `Verdict: Sound` when no block is Blocker or High, else `Verdict: Unsound - <n> Blocker / <n> High / <n> Medium / <n> Low`; `flutter-testing-patterns`' review output as that skill orders it (finding blocks, `Also seen:` lines except those whose owner is `unowned`, `Not checked:`, `Production:` lines, and `No testing findings.` when there are no blocks); `Infrastructure: <file:line> - <defect>` lines for those `unowned` lines and for Step 8 items the reviewed tests or their CI job fail that no Defect value names; any `Not read:` line from Step 2 for a file that neither `Not checked:` nor a `<path> (missing)` anchor already names.
 
 **Coverage Assessment:**
 
@@ -270,7 +270,7 @@ Every deliverable carries the Step 1 record in its header (the Strategy Doc afte
 - [ ] Step 1: behavioral-principles loaded
 - [ ] Stack confirmed; state management, mocking library, and codegen usage recorded and written into the deliverable's header
 - [ ] Request routed at Step 1b
-- [ ] Code under test + existing tests + shared setup read directly (Diagnosis: the failing test's whole file, its setup, and its CI configuration)
+- [ ] Code under test + existing tests + shared setup read directly (Diagnosis: the failing test's whole file, the production code it exercises, its setup, and its CI configuration)
 - [ ] `flutter-testing-patterns` consulted
 - [ ] Project's own state-management and mocking tooling followed over this skill's defaults
 

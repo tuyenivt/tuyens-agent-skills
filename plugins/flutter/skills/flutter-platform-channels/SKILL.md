@@ -28,11 +28,11 @@ The channel is a trust and failure boundary, not a function call. Everything cro
 - Prefer Pigeon over hand-written `MethodChannel` beyond a couple of methods: string method names and untyped maps are exactly the failure mode it removes
 - **Arguments crossing the boundary are untrusted in both directions.** Dart -> native arguments frequently originate in deep links, WebViews, or server responses; native -> Dart return values are dynamic and cast at runtime. Validate on the receiving side, on both sides
 - Only codec-supported types cross: null, bool, int, double, String, byte and typed-number lists, List, Map. Encode anything else explicitly - there is no object graph transfer
-- Every call can fail three ways: `PlatformException` (native raised), a missing implementation on this platform (`MissingPluginException` from a `MethodChannel`; `PlatformException(code: 'channel-error')` from a Pigeon client; an `EventChannel` that never emits, because the framework swallows its activation failure), and never returning. Bound it with a timeout (omitted only where the user drives the native UI, a picker) and handle all three
+- Every call can fail three ways: `PlatformException` (native raised), a missing implementation on this platform (`MissingPluginException` from a `MethodChannel`; `PlatformException(code: 'channel-error')` from a Pigeon client; an `EventChannel` that never emits, because the framework sends its activation failure to `FlutterError.onError`, not to the stream), and never returning. Bound it with a timeout (omitted only where the user drives the native UI: a picker, a permission prompt) and handle all three
 - Channel calls are wrapped by a repository or service; widgets and notifiers never hold a channel
-- Native handlers run on the platform's main/UI thread. Long work moves to a background thread and replies on the main thread - a blocking handler freezes the native UI and stalls the Dart future
+- Native handlers run on the platform's main thread unless the channel is given a background `TaskQueue`. Long work moves to a background thread; `result` may be called from any thread, while `EventSink` events and native-to-Dart `invokeMethod` go out on the main thread (Android throws otherwise) - on Android and iOS the Dart UI isolate shares that main thread by default, so a blocking handler freezes every Flutter frame as well as the native UI, and a Dart `.timeout` cannot fire until it returns
 - Calling a channel from a background isolate requires initializing the messenger with the root isolate token; the default binary messenger is only wired on the root isolate
-- Permissions are **declared** (Android manifest entry, iOS `Info.plist` usage-description string), and those the Permissions table marks runtime are **requested at runtime**. A missing iOS usage string crashes on first access and fails store review
+- Permissions are **declared** (Android manifest entry, iOS `Info.plist` usage-description string), and those the Permissions table marks runtime are **requested at runtime**. A missing iOS usage string crashes on first access (camera, microphone, photos, contacts) or, for location, makes the request fail with no prompt; either way it fails store review
 
 ## Patterns
 
@@ -50,6 +50,8 @@ The channel is a trust and failure boundary, not a function call. Everything cro
 ### Three failure modes, not one
 
 ```dart
+const _channel = MethodChannel('com.example.app/battery');
+
 // Bad - the cast, a native error, and an unimplemented platform all reach the widget as raw crashes
 final level = await _channel.invokeMethod('getBatteryLevel') as int;
 
@@ -75,6 +77,7 @@ result.success(File(path).readText())
 
 ```kotlin
 // Good - presence, type, and domain checked before the argument reaches a sink
+// isInsideAppSandbox is the project's check that the canonical path sits under the app's files directory
 val path = call.argument<Any>("path") as? String   // argument<String> would throw ClassCastException and reply a generic error; this replies BAD_ARG
     ?: return@setMethodCallHandler result.error("BAD_ARG", "path required", null)
 if (!isInsideAppSandbox(path)) return@setMethodCallHandler result.error("BAD_ARG", "path not allowed", null)
@@ -88,22 +91,31 @@ The native side is the last check before a real sink (filesystem, intent, SQL, s
 // pigeons/messages.dart - the source of truth, not compiled into the app
 import 'package:pigeon/pigeon.dart';
 
+@ConfigurePigeon(PigeonOptions(
+  dartOut: 'lib/src/messages.g.dart',
+  dartPackageName: 'app', // pubspec name; pigeon 26 needs it before lib/src/ exists
+  kotlinOut: 'android/app/src/main/kotlin/com/example/app/Messages.g.kt',
+  kotlinOptions: KotlinOptions(package: 'com.example.app'),
+  swiftOut: 'ios/Runner/Messages.g.swift',
+))
 @HostApi()
 abstract class BatteryApi {
   int getLevel();
 }
 ```
 
-Running pigeon generates the Dart client plus a Kotlin/Swift protocol to implement natively; `@FlutterApi()` generates the reverse direction. Renaming a method now fails the native build. Treat generated output like all other codegen in the project - committed or CI-generated, consistently, never hand-edited.
+`dart run pigeon --input pigeons/messages.dart` generates the Dart client plus a Kotlin interface and Swift protocol to implement natively, at the configured output paths (with none configured it exits 0 and writes nothing); `@FlutterApi()` generates the reverse direction. Renaming a method now fails the native build. Treat generated output like all other codegen in the project - committed or CI-generated, consistently, never hand-edited.
 
 ### EventChannel lifecycle
 
 ```dart
+const _events = EventChannel('com.example.app/sensor');   // _sub, _onEvent and _onError are the owner's members
+
 // Bad - in a State: the subscription outlives the widget; native keeps the sensor running
-_channel.receiveBroadcastStream().listen(_onEvent);
+_events.receiveBroadcastStream().listen(_onEvent);
 
 // Good - in the repository that owns the channel: held, error-handled, released with its owner
-_sub = _channel.receiveBroadcastStream().listen(_onEvent, onError: _onError);
+_sub = _events.receiveBroadcastStream().listen(_onEvent, onError: _onError);
 void dispose() => _sub?.cancel();   // called from ref.onDispose or the owner's teardown
 ```
 
@@ -113,17 +125,17 @@ The native `onListen`/`onCancel` pair must actually start and stop the underlyin
 
 ```dart
 // Bad - a long synchronous native call on the UI isolate; the app freezes, no frames
-final result = _bindings.compressImage(ptr, len);
+final result = bindings.compressImage(ptr, len);
 
 // Good - the blocking call runs off the UI isolate; the Pointer crosses as a value, the memory it points at is shared
-final result = await Isolate.run(() => bindings.compressImage(ptr, len)); // bindings is top-level
+final result = await Isolate.run(() => bindings.compressImage(ptr, len)); // bindings: top-level ffigen class; ptr, len: the caller's buffer
 ```
 
 FFI has no exception boundary: a native crash takes the process down, unsymbolicated. Memory is yours - pointers allocated through `package:ffi` are not garbage collected and must be freed on every path including error paths. Bundling the native library is per-platform build configuration (podspec, Gradle/CMake, a library beside the desktop executable) or a Dart build hook (native assets) on SDKs that support it, so it is part of the change, not an afterthought.
 
 ### Plugin packages
 
-- The `flutter: plugin: platforms:` block in `pubspec.yaml` declares which platforms have an implementation and the native entry class for each. A platform absent there throws `MissingPluginException` at runtime, not compile time
+- The `flutter: plugin: platforms:` block in `pubspec.yaml` declares which platforms have an implementation and the native entry class for each. A platform absent there fails at runtime, not compile time: `MissingPluginException` from a method-channel default, `channel-error` from a Pigeon client, or the platform interface's own error when no instance is registered (`webview_flutter` fails an assertion)
 - Federated split (app-facing package -> platform interface -> per-platform implementations) is worth it when platforms ship on separate cadences or third parties add implementations. A single-team, single-package plugin is simpler and legitimate
 - Tests substitute the platform interface, not the channel. The `example/` app is the real integration harness
 
@@ -135,12 +147,12 @@ FFI has no exception boundary: a native crash takes the process down, unsymbolic
 | Request | runtime request for dangerous permissions | explicit authorization request (location, notifications); camera, microphone, and photos prompt on first access |
 | Refused for good | deep link to app settings | deep link to app settings |
 
-macOS adds an entitlement (`com.apple.security.device.camera`, `...device.audio-input`) beside the usage string. With `permission_handler` on iOS, each permission also needs its `PERMISSION_*` macro in the Podfile, or the request returns denied. Every permission path handles granted, denied, and permanently denied - plus `limited`, `restricted`, and `provisional` where the platform has them; on iOS the first denial already reports permanently denied. A flow that handles only granted and denied strands the user with no way forward. Request at the point of need rather than at launch. The system photo picker needs no media permission (`image_picker` on every supported Android, iOS 14+); `CAMERA` is declared only when the app owns the camera session.
+macOS adds an entitlement (`com.apple.security.device.camera`, `...device.audio-input`) beside the usage string. With `permission_handler` on iOS, a CocoaPods build also needs each permission's `PERMISSION_*` macro in the Podfile (a Swift Package Manager build derives it from the `Info.plist` usage key when it has one); a permission compiled out never prompts and reports `denied` or `permanentlyDenied`. Every permission path handles granted, denied, and permanently denied - plus `limited`, `restricted`, and `provisional` where the platform has them; on iOS the first denial already reports permanently denied. A flow that handles only granted and denied strands the user with no way forward. Request at the point of need rather than at launch. The system photo picker needs no media permission (`image_picker` on every supported Android, iOS 14+); `CAMERA` is declared only when the app owns the camera session.
 
 ### Platform tiers
 
 - **Mobile:** full support; the default assumption
-- **Desktop:** channels and FFI work, but a given pub.dev package may declare no `windows`/`macos`/`linux` implementation. Check the plugin's declared platforms before designing around it; a missing one is a runtime `MissingPluginException`. For an app-level channel, coverage is wherever a handler is registered in each runner (`MainActivity`, `AppDelegate`, `MainFlutterWindow`); a runner without one throws the same exception
+- **Desktop:** channels and FFI work, but a given pub.dev package may declare no `windows`/`macos`/`linux` implementation. Check the plugin's declared platforms before designing around it; a missing one fails at runtime in the ways listed under Plugin packages. For an app-level channel, coverage is wherever a handler is registered in each runner (`MainActivity`, `AppDelegate`, `MainFlutterWindow`); a runner without one fails as the Rules describe for that channel type
 - **Web:** no native host and no `dart:ffi`. Web support means a Dart implementation of the platform interface written against JS interop. Guard entry points with `kIsWeb` and provide a fallback or an explicitly disabled state rather than letting the exception surface
 
 ## Output Format
@@ -154,7 +166,7 @@ Mechanism: {MethodChannel | EventChannel | Pigeon | FFI | federated plugin packa
 
 Channel Name: {<reverse-dns>/<feature> | N/A}
 
-Direction: {Dart->native | native->Dart | bidirectional | N/A (existing plugin)}
+Direction: {Dart->native | native->Dart | bidirectional | N/A (existing plugin | JS interop)}
 
 Payload Types: {<codec-supported types> | N/A (FFI: native types) | N/A (existing plugin | JS interop)}
 
@@ -162,7 +174,7 @@ Argument Validation: native {file:line | MISSING | N/A (existing plugin | JS int
 
 Threading: {handler offloads to background | main-thread only (justified: <why>) | FFI on <ui|helper> isolate | N/A (existing plugin | JS interop)}
 
-Failure Handling: {PlatformException -> <mapping>; missing implementation -> <fallback>; timeout <duration> | EventChannel: onError -> <mapping>; silent stream -> <fallback> | FFI: return codes -> <mapping>, native crash unguarded | existing plugin: <exceptions> -> <mapping>; <fallback> | UNHANDLED: <which>}
+Failure Handling: {PlatformException -> <mapping>; missing implementation -> <fallback>; timeout <duration> | EventChannel: onError -> <mapping>; silent stream -> <fallback> | FFI: return codes -> <mapping>, native crash unguarded | existing plugin or JS interop: <exceptions> -> <mapping>; <fallback> | UNHANDLED: <which>}
 
 Lifecycle: Dart {subscription cancelled at file:line | N/A}; native {onCancel releases <resource> | N/A}
 
@@ -181,7 +193,7 @@ Pre-existing: {<file:line> - <defect> | none}
 Not read: {<path> - <reason> | none}
 ```
 
-Implement mode describes the state after the plan and ends with these lines, each on its own line with a blank line between: `Fixed in plan: <file:line> - <defect>` per defect in existing code the plan corrects, or `Fixed in plan: none`; `Pre-existing: <file:line> - <defect>` per defect left in place, or `Pre-existing: none`; `Not read: <path> - <reason>` per file the plan needs that is absent, could not be read, or was not read, or `Not read: none`. A defect the plan corrects is `Fixed in plan`, and the plan must correct a defect that sits on a line the change edits, that would make the new code misbehave on first run, or that breaks the build. A defect the plan leaves in place is `Pre-existing` when it sits in code the new code calls or reads (a widget it builds counts as called); anywhere else it is not listed, and that includes an untouched line of an edited file that the new code neither calls nor reads. Code not yet written is cited as `<path> (new)`. These lines carry only defects this skill's review mode reports as its own rather than on an `Also seen` line, plus any build break; another skill's defect is that skill's to list.
+Implement mode describes the state after the plan and ends with these lines, each on its own line with a blank line between: `Fixed in plan: <file:line> - <defect>` per defect in existing code the plan corrects, or `Fixed in plan: none`; `Pre-existing: <file:line> - <defect>` per defect left in place, or `Pre-existing: none`; `Not read: <path> - <reason>` per file the plan needs that is absent, could not be read, or was not read, or `Not read: none`. A defect the plan corrects is `Fixed in plan`, and the plan must correct a defect that sits on a line the change edits, that would make the new code misbehave on first run, or that breaks the build. A defect the plan leaves in place is `Pre-existing` when it sits in code the new code calls or reads (a widget it builds counts as called; code reached only through what it calls does not); anywhere else it is not listed, and that includes an untouched line of an edited file that the new code neither calls nor reads. Code not yet written is cited as `<path> (new)`. These lines carry only defects this skill's review mode reports as its own rather than on an `Also seen` line, plus any build break; another skill's defect is that skill's to list. When this plan must correct one that is not a build break, the correction is part of the plan and gets no line here.
 
 When invoked from a review workflow or directly to diagnose a channel symptom (`MissingPluginException`, hung call, frozen UI), emit one finding block per issue:
 
@@ -194,13 +206,13 @@ When invoked from a review workflow or directly to diagnose a channel symptom (`
 - Recommendation: {concrete edit}
 ```
 
-The heading severity is one of Critical, High, Medium, Low. Critical = an unvalidated argument reaching a native sink, a native path that can crash the process (including a missing iOS usage description on a capability the app accesses), or a leaked subscription holding the camera, microphone, or location. High = a hang or crash under realistic use (no timeout, unhandled MissingPluginException on a shipped platform, blocking main-thread work, unchecked casts, a non-codec value sent over a channel, a runtime permission requested without its Android `<uses-permission>`), or a leaked subscription holding any other native resource (sensors, receivers). Native memory leaked on every call is High; leaked on an error path only is Medium. Medium = fragile but working (hand-rolled channel where Pigeon or a plugin fits, missing permission outcome handling, a widget or notifier holding a channel). Low = `naming` (names, channel-string placement). When a finding matches two bands, the higher band wins. A dangerous Android permission, or an iOS explicit-authorization permission, declared but never requested at runtime is High under `permission-declaration` (the feature fails silently, or throws on Android's dangerous-permission APIs); a shipped platform with no handler is `platform-coverage`, High; a missing iOS usage string is Critical only on a platform with a handler, otherwise part of the `platform-coverage` finding; a missing macOS entitlement is `permission-declaration`; a native handler that never calls `result` is `failure-handling`; an unchecked cast on a returned value is `argument-validation`. A platform-wide absence anchors on the runner entry file (`AppDelegate.swift`, `MainFlutterWindow.swift`, `web/index.html`) or `<path> (missing)`, and its `Code:` cites the Dart call that fails; the absence is `platform-coverage` and the unhandled exception at the call site is `failure-handling` - two blocks.
+The heading severity is one of Critical, High, Medium, Low. Critical = an unvalidated argument reaching a native sink, a native path that can crash the process (including a missing iOS usage description on a capability whose access crashes without it, and a second `result` reply on Android from an async callback or another thread, which throws an uncaught `IllegalStateException`; one made inside the handler body is caught and logged), or a leaked subscription holding the camera, microphone, or location. High = a hang or crash under realistic use (no timeout, unhandled MissingPluginException on a shipped platform, blocking main-thread work, unchecked casts, a non-codec value sent over a channel, a runtime permission requested without its Android `<uses-permission>`, an iOS location request without its usage string), or a leaked subscription holding any other native resource (sensors, receivers). Native memory leaked on every call is High; leaked on an error path only is Medium. Medium = fragile but working (hand-rolled channel where Pigeon or a plugin fits, missing permission outcome handling, a placeholder usage string, a widget or notifier holding a channel). Low = `naming` (names, channel-string placement). When a finding matches two bands, the higher band wins. A dangerous Android permission, or an iOS explicit-authorization permission, declared but never requested at runtime is High under `permission-declaration` (the feature fails silently, or throws on Android's dangerous-permission APIs); a shipped platform with no handler is `platform-coverage`, High; a missing iOS usage string takes its band above only on a platform with a handler, otherwise it is part of the `platform-coverage` finding; a missing macOS entitlement is `permission-declaration`; a native handler that never calls `result` is `failure-handling`; an unchecked cast on a returned value is `argument-validation`. A platform-wide absence anchors on the runner entry file (`AppDelegate.swift`, `MainFlutterWindow.swift`, `web/index.html`) or `<path> (missing)`, and its `Code:` cites the Dart call that fails; the absence is `platform-coverage` and the unhandled exception at the call site is `failure-handling` - two blocks.
 
 
 
-Blocks are one per defect, ordered by severity, then file path (repository-relative, byte order), then line, then enum order. A file seen only as a diff is cited at its post-change line, counted from the hunk header. A defect is one rule at one fix site: the same rule broken at N sites that each need their own edit is N blocks; the same rule broken at N sites that one edit fixes (a declaration, a shared helper, a config key) is one block anchored on the line to edit, naming the other sites as `also <file:line>` on its citation line (the block's `Code:` line); one line breaking two rules with two different fixes is two blocks, with one fix it is one block under the rule naming the worse failure (on a tie, the earlier enum value). Different rules on different lines, when no sentence here names the pairing as one defect, are separate blocks even when one rewrite would fix them all.
+Blocks are one per defect, ordered by severity, then file path (repository-relative, byte order), then line, then enum order. A file seen only as a diff is cited at its post-change line, counted from the hunk header. A defect is one rule at one fix site: the same rule broken at N sites that each need their own edit is N blocks; the same rule broken at N sites that one edit fixes (an existing declaration, shared helper, or config key) is one block anchored on the line to edit, naming the other sites as `also <file:line>` on its citation line (the block's `Code:` line); one line breaking two rules with two different fixes is two blocks, with one fix it is one block under the rule naming the worse failure (on a tie, the earlier enum value). Different rules on different lines, when no sentence here names the pairing as one defect, are separate blocks even when one rewrite would fix them all.
 
-Review output is, in order: any opening lines this skill defines, the finding blocks, one `Also seen: <file:line> - <defect> (owner: <skill>)` line per defect in the files read that no value of this skill's enum covers - one per line, blank-separated, ordered by file path, then line (no block, no severity; the owner is whichever of dart-language-patterns, flutter-widget-patterns, flutter-riverpod-patterns, flutter-navigation-patterns, flutter-networking, flutter-data-persistence, flutter-local-db-migration, flutter-adaptive-responsive, flutter-accessibility, flutter-i18n, flutter-performance, flutter-security-patterns, flutter-error-handling, flutter-testing-patterns, flutter-build-release, flutter-overengineering-review covers it, or `unowned`), one `Not checked: <names> - <reason>` line (names are this skill's `Rule` values, or the path of a file that could not be read) when any check could not be exercised, then `No platform-channel findings.` when there are no blocks. A check is `Not checked` when the files read reference its subject but the code that decides it was not read (an imported file, a test or platform directory, release history); a check whose subject nothing in the files read references is clean; the sentinel is emitted only when there are no blocks, `Not checked` lines or not. A check with a finding is never `Not checked`. A file in scope that could not be read is its own `Not checked` entry, `<path> - not readable`; when the file that decides a finding is unknown, `<path>` in the unconfirmed suffix reads `unknown file`. A finding whose confirmation lies in a file not read is still emitted at the severity it would have if confirmed, with `(unconfirmed: depends on <path>)` appended to its `Problem:` line, and does not move its check to `Not checked`. Invoked directly, a request to write or change code takes the implement shape, a request to review or audit takes the review shape, and a supplied symptom or bug report takes diagnose mode.
+Review output is, in order: any opening lines this skill defines, the finding blocks, one `Also seen: <file:line> - <defect> (owner: <skill>)` line per defect in the files read that no value of this skill's enum covers - one per line, blank-separated, ordered by file path, then line (no block, no severity; the owner is whichever of dart-language-patterns, flutter-widget-patterns, flutter-riverpod-patterns, flutter-navigation-patterns, flutter-networking, flutter-data-persistence, flutter-local-db-migration, flutter-adaptive-responsive, flutter-accessibility, flutter-i18n, flutter-performance, flutter-security-patterns, flutter-error-handling, flutter-testing-patterns, flutter-build-release, flutter-overengineering-review covers it, or `unowned`), one `Not checked: <names> - <reason>` line per reason (names are this skill's `Rule` values, or the path of a file that could not be read) when any check could not be exercised, then `No platform-channel findings.` when there are no blocks. A check is `Not checked` when the files read reference its subject but the code that decides it was not read (an imported file, a test or platform directory, release history); a check whose subject nothing in the files read references is clean; the sentinel is emitted only when there are no blocks, `Not checked` lines or not. A check with a finding is never `Not checked`. A file in scope that could not be read is its own `Not checked` line, `Not checked: <path> - not readable`; when the file that decides a finding is unknown, `<path>` in the unconfirmed suffix reads `unknown file`. A finding whose confirmation lies in a file not read is still emitted at the severity it would have if confirmed, with `(unconfirmed: depends on <path>)` appended to its `Problem:` line, and does not move its check to `Not checked`. The files read are every file opened, whatever it was opened for: the request's scope decides which files are opened, never which defects in an opened file are reported. Invoked directly, a request to write or change code takes the implement shape, a request to review or audit takes the review shape, and a supplied symptom or bug report takes diagnose mode, whatever else the request asks for.
 
 The closing lines - `Also seen` and `Not checked` only when they have content, the sentinel only when there are no blocks:
 
@@ -212,12 +224,10 @@ Not checked: {<names> - <reason>}
 No platform-channel findings.
 ```
 
-Diagnose mode opens with one line per reported symptom, `Symptom <n>: <the symptom, in the report's words>`, one per distinct failure the report describes however it is laid out (a title naming two is two lines, a paragraph of three observations is three), naming on each any premise the files read contradict (a flag the report says is on, a version it names) - the diagnosis then proceeds on what the code shows - and stating when the files read cannot cause the symptom or when its cause is a defect another skill owns (the `Also seen` line names it; it gets no block). Blocks for the causes of the reported symptoms come first, grouped by symptom in reported order and within a group by severity, each such block's `Problem:` line opening with `Symptom <n>:`; a cause shared by two symptoms is one block opening `Symptom 1, 2:`, placed with the lower-numbered symptom; every other defect seen in the files read follows, ordered as in review mode. The sentinel is omitted in diagnose mode; `Also seen` and `Not checked` lines are kept.
+Diagnose mode opens with one line per reported symptom, `Symptom <n>: <the symptom, in the report's words>`, one per distinct failure the report describes however it is laid out (a title naming two is two lines, a paragraph of three observations is three), naming on each any premise the files read contradict (a flag the report says is on, a version it names) - the diagnosis then proceeds on what the code shows - and stating when the files read cannot cause the symptom, when they neither show its cause nor rule one out (name what would decide it: a file, a log, a measurement), or when its cause is a defect another skill owns (the `Also seen` line names it; it gets no block). Blocks for the causes of the reported symptoms come first, grouped by symptom in reported order and within a group by severity, each such block's `Problem:` line opening with `Symptom <n>:`; a cause shared by two symptoms is one block opening `Symptom 1, 2:`, placed with the lower-numbered symptom; every other defect seen in the files read follows, ordered as in review mode. The sentinel is omitted in diagnose mode; `Also seen` and `Not checked` lines are kept.
 
 ## Avoid
 
-- `as T` or `invokeMethod<T>` trusted as validation - request `Object?` and check the value
-- Long-running work on the platform main thread, or a blocking FFI call on the UI isolate
 - `receiveBroadcastStream().listen(...)` with no cancellation, or a native `onCancel` that does not release the resource
 - Allocating native memory without freeing it on every path, error paths included
 - Declaring platform support the plugin does not implement

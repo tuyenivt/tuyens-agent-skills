@@ -46,7 +46,7 @@ Perceived slowness that is actually a missing loading state or an unhandled offl
 
 Generated files are build output, not review surface. Exclude from findings: `*.g.dart`, `*.freezed.dart`, `*.gr.dart`, `*.config.dart`, `*.mocks.dart`, and generated localization output. When a generated file carries the cost, review the source that produces it and cite that source's `file:line`.
 
-Test files carry no user-visible cost, so they produce no perf finding. A slow suite is a testing concern, not this review's. A new binary asset is still size surface: without a size analysis it is an `unverified` Size finding naming `--analyze-size`.
+Test files carry no user-visible cost, so they produce no perf finding. A slow suite is a testing concern, not this review's. A new binary asset is still size surface: without a size analysis it is an `unverified` Size finding.
 
 ## Invocation
 
@@ -133,7 +133,7 @@ Widget build(BuildContext context, WidgetRef ref) {
 - [ ] **No `shrinkWrap: true` + `NeverScrollableScrollPhysics` nested lists** - that lays out every child regardless of visibility. Compose with slivers in one `CustomScrollView` instead
 - [ ] **Bounded per-item work:** no date formatting, `RegExp` compile, sort, or `firstWhere` scan over another collection inside `itemBuilder`
 - [ ] **Windowed or paginated loading** for server-backed lists; an in-memory list that only grows is a leak with a scroll bar
-- [ ] **Stable keys** (`ValueKey(item.id)`) so element and `State` are reused across reorder rather than rebuilt
+- [ ] **Stable keys** (`ValueKey(item.id)`), plus `findChildIndexCallback` on `ListView.builder`, so element and `State` are reused across reorder rather than recreated
 - [ ] **`AutomaticKeepAliveClientMixin` with `wantKeepAlive: true` used deliberately** - it is what keeps an offscreen item alive (`addAutomaticKeepAlives` defaults to `true` and only enables it); kept-alive items defeat virtualization's memory benefit
 - [ ] List children already get repaint boundaries by default (`addRepaintBoundaries`); adding another per row is noise, not a fix
 
@@ -151,19 +151,19 @@ Widget build(BuildContext context, WidgetRef ref) {
 Use skill: `dart-language-patterns` for isolate and async mechanics.
 
 - [ ] **CPU-bound work moved off the UI isolate** via `compute` or `Isolate.run`: large JSON parse, crypto, image transform, big sort or filter. On web `Isolate.run` throws and `compute` runs on the UI thread, so a web target needs the work reduced or chunked instead
-- [ ] **`async` does not move work off the isolate.** A synchronous loop blocks the UI whether or not the enclosing function is `async` - only an isolate or a genuine `await` on I/O yields
+- [ ] **`async` does not move work off the isolate.** A synchronous loop blocks the UI whether or not the enclosing function is `async` - only an isolate moves the work, and an `await` yields only when it completes on a later event-loop turn (I/O, a timer between chunks), never on an already-completed future
 - [ ] **Threshold reasoning:** spawning an isolate and copying its message is not free. Recommend one when the work exceeds a few milliseconds - a real share of an 8-16ms frame - not microseconds
 - [ ] **Large binary inputs, and payloads over a long-lived port,** use `TransferableTypedData`; an `Isolate.run` result already returns without a copy
 - [ ] **Repeated background work uses a long-lived isolate with ports**, not one spawn per item
-- [ ] **Platform-channel calls are already asynchronous** and the native work does not run on the Dart isolate - do not wrap one in `compute`. A background isolate that needs channels requires its binary messenger to be initialized explicitly for that isolate
+- [ ] **Platform-channel calls are already asynchronous on the Dart side** - do not wrap one in `compute`. A native handler that blocks the platform main thread still freezes frames and moves to a background thread. A background isolate that needs channels requires its binary messenger to be initialized explicitly for that isolate
 
 ### Step 9 - Startup Time and App Size
 
 - [ ] **`main()` before `runApp` does the minimum:** no blocking network call, no full database open and migrate, no large parse. Defer past the first frame or behind an explicit splash state
 - [ ] **Initialization is lazy** - a provider or service never read should never be constructed
 - [ ] **Startup measured from a profile-mode startup trace** (`flutter run --profile --trace-startup`), not from stopwatch feel
-- [ ] **Size measured from a build-size analysis** (`flutter build <target> --analyze-size`, Android with one `--target-platform`, reviewed in the DevTools app-size tool; web is measured by the built `main.dart.js`). Report the delta this change introduces, not the absolute total
-- [ ] **New dependency justified against its size contribution** - a package pulled in for one helper is a size finding; with no size analysis supplied it is `unverified`, naming `--analyze-size` as its measurement
+- [ ] **Size measured from a build-size analysis** (`flutter build <target> --analyze-size`, Android with one `--target-platform`, reviewed in the DevTools app-size tool; web is measured by the built `main.dart.js`, or `main.dart.wasm` plus `main.dart.mjs` on a `--wasm` build). Report the delta this change introduces, not the absolute total
+- [ ] **New dependency justified against its size contribution** - a package pulled in for one helper is a size finding; with no size analysis supplied it is `unverified`, naming the measurement above
 - [ ] **Asset hygiene:** uncompressed images, unused fonts, whole icon sets, and bundled test fixtures shipping to production
 - [ ] **Android ships an app bundle or split-per-ABI builds** rather than one universal APK
 - [ ] **Icon-font tree-shaking left enabled in release** - a non-constant `IconData` fails the release build unless `--no-tree-shake-icons` is passed, which ships the whole icon font
@@ -223,7 +223,7 @@ Every Next Steps item carries exactly one intent label, `[Must]` or `[Recommend]
 - **Stack Detected:** Flutter <constraint> / Dart <constraint>
 - **State Management:** Riverpod | Bloc | Provider | GetX | other | none | unconfirmed {Bloc, Provider, or GetX: append `Detected <X>; Riverpod-specific guidance does not apply.`}
 - **Platform Targets:** <list>
-- **Measurement Basis:** <profile-mode trace | startup trace | size analysis | heap snapshot> on <device or build> (covering: <paths>; estimated or unverified elsewhere) | estimated from code (no trace supplied) | estimated from code (supplied <debug-mode | emulator> timing not used as evidence)
+- **Measurement Basis:** <profile-mode trace | startup trace | size analysis | heap snapshot> on <device or build> (covering: <paths>; estimated or unverified elsewhere) | estimated from code (no trace supplied) | estimated from code (supplied <debug-mode | emulator> timing not used as evidence); then `; frame budget <n>ms at <rate>Hz` {`16ms at 60Hz assumed` when no device or refresh rate is stated}
 - **Scope:** Client (Flutter)
 - **Round:** <N> {round 2+ standalone runs only}
 - **Overall:** Clean (no findings) | Issues Found - [count by impact, however few; Critical-origin findings count in High with `(<n> Critical-origin)`; on round 2+ every finding this report publishes counts, carried ones included, and an `Addressed` row does not]
@@ -313,5 +313,5 @@ _Omit if no actionable findings._
 - Recommending `RepaintBoundary` per list row where the framework already inserts one
 - Treating `async` as a way to move CPU work off the UI isolate
 - Blaming the client for latency that belongs to the server - route it to the owning service
-- Filing perceived slowness that is a missing loading state or an unhandled offline path as a perf finding
+- Filing perceived slowness that is a missing loading state past the first route, or an unhandled offline path, as a perf finding
 - Optimizing without a measurement plan that would show the fix worked

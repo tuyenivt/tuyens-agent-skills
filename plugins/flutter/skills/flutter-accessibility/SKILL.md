@@ -67,8 +67,8 @@ A bare gesture handler exposes a tap action with no label and no button role, so
 // Bad - GestureDetector exposes a tap action but no label and no role
 GestureDetector(onTap: _openProfile, child: _avatar())
 
-// Good - either use a real button widget, or declare the semantics
-Semantics(button: true, label: l10n.openProfile, child: GestureDetector(onTap: _openProfile, child: _avatar()))
+// Good - either use a real button widget, or declare the semantics on an InkWell, which also takes keyboard focus
+Semantics(button: true, label: l10n.openProfile, child: InkWell(onTap: _openProfile, child: _avatar()))
 ```
 
 Prefer the real widget (`TextButton`, `IconButton`, `ListTile`) over declaring semantics by hand; those controls already carry role, state, and focus behaviour. `InkWell` supplies tap and focus but no button role, so pair it with `Semantics(button: true, label: ...)`.
@@ -78,7 +78,7 @@ Prefer the real widget (`TextButton`, `IconButton`, `ListTile`) over declaring s
 *Tiers: Mobile primary (TalkBack, VoiceOver); desktop uses the OS reader; web builds a separate DOM semantics tree and must be verified on the real web build.*
 
 ```dart
-// Bad - each Text is its own stop (the unlabelled Icon adds none); two swipes to hear one row
+// Bad outside a list item, tappable, or Card - each Text is its own stop (the unlabelled Icon adds none)
 Row(children: [Icon(Icons.check), Text(order.id), Text(order.total)])
 
 // Good - one node, one coherent announcement
@@ -87,7 +87,7 @@ MergeSemantics(
 )
 ```
 
-The semantics tree, not the widget tree, is what gets read. Two `Text` widgets in a row are two stops in swipe navigation unless merged. Conversely, one node holding a whole screen is unnavigable.
+The semantics tree, not the widget tree, is what gets read. Two `Text` widgets in a row placed directly in a page are two stops in swipe navigation unless merged; a `ListView` item, an `InkWell`, and a `Card` already merge their non-interactive descendants - confirm with `tester.getSemantics`. Conversely, one node holding a whole screen is unnavigable.
 
 | Widget | Effect |
 |--------|--------|
@@ -103,7 +103,7 @@ Use `hint:` for what happens on activation when the label alone does not imply i
 *Tiers: All.*
 
 ```dart
-// Bad - an unlabelled Image still contributes an image role, so the screen reader announces "image" with nothing to say
+// Bad - the image role merges into a labelled or tappable parent, which is then read as an image; on web it is an unnamed role="img"
 Image.asset('assets/divider.png')
 
 // Good
@@ -118,7 +118,7 @@ Image.asset('assets/revenue_chart.png')
 Image.asset('assets/revenue_chart.png', semanticLabel: l10n.revenueUpPercent(12))
 ```
 
-`Image` and `Icon` both take `semanticLabel`. `Icon` adds no semantics node unless given one, so an unlabelled decorative icon needs no wrapper; `Image` contributes an image role unless `excludeFromSemantics: true`, as its own stop or merged into its parent's, depending on the ancestors. The test is whether removing the image loses information: a divider or a chevron next to a labelled row loses nothing (exclude it); a chart, a status badge, or an avatar that identifies a person carries information (label it).
+`Image` and `Icon` both take `semanticLabel`. `Icon` adds no semantics node unless given one, so an unlabelled decorative icon needs no wrapper; `Image` contributes an image role unless `excludeFromSemantics: true`: merged into a labelled or tappable ancestor it changes what that node is read as, on web it is an unnamed `img`, and standing alone on Android and iOS it is skipped, so a meaningful unlabelled image is silent there. The test is whether removing the image loses information: a divider or a chevron next to a labelled row loses nothing (exclude it); a chart, a status badge, or an avatar that identifies a person carries information (label it).
 
 ### Touch targets
 
@@ -150,11 +150,13 @@ Assert it rather than eyeballing it:
 ```dart
 import 'package:flutter_test/flutter_test.dart';
 
-testWidgets('meets tap target guidelines', (tester) async {
-  await tester.pumpWidget(const App());
-  await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
-  await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
-});
+void main() {
+  testWidgets('meets tap target guidelines', (tester) async {
+    await tester.pumpWidget(const App());   // App is the project's root widget
+    await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+  });
+}
 ```
 
 ### Text scaling
@@ -163,11 +165,11 @@ testWidgets('meets tap target guidelines', (tester) async {
 
 ```dart
 // Bad - at 200% font scale the text is clipped inside a box that cannot grow
-SizedBox(height: 48, child: Text(l10n.orderTotal))
+SizedBox(height: 32, child: Text(l10n.orderTotal))
 
 // Good - the box follows the text
 ConstrainedBox(
-  constraints: const BoxConstraints(minHeight: 48),
+  constraints: const BoxConstraints(minHeight: 32),
   child: Text(l10n.orderTotal),
 )
 ```
@@ -234,9 +236,9 @@ FocusTraversalGroup(
 )
 ```
 
-Default traversal (`ReadingOrderTraversalPolicy`) follows on-screen geometry, which diverges from the intended order when a control is positioned out of reading sequence or a layout is reordered. `FocusTraversalGroup` orders focus; it does not contain it. Modal routes (dialogs, bottom sheets) already scope focus with their own `FocusScope`; a custom overlay built from a `Stack` or `Overlay` needs its own `FocusScope` to keep focus off the page behind it.
+Default traversal (`ReadingOrderTraversalPolicy`) follows on-screen geometry, which diverges from the intended order when a control is positioned out of reading sequence or a layout is reordered. `FocusTraversalGroup` orders focus; it does not contain it. Screen-reader swipe order is a separate order: it follows on-screen geometry too, ignores `FocusTraversalOrder`, and is set with `Semantics(sortKey: OrdinalSortKey(n))`. Modal routes (dialogs, bottom sheets) already scope focus with their own `FocusScope`; a custom overlay built from a `Stack` or `Overlay` needs its own `FocusScope` to keep focus off the page behind it.
 
-Verify by tabbing the screen end to end: focus must be visible at every stop, must never land on a non-interactive element, and must never leave a modal.
+Verify by tabbing the screen end to end: focus must be visible at every stop, Tab must never land on a non-interactive element (a status or sheet title takes focus only when code moves it there, through a `Focus` with `skipTraversal: true`), and focus must never leave a modal.
 
 ### Announcing dynamic state
 
@@ -265,7 +267,7 @@ Semantics(liveRegion: true, child: Text(_errorText))
 
 *Tiers: All.*
 
-A swipe, drag, or long-press is invisible to a screen-reader user - swipe gestures are captured for navigation. Every gesture-only action gets an equivalent on the node:
+A swipe or drag is captured by screen-reader navigation, and reaches assistive tech at most as an unnamed scroll action; a long-press reaches TalkBack as an unnamed long-click, and VoiceOver lists no action for it (at most an unannounced double-tap-and-hold). Every gesture-only action gets a named equivalent on the node:
 
 ```dart
 // Swipe-to-delete row: expose the action to assistive tech
@@ -299,7 +301,7 @@ Pre-existing: {<file:line> - <defect> | none}
 Not read: {<path> - <reason> | none}
 ```
 
-Implement mode describes the state after the plan and ends with these lines, each on its own line with a blank line between: `Fixed in plan: <file:line> - <defect>` per defect in existing code the plan corrects, or `Fixed in plan: none`; `Pre-existing: <file:line> - <defect>` per defect left in place, or `Pre-existing: none`; `Not read: <path> - <reason>` per file the plan needs that is absent, could not be read, or was not read, or `Not read: none`. A defect the plan corrects is `Fixed in plan`, and the plan must correct a defect that sits on a line the change edits, that would make the new code misbehave on first run, or that breaks the build. A defect the plan leaves in place is `Pre-existing` when it sits in code the new code calls or reads (a widget it builds counts as called); anywhere else it is not listed, and that includes an untouched line of an edited file that the new code neither calls nor reads. Code not yet written is cited as `<path> (new)`. These lines carry only defects this skill's review mode reports as its own rather than on an `Also seen` line, plus any build break; another skill's defect is that skill's to list.
+Implement mode describes the state after the plan and ends with these lines, each on its own line with a blank line between: `Fixed in plan: <file:line> - <defect>` per defect in existing code the plan corrects, or `Fixed in plan: none`; `Pre-existing: <file:line> - <defect>` per defect left in place, or `Pre-existing: none`; `Not read: <path> - <reason>` per file the plan needs that is absent, could not be read, or was not read, or `Not read: none`. A defect the plan corrects is `Fixed in plan`, and the plan must correct a defect that sits on a line the change edits, that would make the new code misbehave on first run, or that breaks the build. A defect the plan leaves in place is `Pre-existing` when it sits in code the new code calls or reads (a widget it builds counts as called; code reached only through what it calls does not); anywhere else it is not listed, and that includes an untouched line of an edited file that the new code neither calls nor reads. Code not yet written is cited as `<path> (new)`. These lines carry only defects this skill's review mode reports as its own rather than on an `Also seen` line, plus any build break; another skill's defect is that skill's to list. When this plan must correct one that is not a build break, the correction is part of the plan and gets no line here.
 
 When invoked from a review workflow, emit one block per finding:
 
@@ -320,13 +322,13 @@ Tier is comma-separated when more than one applies; a site with no platform-spec
 
 **Label mapping for the umbrella review:** `Blocker`, `High` -> `[Must]`; `Medium`, `Low` -> `[Recommend]`; a finding whose Impact reads `unverifiable from source` -> `[Recommend]` at any severity.
 
-A bare `GestureDetector` acting as a button is one `Semantic-Label` block; its size is a separate `Touch-Target` block only when below the minimum. A widget on a `Platform.isX` branch takes that platform's tier. A `ListTile`'s non-interactive slots (leading, title, subtitle, trailing text) already read as one node; an interactive slot (a trailing `IconButton`) stays its own stop - verify with `tester.getSemantics`. A keyboard-unreachable control on a keyboard tier is `Focus-Order`. A finding whose inputs are not in source at all (runtime data, a server-driven theme) takes the unverifiable form; one whose deciding file was not read takes `(unconfirmed: ...)`. The visible text of a button or body copy is `flutter-i18n`'s (`Also seen`); this skill files a literal only as a label, tooltip, hint, or `semanticLabel`.
+A bare `GestureDetector` acting as a button is one `Semantic-Label` block covering the missing label, role, and keyboard focus, at the severity of the worst of them; a size below the minimum joins that block when the same edit fixes it (an `IconButton` replacement) and is a separate `Touch-Target` block when it does not. A widget on a `Platform.isX` branch takes that platform's tier. A `ListTile`'s non-interactive slots (leading, title, subtitle, trailing text) already read as one node; an interactive slot (a trailing `IconButton`) stays its own stop - verify with `tester.getSemantics`. Any other keyboard-unreachable control on a keyboard tier is `Focus-Order`. A finding whose inputs are not in source at all (runtime data, a server-driven theme) takes the unverifiable form; one whose deciding file was not read takes `(unconfirmed: ...)`. The visible text of a button or body copy is `flutter-i18n`'s (`Also seen`); this skill files a literal only as a label, tooltip, hint, or `semanticLabel`.
 
 A check that cannot be verified from source is reported, not dropped or guessed: emit the block at the severity it would have if confirmed, with `Impact: unverifiable from source - <verification needed>`. Any check whose inputs are not in the source takes this form; the recurring cases are contrast over image, gradient, or runtime-derived backgrounds (manual check), screen-reader output on the Web tier (observable only on the real web build), whether a framework widget already merges its children (check with `tester.getSemantics` in a widget test), and focus order that depends on runtime layout.
 
-Blocks are one per defect, ordered by severity, then file path (repository-relative, byte order), then line, then enum order. A file seen only as a diff is cited at its post-change line, counted from the hunk header. A defect is one rule at one fix site: the same rule broken at N sites that each need their own edit is N blocks; the same rule broken at N sites that one edit fixes (a declaration, a shared helper, a config key) is one block anchored on the line to edit, naming the other sites as `also <file:line>` on its citation line (the block's `Code:` line); one line breaking two rules with two different fixes is two blocks, with one fix it is one block under the rule naming the worse failure (on a tie, the earlier enum value). Different rules on different lines, when no sentence here names the pairing as one defect, are separate blocks even when one rewrite would fix them all.
+Blocks are one per defect, ordered by severity, then file path (repository-relative, byte order), then line, then enum order. A file seen only as a diff is cited at its post-change line, counted from the hunk header. A defect is one rule at one fix site: the same rule broken at N sites that each need their own edit is N blocks; the same rule broken at N sites that one edit fixes (an existing declaration, shared helper, or config key) is one block anchored on the line to edit, naming the other sites as `also <file:line>` on its citation line (the block's `Code:` line); one line breaking two rules with two different fixes is two blocks, with one fix it is one block under the rule naming the worse failure (on a tie, the earlier enum value). Different rules on different lines, when no sentence here names the pairing as one defect, are separate blocks even when one rewrite would fix them all.
 
-Review output is, in order: any opening lines this skill defines, the finding blocks, one `Also seen: <file:line> - <defect> (owner: <skill>)` line per defect in the files read that no value of this skill's enum covers - one per line, blank-separated, ordered by file path, then line (no block, no severity; the owner is whichever of dart-language-patterns, flutter-widget-patterns, flutter-riverpod-patterns, flutter-navigation-patterns, flutter-networking, flutter-data-persistence, flutter-local-db-migration, flutter-adaptive-responsive, flutter-i18n, flutter-performance, flutter-security-patterns, flutter-error-handling, flutter-platform-channels, flutter-testing-patterns, flutter-build-release, flutter-overengineering-review covers it, or `unowned`), one `Not checked: <names> - <reason>` line (names are this skill's `Check` values, or the path of a file that could not be read) when any check could not be exercised, then the `Checks clean:` line. A check is `Not checked` when the files read reference its subject but the code that decides it was not read (an imported file, a test or platform directory, release history); a check whose subject nothing in the files read references is clean and is listed on `Checks clean:`; a check on the `Not checked` line is not. A check with a finding is never `Not checked`. A file in scope that could not be read is its own `Not checked` entry, `<path> - not readable`; when the file that decides a finding is unknown, `<path>` in the unconfirmed suffix reads `unknown file`. A finding whose confirmation lies in a file not read is still emitted at the severity it would have if confirmed, with `(unconfirmed: depends on <path>)` appended to its `Impact:` line, and does not move its check to `Not checked`. Invoked directly, a request to write or change code takes the implement shape, a request to review or audit takes the review shape, and a supplied symptom or bug report takes diagnose mode.
+Review output is, in order: any opening lines this skill defines, the finding blocks, one `Also seen: <file:line> - <defect> (owner: <skill>)` line per defect in the files read that no value of this skill's enum covers - one per line, blank-separated, ordered by file path, then line (no block, no severity; the owner is whichever of dart-language-patterns, flutter-widget-patterns, flutter-riverpod-patterns, flutter-navigation-patterns, flutter-networking, flutter-data-persistence, flutter-local-db-migration, flutter-adaptive-responsive, flutter-i18n, flutter-performance, flutter-security-patterns, flutter-error-handling, flutter-platform-channels, flutter-testing-patterns, flutter-build-release, flutter-overengineering-review covers it, or `unowned`), one `Not checked: <names> - <reason>` line per reason (names are this skill's `Check` values, or the path of a file that could not be read) when any check could not be exercised, then the `Checks clean:` line. A check is `Not checked` when the files read reference its subject but the code that decides it was not read (an imported file, a test or platform directory, release history); a check whose subject nothing in the files read references is clean and is listed on `Checks clean:`; a check on the `Not checked` line is not. A check with a finding is never `Not checked`. A file in scope that could not be read is its own `Not checked` line, `Not checked: <path> - not readable`; when the file that decides a finding is unknown, `<path>` in the unconfirmed suffix reads `unknown file`. A finding whose confirmation lies in a file not read is still emitted at the severity it would have if confirmed, with `(unconfirmed: depends on <path>)` appended to its `Impact:` line, and does not move its check to `Not checked`. The files read are every file opened, whatever it was opened for: the request's scope decides which files are opened, never which defects in an opened file are reported. Invoked directly, a request to write or change code takes the implement shape, a request to review or audit takes the review shape, and a supplied symptom or bug report takes diagnose mode, whatever else the request asks for.
 
 The closing lines - `Also seen` and `Not checked` only when they have content, `Checks clean:` in review mode:
 
@@ -338,7 +340,7 @@ Not checked: {<names> - <reason>}
 Checks clean: {comma-separated Check values with zero findings | none}
 ```
 
-Diagnose mode opens with one line per reported symptom, `Symptom <n>: <the symptom, in the report's words>`, one per distinct failure the report describes however it is laid out (a title naming two is two lines, a paragraph of three observations is three), naming on each any premise the files read contradict (a flag the report says is on, a version it names) - the diagnosis then proceeds on what the code shows - and stating when the files read cannot cause the symptom or when its cause is a defect another skill owns (the `Also seen` line names it; it gets no block). Blocks for the causes of the reported symptoms come first, grouped by symptom in reported order and within a group by severity, each such block's `Impact:` line opening with `Symptom <n>:`; a cause shared by two symptoms is one block opening `Symptom 1, 2:`, placed with the lower-numbered symptom; every other defect seen in the files read follows, ordered as in review mode. The `Checks clean:` line is omitted in diagnose mode; `Also seen` and `Not checked` lines are kept.
+Diagnose mode opens with one line per reported symptom, `Symptom <n>: <the symptom, in the report's words>`, one per distinct failure the report describes however it is laid out (a title naming two is two lines, a paragraph of three observations is three), naming on each any premise the files read contradict (a flag the report says is on, a version it names) - the diagnosis then proceeds on what the code shows - and stating when the files read cannot cause the symptom, when they neither show its cause nor rule one out (name what would decide it: a file, a log, a measurement), or when its cause is a defect another skill owns (the `Also seen` line names it; it gets no block). Blocks for the causes of the reported symptoms come first, grouped by symptom in reported order and within a group by severity, each such block's `Impact:` line opening with `Symptom <n>:`; a cause shared by two symptoms is one block opening `Symptom 1, 2:`, placed with the lower-numbered symptom; every other defect seen in the files read follows, ordered as in review mode. The `Checks clean:` line is omitted in diagnose mode; `Also seen` and `Not checked` lines are kept.
 
 ## Avoid
 
