@@ -23,7 +23,7 @@ One reviewer-facing document that gets an epic approved: what changes, why, what
 - The approver carries deep domain knowledge but limited time or limited architecture vocabulary, and stalls on a full HLD.
 - One document is wanted, not a design doc plus a summary of it.
 
-Not this workflow: the full 12-section architecture record for a board or a compliance file (`task-design-architecture`); the phased plan to move an existing system between two states (`task-migrate-architecture`); the task graph that builds it (`task-breakdown-design`).
+Not this workflow: the full 12-section architecture record for a board or a compliance file (`task-design-architecture`); the phased plan to move an existing system between two states (`task-migrate-architecture`); the task graph that builds it (`task-breakdown-design`); the document for the people the change affects, who act on it and approve nothing (`task-design-stakeholder-brief`).
 
 ## Relationship to task-design-architecture
 
